@@ -7,6 +7,10 @@ const ALLOWED_RANGES=[24,168,720];
 let latestRenderRequest=0;
 let inFlightHistory=null;
 let inFlightHistoryKey="";
+const hoverCharts=new Map();
+let sharedHoverTimestamp=null;
+const finePointerQuery=window.matchMedia?.("(hover: hover) and (pointer: fine)");
+const translated=value=>window.MOT_I18N?.translate?.(value)||value;
 
 async function init(){
   if(!document.getElementById("soc-history-chart")) return;
@@ -73,23 +77,31 @@ async function render(hours=currentRangeHours){
       color:"#a78bfa",
       dash:[7,5]
     },
-    rangeHours:hours
+    rangeHours:hours,
+    resolutionSeconds
   });
 
   const speedField=samples.some(s=>s.speed!==undefined)?"speed":"speedKmh";
   updateSpeedStatus(samples,speedField,resolutionSeconds);
-  const speedSamples=closeInactiveGaps(samples,speedField,resolutionSeconds);
+  const ukUnits=window.MOTUnits?.normalize(window.MOTUnitSystem)==="uk";
+  const speedSamples=closeInactiveGaps(samples,speedField,resolutionSeconds).map(sample=>({
+    ...sample,
+    [speedField]:sample[speedField]===null||sample[speedField]===undefined
+      ?sample[speedField]
+      :(ukUnits?Number(sample[speedField])*0.621371192237334:Number(sample[speedField]))
+  }));
   renderSeries({
     canvasId:"speed-history-chart",
     emptyId:"speed-history-empty",
     samples:speedSamples,
     field:speedField,
     label:"Ø Speed",
-    unit:"km/h",
+    unit:ukUnits?"mph":"km/h",
     min:0,
     max:null,
     color:"#22c55e",
-    rangeHours:hours
+    rangeHours:hours,
+    resolutionSeconds
   });
 
   const powerSource=samples
@@ -127,10 +139,11 @@ async function render(hours=currentRangeHours){
     zeroBaseline:true,
     symmetricAroundZero:true,
     latestPoint:powerSource[powerSource.length-1],
-    formatValue:(value,point)=>`${point?._powerMode||"Leistung"} ${formatSignedPower(value)}`
+    formatValue:(value,point)=>`${point?._powerMode||"Leistung"} ${formatSignedPower(value)}`,
+    resolutionSeconds
   });
 
-  renderBinaryHistory(samples,hours);
+  renderBinaryHistory(samples,hours,resolutionSeconds);
 
   const supplyPoints=samples.filter(sample=>
     sample.supplyVoltage!==null&&sample.supplyVoltage!==undefined&&
@@ -148,7 +161,8 @@ async function render(hours=currentRangeHours){
     color:"#22c55e",
     decimals:2,
     axisDecimals:1,
-    rangeHours:hours
+    rangeHours:hours,
+    resolutionSeconds
   });
   const supplyStatus=document.getElementById("supply-history-status");
   if(supplyStatus){
@@ -196,6 +210,7 @@ function renderSeries(o){
   const points=o.samples.filter(s=>s[o.field]!==null&&s[o.field]!==undefined&&Number.isFinite(Number(s[o.field])));
 
   if(!points.length){
+    unregisterHoverChart(canvas);
     if(empty) empty.style.display="block";
     canvas.style.display="none";
     return;
@@ -206,7 +221,7 @@ function renderSeries(o){
   draw(canvas,points,o);
 }
 
-function renderBinaryHistory(samples,rangeHours){
+function renderBinaryHistory(samples,rangeHours,resolutionSeconds){
   const canvas=document.getElementById("charging-history-chart");
   const empty=document.getElementById("charging-history-empty");
   if(!canvas) return;
@@ -215,13 +230,14 @@ function renderBinaryHistory(samples,rangeHours){
     binarySeries(samples,"plugged","Kabel","#ec4899",[8,5])
   ].filter(item=>item.points.length);
   if(!series.length){
+    unregisterHoverChart(canvas);
     if(empty) empty.style.display="block";
     canvas.style.display="none";
     return;
   }
   if(empty) empty.style.display="none";
   canvas.style.display="block";
-  drawBinaryHistory(canvas,series,rangeHours);
+  drawBinaryHistory(canvas,series,rangeHours,resolutionSeconds);
 }
 
 function binarySeries(samples,field,label,color,dash){
@@ -247,7 +263,7 @@ function binaryStepPath(points,endTs){
   return path;
 }
 
-function drawBinaryHistory(canvas,series,rangeHours){
+function drawBinaryHistory(canvas,series,rangeHours,resolutionSeconds){
   const ctx=canvas.getContext("2d");
   const dpr=window.devicePixelRatio||1;
   const w=canvas.clientWidth||600;
@@ -310,6 +326,17 @@ function drawBinaryHistory(canvas,series,rangeHours){
   ctx.fillText(formatAxisTime(minTs,rangeHours),L,h-8);
   ctx.textAlign="right";
   ctx.fillText(formatAxisTime(lastTs,rangeHours),w-R,h-8);
+
+  registerHoverChart(canvas,{
+    kind:"binary",
+    series,
+    rangeHours,
+    resolutionMs:historyResolutionMs(rangeHours,resolutionSeconds),
+    minTs,
+    maxTs,
+    bounds:{left:L,right:R,top:T,bottom:B,width:w,height:h},
+    snapshot:ctx.getImageData(0,0,canvas.width,canvas.height)
+  });
 }
 
 function closeInactiveGaps(samples,field,resolutionSeconds){
@@ -354,17 +381,17 @@ function updateSpeedStatus(samples,field,resolutionSeconds){
     .filter(s=>s[field]!==null&&s[field]!==undefined&&Number.isFinite(Number(s[field])))
     .sort((a,b)=>a.ts-b.ts);
   if(!points.length){
-    status.textContent="Nicht aktuell · noch kein Messpunkt";
+    status.textContent=window.MOTFreshness.status(0,0,{locale:activeLocale(),translate:translated});
     status.classList.add("is-stale");
     return;
   }
   const intervalMs=Math.max(60,Number(resolutionSeconds)||300)*1000;
   const last=points[points.length-1];
   const stale=Date.now()-last.ts>intervalMs*1.5;
-  const time=new Date(last.ts).toLocaleTimeString(activeLocale(),{hour:"2-digit",minute:"2-digit"});
+  const freshness=window.MOTFreshness.status(last.ts,intervalMs*1.5,{locale:activeLocale(),translate:translated});
   status.textContent=stale
-    ?`Nicht aktuell · letzter Messpunkt ${time} (Stillstand oder offline)`
-    :`Aktuell · letzter Messpunkt ${time}`;
+    ?`${freshness} (${translated("Stillstand oder offline")})`
+    :freshness;
   status.classList.toggle("is-stale",stale);
 }
 
@@ -372,17 +399,17 @@ function updatePowerStatus(points,resolutionSeconds){
   const status=document.getElementById("power-history-status");
   if(!status) return;
   if(!points.length){
-    status.textContent="Nicht aktuell · noch kein Messpunkt";
+    status.textContent=window.MOTFreshness.status(0,0,{locale:activeLocale(),translate:translated});
     status.classList.add("is-stale");
     return;
   }
   const intervalMs=Math.max(60,Number(resolutionSeconds)||300)*1000;
   const last=points[points.length-1];
   const stale=Date.now()-last.ts>intervalMs*1.5;
-  const time=new Date(last.ts).toLocaleTimeString(activeLocale(),{hour:"2-digit",minute:"2-digit"});
+  const freshness=window.MOTFreshness.status(last.ts,intervalMs*1.5,{locale:activeLocale(),translate:translated});
   status.textContent=stale
-    ?`Nicht aktuell · letzter Messpunkt ${time} (Stillstand oder offline)`
-    :`Aktuell · letzter Messpunkt ${time}`;
+    ?`${freshness} (${translated("Stillstand oder offline")})`
+    :freshness;
   status.classList.toggle("is-stale",stale);
 }
 
@@ -533,6 +560,193 @@ function draw(canvas,points,o){
   ctx.fillText(formatAxisTime(minTs,o.rangeHours),L,h-8);
   ctx.textAlign="right";
   ctx.fillText(formatAxisTime(maxTs,o.rangeHours),w-R,h-8);
+
+  const hoverSeries=[{
+    label:o.label,field:o.field,unit:o.unit||"",decimals:o.decimals??0,
+    points:points.filter(point=>!point._syntheticGap),color:o.color,
+    formatValue:o.formatValue
+  }];
+  if(o.secondary&&secondaryPoints.length){
+    hoverSeries.push({
+      label:o.secondary.label,field:o.secondary.field,unit:o.unit||"",
+      decimals:o.decimals??0,points:secondaryPoints,color:o.secondary.color
+    });
+  }
+  registerHoverChart(canvas,{
+    kind:"numeric",series:hoverSeries,rangeHours:o.rangeHours,minTs,maxTs,
+    resolutionMs:historyResolutionMs(o.rangeHours,o.resolutionSeconds),
+    bounds:{left:L,right:R,top:T,bottom:B,width:w,height:h},
+    snapshot:ctx.getImageData(0,0,canvas.width,canvas.height)
+  });
+}
+
+function registerHoverChart(canvas,chart){
+  hoverCharts.set(canvas.id,{...chart,canvas});
+  const tooltip=ensureTooltip(canvas);
+  if(!finePointerQuery?.matches){
+    tooltip.hidden=true;
+    return;
+  }
+  if(canvas.dataset.historyHoverBound!=="true"){
+    canvas.dataset.historyHoverBound="true";
+    canvas.addEventListener("pointermove",event=>{
+      const active=hoverCharts.get(canvas.id);
+      if(!active) return;
+      const rect=canvas.getBoundingClientRect();
+      const localX=event.clientX-rect.left;
+      const plotWidth=Math.max(1,rect.width-active.bounds.left-active.bounds.right);
+      const ratio=Math.max(0,Math.min(1,(localX-active.bounds.left)/plotWidth));
+      const pointerTimestamp=active.minTs+ratio*(active.maxTs-active.minTs);
+      sharedHoverTimestamp=nearestChartTimestamp(active,pointerTimestamp);
+      renderSharedHover();
+    });
+    canvas.addEventListener("pointerleave",clearSharedHover);
+  }
+  if(sharedHoverTimestamp!==null) drawHoverChart(hoverCharts.get(canvas.id));
+}
+
+function unregisterHoverChart(canvas){
+  hoverCharts.delete(canvas.id);
+  const tooltip=ensureTooltip(canvas);
+  tooltip.hidden=true;
+}
+
+function ensureTooltip(canvas){
+  const wrapper=canvas.closest(".history-chart-wrap")||canvas.parentElement;
+  let tooltip=wrapper?.querySelector(".history-hover-tooltip");
+  if(!tooltip&&wrapper){
+    tooltip=document.createElement("div");
+    tooltip.className="history-hover-tooltip";
+    tooltip.hidden=true;
+    tooltip.setAttribute("role","tooltip");
+    wrapper.appendChild(tooltip);
+  }
+  return tooltip||{hidden:true};
+}
+
+function renderSharedHover(){
+  hoverCharts.forEach(drawHoverChart);
+}
+
+function clearSharedHover(){
+  sharedHoverTimestamp=null;
+  hoverCharts.forEach(chart=>{
+    restoreChartSnapshot(chart);
+    ensureTooltip(chart.canvas).hidden=true;
+  });
+}
+
+function restoreChartSnapshot(chart){
+  if(chart?.snapshot) chart.canvas.getContext("2d").putImageData(chart.snapshot,0,0);
+}
+
+function drawHoverChart(chart){
+  if(!chart||sharedHoverTimestamp===null) return;
+  restoreChartSnapshot(chart);
+  const {canvas,bounds,minTs,maxTs}=chart;
+  const tooltip=ensureTooltip(canvas);
+  if(sharedHoverTimestamp<minTs||sharedHoverTimestamp>maxTs){
+    tooltip.hidden=true;
+    return;
+  }
+  const ctx=canvas.getContext("2d");
+  const plotWidth=bounds.width-bounds.left-bounds.right;
+  const px=bounds.left+((sharedHoverTimestamp-minTs)/Math.max(1,maxTs-minTs))*plotWidth;
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(px,bounds.top);
+  ctx.lineTo(px,bounds.height-bounds.bottom);
+  ctx.strokeStyle="rgba(226,232,240,.72)";
+  ctx.lineWidth=1;
+  ctx.setLineDash([4,4]);
+  ctx.stroke();
+  ctx.restore();
+
+  const rows=chart.kind==="binary"
+    ?binaryTooltipRows(chart.series,sharedHoverTimestamp,chart.resolutionMs)
+    :numericTooltipRows(chart.series,sharedHoverTimestamp,chart.resolutionMs);
+  if(!rows.length){
+    tooltip.hidden=true;
+    return;
+  }
+  tooltip.replaceChildren();
+  const heading=document.createElement("strong");
+  heading.textContent=formatTooltipTime(sharedHoverTimestamp,chart.rangeHours);
+  tooltip.appendChild(heading);
+  rows.forEach(row=>{
+    const line=document.createElement("span");
+    const swatch=document.createElement("i");
+    swatch.style.backgroundColor=row.color;
+    line.append(swatch,document.createTextNode(`${row.label}: ${row.value}`));
+    tooltip.appendChild(line);
+  });
+  tooltip.hidden=false;
+  const tooltipWidth=tooltip.offsetWidth||170;
+  const left=px+12+tooltipWidth<bounds.width?px+12:px-tooltipWidth-12;
+  tooltip.style.left=`${Math.max(4,left)}px`;
+  tooltip.style.top=`${Math.max(4,bounds.top+6)}px`;
+}
+
+function numericTooltipRows(series,timestamp,resolutionMs){
+  return series.flatMap(item=>{
+    const point=pointInTimeBucket(item.points,timestamp,resolutionMs);
+    if(!point) return [];
+    const numeric=Number(point[item.field]);
+    if(!Number.isFinite(numeric)) return [];
+    const value=item.formatValue?item.formatValue(numeric,point):numeric.toFixed(item.decimals);
+    return [{label:item.label,value:`${value}${item.unit?" "+item.unit:""}`,color:item.color}];
+  });
+}
+
+function binaryTooltipRows(series,timestamp,resolutionMs){
+  return series.flatMap(item=>{
+    const point=pointInTimeBucket(item.points,timestamp,resolutionMs);
+    return point?[{label:item.label,value:point.value?"Ein":"Aus",color:item.color}]:[];
+  });
+}
+
+function historyResolutionMs(rangeHours,resolutionSeconds){
+  const seconds=Number(resolutionSeconds);
+  if(Number.isFinite(seconds)&&seconds>0) return seconds*1000;
+  if(Number(rangeHours)>168) return 2*60*60*1000;
+  if(Number(rangeHours)>24) return 30*60*1000;
+  return 5*60*1000;
+}
+
+function nearestChartTimestamp(chart,timestamp){
+  const primaryPoints=chart?.series?.[0]?.points;
+  if(!primaryPoints?.length) return timestamp;
+  let low=0,high=primaryPoints.length-1;
+  while(low<high){
+    const mid=Math.floor((low+high)/2);
+    if(Number(primaryPoints[mid].ts)<timestamp) low=mid+1; else high=mid;
+  }
+  const after=primaryPoints[low];
+  const before=primaryPoints[Math.max(0,low-1)];
+  return Math.abs(Number(after.ts)-timestamp)<Math.abs(Number(before.ts)-timestamp)
+    ?Number(after.ts)
+    :Number(before.ts);
+}
+
+function pointInTimeBucket(points,timestamp,resolutionMs){
+  if(!points?.length||!Number.isFinite(Number(timestamp))) return null;
+  const interval=Math.max(1000,Number(resolutionMs)||5*60*1000);
+  const bucketStart=Math.floor(Number(timestamp)/interval)*interval;
+  const bucketEnd=bucketStart+interval;
+  let low=0,high=points.length;
+  while(low<high){
+    const mid=Math.floor((low+high)/2);
+    if(Number(points[mid].ts)<bucketStart) low=mid+1; else high=mid;
+  }
+  const point=points[low];
+  return point&&Number(point.ts)<bucketEnd?point:null;
+}
+
+function formatTooltipTime(timestamp,rangeHours=24){
+  const options=rangeHours<=24
+    ?{hour:"2-digit",minute:"2-digit",second:"2-digit"}
+    :{weekday:"short",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"};
+  return new Date(timestamp).toLocaleString(activeLocale(),options);
 }
 
 function formatAxisTime(timestamp,rangeHours=24){
@@ -554,6 +768,17 @@ function bindButtons(){
     storeRange(hours);
     render(hours);
   }));
+  const refresh=document.getElementById("history-refresh");
+  refresh?.addEventListener("click",async()=>{
+    refresh.disabled=true;
+    refresh.setAttribute("aria-busy","true");
+    try{
+      await render(currentRangeHours);
+    }finally{
+      refresh.disabled=false;
+      refresh.removeAttribute("aria-busy");
+    }
+  });
 }
 
 function updateRangeButtons(hours){

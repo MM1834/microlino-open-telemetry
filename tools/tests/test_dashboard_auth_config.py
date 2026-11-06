@@ -7,6 +7,7 @@ AUTH_MANAGER = ROOT / "build/dashboard/current/js/auth/auth-manager.js"
 CONFIG_EXAMPLE = ROOT / "build/dashboard/current/config.example.js"
 BETA_CONFIG_EXAMPLE = ROOT / "build/dashboard/current/config.beta.example.js"
 PRODUCTION_CONFIG_EXAMPLE = ROOT / "build/dashboard/current/config.production.example.js"
+EFFECTIVE_CONFIG = ROOT / "build/dashboard/current/config.js"
 CALLBACK_PAGE = ROOT / "build/dashboard/current/callback/index.html"
 
 
@@ -53,6 +54,12 @@ class DashboardLogoutConfigurationTests(unittest.TestCase):
         self.assertIn("/callback(?:\\/index\\.html)?\\/?$/", source)
         self.assertNotIn("window.location.replace('/'", source)
 
+    def test_auth_manager_keeps_motbeta_login_inside_beta_path(self) -> None:
+        source = AUTH_MANAGER.read_text(encoding="utf-8")
+        self.assertIn("window.location.pathname.startsWith('/motbeta/')", source)
+        self.assertIn("`${window.location.origin}/motbeta/callback/`", source)
+        self.assertIn("`${window.location.origin}/motbeta/`", source)
+
 
 class DashboardRevocationTests(unittest.TestCase):
     def test_provider_resynchronizes_assignments_and_stops_live_connection(self) -> None:
@@ -68,7 +75,7 @@ class DashboardRevocationTests(unittest.TestCase):
     def test_dashboard_cache_busts_revocation_aware_provider(self) -> None:
         source = (ROOT / "build/dashboard/current/index.html").read_text(encoding="utf-8")
         self.assertIn("aws-backend-provider.js?v=20260917-usbdiag1", source)
-        self.assertIn("app.js?v=20260922-dual-range2", source)
+        self.assertIn("app.js?v=20261001-layout-fix2", source)
 
 
 class DashboardTouchMapInteractionTests(unittest.TestCase):
@@ -113,6 +120,8 @@ class DashboardNotificationSettingsTests(unittest.TestCase):
         self.assertIn('Lingua delle notifiche', i18n_js)
         self.assertIn('id="notification-journey-email-enabled"', html)
         self.assertIn('id="notification-daily-summary-email-enabled"', html)
+        self.assertIn('id="notification-supply-email-enabled"', html)
+        self.assertIn('id="notification-supply-sms-enabled"', html)
         self.assertIn('id="notification-charging-stop-email-enabled"', html)
         self.assertIn('id="notification-charging-summary-email-enabled"', html)
         self.assertIn('id="notification-charging-stop-threshold"', html)
@@ -164,13 +173,19 @@ class DashboardNotificationSettingsTests(unittest.TestCase):
         self.assertIn("saveNotificationPreferences", app)
         self.assertIn("journeyEmailEnabled: $('notification-journey-email-enabled').checked", app)
         self.assertIn("dailySummaryEmailEnabled: $('notification-daily-summary-email-enabled').checked", app)
+        self.assertIn("supplyUndervoltageEmailEnabled: $('notification-supply-email-enabled').checked", app)
+        self.assertIn("supplyUndervoltageSmsEnabled: $('notification-supply-sms-enabled').checked", app)
         self.assertIn("chargingStopEmailEnabled: $('notification-charging-stop-email-enabled').checked", app)
         self.assertIn("chargingSummaryEmailEnabled: $('notification-charging-summary-email-enabled').checked", app)
         self.assertIn("chargingStopThreshold: Number($('notification-charging-stop-threshold').value)", app)
-        self.assertIn("rangeKmAt100: Number($('range-km-at-100').value)", app)
+        self.assertIn("rangeKmAt100: canonicalRangeKm()", app)
         self.assertIn("rangeReserveSoc: Number($('range-reserve-soc').value)", app)
+        self.assertIn("unitSystem: $('unit-system').value || 'metric'", app)
         self.assertIn("Für Ladestopp-Meldungen zuerst den E-Mail-Kanal aktivieren.", app)
         self.assertIn("Für Fahrtzusammenfassungen zuerst den E-Mail-Kanal aktivieren.", app)
+        self.assertIn("Für Unterspannungs-Meldungen zuerst den E-Mail-Kanal aktivieren.", app)
+        self.assertIn("system/supply_voltage", app)
+        self.assertIn("system/supply_undervoltage", app)
         html = (ROOT / "build/dashboard/current/settings/index.html").read_text(encoding="utf-8")
         self.assertIn("Pro durchgehend eingesteckter Ladesession", html)
         self.assertIn("Ausstecken und erneutes Einstecken", html)
@@ -245,6 +260,16 @@ class DashboardFreshnessTests(unittest.TestCase):
         self.assertIn("snapshot.metadata?.[key]", provider)
         self.assertIn("{ receivedAt: message.receivedAt }", provider)
         self.assertIn("Stand: ${relativeTime(receivedAt)} · ${stateLabel}", app)
+
+    def test_adapter_connection_is_distinct_from_fresh_can_telemetry(self) -> None:
+        app = (ROOT / "build/dashboard/current/js/app.js").read_text()
+        css = (ROOT / "build/dashboard/current/css/dashboard.css").read_text()
+        self.assertIn("ADAPTER_FRESHNESS_KEYS", app)
+        self.assertIn("state.adapterLastSeenMs", app)
+        self.assertIn("Adapter verbunden", app)
+        self.assertIn("Sendet Daten", app)
+        self.assertIn("dotEl.classList.add('connected')", app)
+        self.assertIn(".vehicle-dot.connected", css)
 
     def test_charging_and_power_card_marks_stale_topic_values(self) -> None:
         app = (ROOT / "build/dashboard/current/js/app.js").read_text()
@@ -337,7 +362,7 @@ class DashboardRangeForecastTests(unittest.TestCase):
         self.assertIn("const rangeToZero", app)
         self.assertIn("setText('range-reserve-label', `bis ${reserveSoc} %`)", app)
         self.assertIn("setText('range-method-reserve', reserveLabel)", app)
-        self.assertIn("Basierend auf ${fmtNum(forecast.distanceKm, 0)} km", app)
+        self.assertIn("Basierend auf ${formatDistance(forecast.distanceKm)}", app)
         provider = (ROOT / "build/dashboard/current/js/providers/aws-backend-provider.js").read_text()
         self.assertIn("async function loadRangeForecast", app)
         self.assertIn("state.dataProvider.getRangeForecast", app)

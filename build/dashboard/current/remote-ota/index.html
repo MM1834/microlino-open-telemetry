@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#07111f" />
+  <title>MOT Software-Updates</title>
+  <link rel="stylesheet" href="../css/dashboard.css?v=20261103-trip-reset1" />
+  <link rel="stylesheet" href="../css/remote-ota.css?v=20261105-portal1" />
+</head>
+<body class="settings-page">
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand"><img src="../img/microlino.jpeg" alt="Microlino" /><div><strong>MICROLINO</strong><span>Telemetrie Dashboard</span></div></div>
+      <nav class="nav">
+        <a href="../">⌂ Übersicht</a>
+        <a href="../settings/">⚙ Einstellungen</a>
+        <a class="active" href="./">↻ Software-Updates</a>
+      </nav>
+    </aside>
+    <main class="main settings-main">
+      <header class="topbar card compact settings-topbar">
+        <div><h1>Software-Updates</h1><span class="muted">Vorbereitete Remote-Updates für Adapter und gekoppeltes Display</span></div>
+        <div class="top-spacer"></div>
+        <div class="auth-controls">
+          <span id="ota-auth-status" class="auth-status" aria-live="polite">Sitzung wird geprüft…</span>
+          <button id="ota-login" class="auth-button" type="button" hidden>Anmelden</button>
+          <a class="auth-button secondary" href="../">Zum Dashboard</a>
+          <button id="ota-logout" class="auth-button" type="button" hidden>Abmelden</button>
+        </div>
+      </header>
+
+      <section id="ota-denied" class="card admin-access-card" hidden>
+        <h2>Software-Updates nicht verfügbar</h2>
+        <p id="ota-denied-message">Diese Funktion ist für dieses Portal nicht aktiviert.</p>
+      </section>
+
+      <div id="ota-content" class="remote-ota-content" hidden>
+        <section class="card remote-ota-target-card">
+          <div><h2>Update-Ziel</h2><p class="muted">Es werden nur administrativ vorbereitete und zum Fahrzeug passende Releases angezeigt.</p></div>
+          <label for="ota-vehicle">Fahrzeug</label>
+          <select id="ota-vehicle"></select>
+          <button id="ota-refresh" class="auth-button secondary" type="button">Aktualisieren</button>
+        </section>
+
+        <section class="card remote-ota-release-card">
+          <div class="remote-ota-heading"><div><h2>Vorbereitetes Release</h2><span id="ota-gate-state" class="remote-ota-gate" data-state="closed">Administrative Freigabe geschlossen</span></div></div>
+          <div id="ota-release-empty" class="remote-ota-empty">Aktuell ist kein kompatibles Release vorbereitet.</div>
+          <div id="ota-release" hidden>
+            <dl class="firmware-meta">
+              <div><dt>Ziel</dt><dd id="ota-target">--</dd></div>
+              <div><dt>Version</dt><dd id="ota-version">--</dd></div>
+              <div><dt>Ausgangsversion</dt><dd id="ota-predecessor">--</dd></div>
+              <div><dt>Größe</dt><dd id="ota-size">--</dd></div>
+              <div><dt>SHA-256</dt><dd id="ota-sha">--</dd></div>
+              <div><dt>Freigabe gültig bis</dt><dd id="ota-expires">--</dd></div>
+            </dl>
+            <div class="remote-ota-warning"><strong id="ota-warning-title">Während des Updates nicht ausschalten.</strong><span id="ota-warning-detail">Telemetrie und Datenfunk zum Display werden vorübergehend pausiert. Adapter und Display können neu starten.</span></div>
+            <label class="settings-toggle remote-ota-confirm"><input id="ota-confirm" type="checkbox" /><span id="ota-confirm-text">Ich habe Ziel und Version geprüft und möchte dieses Update jetzt starten.</span></label>
+            <button id="ota-start" class="auth-button" type="button" disabled>Update starten</button>
+          </div>
+          <span id="ota-action-status" class="connection-detail" aria-live="polite"></span>
+        </section>
+
+        <section class="card remote-ota-history-card">
+          <div class="remote-ota-heading"><div><h2>Update-Verlauf</h2><p class="muted">Vom Auftrag bis zur vom Gerät gemeldeten Zielversion.</p></div></div>
+          <div class="admin-grants-table-wrap">
+            <table class="admin-grants-table"><thead><tr><th>Zeit</th><th>Ziel / Version</th><th>Status</th><th>Ergebnis</th></tr></thead><tbody id="ota-jobs"></tbody></table>
+          </div>
+          <p id="ota-jobs-empty" class="muted">Noch keine Update-Aufträge vorhanden.</p>
+        </section>
+      </div>
+    </main>
+  </div>
+  <script src="../config.js"></script>
+  <script src="../js/auth/pkce.js"></script>
+  <script src="../js/auth/token-store.js?v=20260814-persist1"></script>
+  <script src="../js/auth/auth-manager.js?v=20261001-beta-path1"></script>
+  <script src="../js/providers/provider-registry.js"></script>
+  <script src="../js/providers/aws-backend-provider.js?v=20260910-drv-eff1"></script>
+  <script src="../js/remote-ota.js?v=20261106-display-state1"></script>
+</body>
+</html>

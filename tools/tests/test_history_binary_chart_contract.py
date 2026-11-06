@@ -47,11 +47,18 @@ class HistoryBinaryChartContractTests(unittest.TestCase):
         self.assertEqual(1, vehicle_callback.count("MOTHistoryChart?.render?.()"))
         self.assertIn("if (selected !== previous)", vehicle_callback)
 
+    def test_history_has_explicit_refresh_for_the_selected_range(self) -> None:
+        self.assertIn('id="history-refresh"', HTML)
+        self.assertIn('document.getElementById("history-refresh")', HISTORY)
+        self.assertIn("await render(currentRangeHours)", HISTORY)
+        self.assertIn('history-chart.js?v=20261106-hover-gaps2', HTML)
+
     def test_net_power_history_reports_last_real_measurement_freshness(self) -> None:
         self.assertIn('id="power-history-status"', HTML)
         self.assertIn("updatePowerStatus(powerSource,resolutionSeconds)", HISTORY)
         self.assertIn('document.getElementById("power-history-status")', HISTORY)
-        self.assertIn("Nicht aktuell · letzter Messpunkt ${time} (Stillstand oder offline)", HISTORY)
+        self.assertIn("MOTFreshness.status(last.ts,intervalMs*1.5", HISTORY)
+        self.assertIn('${freshness} (${translated("Stillstand oder offline")})', HISTORY)
         status_call = HISTORY.index("updatePowerStatus(powerSource,resolutionSeconds)")
         gap_call = HISTORY.index("const powerSamples=closeInactiveGaps")
         self.assertLess(status_call, gap_call)

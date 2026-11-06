@@ -18,10 +18,13 @@
     mqttDetail: '',
     networkMode: '--',
     deviceIp: '--',
+    adapterLastSeenMs: 0,
     vehicleLastSeenMs: 0,
     vehicleLastSeenSource: '',
     availableVehicles: [],
     selectedVehicleId: mqttCfg.vehicleId || 'pioneer',
+    portal: null,
+    layout: null,
     authBusy: false,
     onboardingBusy: false,
     onboardingRequired: false,
@@ -39,6 +42,8 @@
     notificationVehicleId: null,
     notificationReadOnly: false,
     smsNotificationStatus: null,
+    abrpManualSocVehicleId: null,
+    abrpManualSocCheckedAt: 0,
     rangeForecast: null,
     rangeForecastVehicleId: null,
     rangeForecastLoadingVehicleId: null,
@@ -50,9 +55,15 @@
     lastChargeVehicleId: null,
     lastChargeRequest: 0,
     driveSinceCharge: null,
+    driveSinceTripReset: null,
     rangeKmAt100: Number(vehicleCfg.defaultRangeKmAt100 || 140),
-    rangeReserveSoc: 0
+    rangeReserveSoc: 0,
+    unitSystem: 'metric'
   };
+
+  const units = () => window.MOTUnits;
+  const formatDistance = (value, digits = 0) => units()?.distance(value, state.unitSystem, activeLocale(), digits) || `${fmtNum(value, digits)} km`;
+  const formatEfficiency = value => units()?.efficiency(value, state.unitSystem, activeLocale(), 2) || `${fmtNum(value, 2)} kWh/100 km`;
 
 
   function renderAuthState(message = '') {
@@ -79,6 +90,9 @@
     });
     document.querySelectorAll('[data-settings-nav]').forEach(link => {
       link.hidden = !authenticated;
+    });
+    document.querySelectorAll('[data-remote-ota-nav]').forEach(link => {
+      link.hidden = !(authenticated && cfg.remoteOta?.enabled === true);
     });
     renderOnboarding(state.onboardingRequired, '');
   }
@@ -157,6 +171,45 @@
     if (!authorized) return;
 
     const release = access.release;
+    const displayInstall = release.installMode === 'factory-install'
+      && ['waveshare-esp32-c6-lcd-128-b', 'waveshare-esp32-s3-touch-lcd-185c-v2']
+        .includes(release.target);
+    const displayUpdate = release.installMode === 'application-update'
+      && release.target === 'waveshare-esp32-c6-lcd-128-b-update';
+    const displayTouch185 = release.installMode === 'factory-install'
+      && release.target === 'waveshare-esp32-s3-touch-lcd-185c-v2';
+    $('firmware-title').textContent = translate(displayInstall ? 'MOT Display einrichten'
+      : displayUpdate ? 'MOT Display aktualisieren' : 'Adapter-Firmware');
+    $('firmware-subtitle').textContent = translate(displayInstall
+      ? 'Freigegebene Erstinstallation · Waveshare-Demo wird ersetzt'
+      : displayUpdate ? 'Freigegebenes Display-Update · Kopplung bleibt erhalten'
+      : 'Freigegebenes Update · Konfiguration bleibt erhalten');
+    $('firmware-step-connect').textContent = translate(displayInstall
+      ? 'MOT Display ausschließlich über ein USB-C-Datenkabel mit dem Computer verbinden.'
+      : displayUpdate ? 'MOT Display über ein USB-C-Datenkabel mit dem Computer verbinden.'
+      : 'Adapter vom Fahrzeug trennen und nur über ein USB-C-Datenkabel mit dem Computer verbinden.');
+    $('firmware-step-select').textContent = translate(displayInstall
+      ? 'USB-Gerät auswählen. Bis zur abschließenden Bestätigung bleibt die Waveshare-Demo unverändert.'
+      : displayUpdate ? 'USB-Gerät auswählen. Das Display bleibt bis zur Bestätigung unverändert.'
+      : 'USB-Gerät auswählen. Der Adapter bleibt dabei normal im Netzwerk.');
+    $('firmware-step-install').textContent = translate(displayInstall
+      ? 'Modell bestätigen und MOT Display installieren. Erst dann werden Bootloader, Partitionstabelle und Anwendung geschrieben.'
+      : displayUpdate ? 'Update bestätigen. Vor dem Schreiben werden MOT-Layoutkennung und Partitionstabelle geprüft.'
+      : 'Danach bestätigen und Firmware aktualisieren. Erst dann wird der Adapter für Prüfung und Schreiben vorübergehend offline genommen.');
+    $('firmware-write-scope').textContent = translate(displayInstall
+      ? 'Vollständige Erstinstallation ab 0x0 · Hersteller-Demo wird ersetzt'
+      : displayUpdate ? 'Nur Display-Anwendung ab 0x10000 · Kopplung bleibt erhalten'
+      : 'Applikation ab 0x10000 · kein Factory Reset');
+    $('firmware-confirm-text').textContent = translate(displayTouch185
+      ? 'Ich bestätige das Modell Waveshare ESP32-S3-Touch-LCD-1.85C V2 (360x360, 16 MB). Die Hersteller-Firmware darf vollständig durch MOT Display ersetzt werden.'
+      : displayInstall
+      ? 'Ich bestätige das Modell Waveshare ESP32-C6-LCD-1.28-B (SKU 35451). Die Hersteller-Demo darf vollständig durch MOT Display ersetzt werden.'
+      : displayUpdate ? 'Ich bestätige das Modell Waveshare ESP32-C6-LCD-1.28-B (SKU 35451) und lasse das vorhandene MOT-Layout vor dem Update prüfen.'
+      : 'Der Adapter ist vom Fahrzeug getrennt und bleibt während des Updates per USB verbunden.');
+    $('firmware-flash').textContent = translate(displayInstall
+      ? 'MOT Display installieren'
+      : displayUpdate ? 'MOT Display aktualisieren'
+      : 'Firmware aktualisieren – Konfiguration behalten');
     $('firmware-release-version').textContent = release.version || '--';
     const flashMb = Number(release.flashSizeBytes) / (1024 * 1024);
     $('firmware-release-target').textContent = `${release.target} · ${release.chipFamily} · ${flashMb} MB`;
@@ -174,19 +227,27 @@
   function setFirmwareStatus(message, level = 'info') {
     const status = $('firmware-status');
     if (!status) return;
-    status.textContent = message;
+    status.textContent = translate(message);
     status.dataset.level = level;
   }
 
   async function loadFirmwareAccess() {
     if (!state.dataProvider?.getFirmwareAccess) return;
     try {
-      state.firmwareAccess = await state.dataProvider.getFirmwareAccess();
+      const displayTouch185Access = await state.dataProvider.getFirmwareAccess('waveshare-esp32-s3-touch-lcd-185c-v2');
+      const displayUpdateAccess = displayTouch185Access?.authorized ? null
+        : await state.dataProvider.getFirmwareAccess('waveshare-esp32-c6-lcd-128-b-update');
+      const displayFactoryAccess = displayTouch185Access?.authorized || displayUpdateAccess?.authorized ? null
+        : await state.dataProvider.getFirmwareAccess('waveshare-esp32-c6-lcd-128-b');
+      state.firmwareAccess = displayTouch185Access?.authorized ? displayTouch185Access
+        : displayUpdateAccess?.authorized ? displayUpdateAccess
+        : displayFactoryAccess?.authorized ? displayFactoryAccess
+          : await state.dataProvider.getFirmwareAccess();
       if (!state.firmwareAccess?.authorized) {
         renderFirmwareAccess();
         return;
       }
-      const module = await import('./firmware/web-flasher.js?v=20260917-webflash14');
+      const module = await import('./firmware/web-flasher.js?v=20261028-display-185-pre18');
       state.firmwareFlasher = module.createWebFlasher({
         onStatus: setFirmwareStatus,
         onProgress: percent => {
@@ -390,10 +451,17 @@
     renderFirmwareAccess();
     try {
       await state.firmwareFlasher.flash({
-        authorizeDownload: () => state.dataProvider.authorizeFirmwareDownload(),
+        authorizeDownload: () => state.dataProvider.authorizeFirmwareDownload(
+          state.firmwareAccess.release.target
+        ),
         reportResult: (operationId, result, target) => state.dataProvider.reportFirmwareResult(operationId, result, target)
       });
-      $('firmware-device').textContent = 'Update abgeschlossen · Adapter neu gestartet';
+      const displayInstall = state.firmwareAccess?.release?.installMode === 'factory-install';
+      const displayUpdate = state.firmwareAccess?.release?.target === 'waveshare-esp32-c6-lcd-128-b-update';
+      $('firmware-device').textContent = translate(displayInstall
+        ? 'Installation abgeschlossen · Display neu gestartet'
+        : displayUpdate ? 'Update abgeschlossen · Display neu gestartet'
+        : 'Update abgeschlossen · Adapter neu gestartet');
       $('firmware-confirm').checked = false;
     } catch (error) {
       console.error('Firmware update failed:', error);
@@ -438,6 +506,7 @@
 
   const VEHICLE_ONLINE_MS =
     configuredSeconds(dashboardCfg.vehicleOnlineSeconds, 120) * 1000;
+  const SUPPLY_STALE_MS = 60 * 60 * 1000;
   const LOCATION_CURRENT_MS = (() => {
     const milliseconds = Number(dashboardCfg.locationFreshnessMs ?? 60000);
     return Number.isFinite(milliseconds) && milliseconds >= 0
@@ -451,8 +520,14 @@
     );
   const OBD2_FRESHNESS_KEYS = [
     'display/soc',
+    'bms/soc_display',
+    'bms/standard_soc',
     'display/speed_kmh',
     'display/odometer_km'
+  ];
+  const ADAPTER_FRESHNESS_KEYS = [
+    'status/online',
+    'system/heartbeat'
   ];
   const CHARGING_FRESHNESS_KEYS = [
     'charging/is_charging',
@@ -516,20 +591,11 @@
   }
 
   function relativeTime(timestampMs) {
-    if (!timestampMs) return 'Noch kein Update empfangen';
-
-    const seconds = Math.max(0, Math.floor((Date.now() - timestampMs) / 1000));
-    if (seconds < 5) return 'gerade eben';
-    if (seconds < 60) return `vor ${seconds} s`;
-
-    const minutes = Math.floor(seconds / 60);
-    if (minutes < 60) return `vor ${minutes} min`;
-
-    const hours = Math.floor(minutes / 60);
-    if (hours < 48) return `vor ${hours} h`;
-
-    const days = Math.floor(hours / 24);
-    return `vor ${days} Tagen`;
+    if (!timestampMs) return translate('Noch kein Update empfangen');
+    return window.MOTFreshness.ageLabel(timestampMs, {
+      locale: activeLocale(),
+      translate
+    });
   }
 
   function updateVehicleStatus() {
@@ -539,35 +605,44 @@
 
     if (!statusEl || !detailEl || !dotEl) return;
 
-    dotEl.classList.remove('online', 'stale', 'offline');
+    dotEl.classList.remove('online', 'connected', 'stale', 'offline');
 
-    if (!state.vehicleLastSeenMs) {
-      setText('vehicle-status', 'Keine Daten');
-      setText('vehicle-last-update', 'Noch kein Update empfangen');
-      setText('side-updated', '--');
-      dotEl.classList.add('offline');
+    const adapterAgeMs = state.adapterLastSeenMs
+      ? Math.max(0, Date.now() - state.adapterLastSeenMs)
+      : Number.POSITIVE_INFINITY;
+    const adapterConnected = adapterAgeMs <= VEHICLE_ONLINE_MS &&
+      state.values['status/online'] !== false;
+    const telemetryAgeMs = state.vehicleLastSeenMs
+      ? Math.max(0, Date.now() - state.vehicleLastSeenMs)
+      : Number.POSITIVE_INFINITY;
+    const telemetryFresh = telemetryAgeMs <= VEHICLE_ONLINE_MS;
+
+    if (telemetryFresh) {
+      setText('vehicle-status', translate('Sendet Daten'));
+      setText('vehicle-last-update', `${translate('Letztes Fahrzeugupdate')} ${relativeTime(state.vehicleLastSeenMs)}`);
+      setText('side-updated', relativeTime(state.vehicleLastSeenMs));
+      dotEl.classList.add('online');
       syncDot('vehicle-dot');
       return;
     }
 
-    const ageMs = Math.max(0, Date.now() - state.vehicleLastSeenMs);
-    const relative = relativeTime(state.vehicleLastSeenMs);
-
-    if (ageMs <= VEHICLE_ONLINE_MS) {
-      statusEl.textContent = 'Online';
-      dotEl.classList.add('online');
-    } else if (ageMs <= VEHICLE_STALE_MS) {
-      statusEl.textContent = 'Daten veraltet';
-      dotEl.classList.add('stale');
-    } else {
-      statusEl.textContent = 'Offline';
-      dotEl.classList.add('offline');
+    if (adapterConnected) {
+      setText('vehicle-status', translate('Adapter verbunden'));
+      setText('vehicle-last-update', state.vehicleLastSeenMs
+        ? `${translate('Keine aktuellen Fahrzeugdaten')} · ${translate('letztes Update')} ${relativeTime(state.vehicleLastSeenMs)}`
+        : translate('Noch keine Fahrzeugdaten empfangen'));
+      setText('side-updated', state.vehicleLastSeenMs ? relativeTime(state.vehicleLastSeenMs) : '--');
+      dotEl.classList.add('connected');
+      syncDot('vehicle-dot');
+      return;
     }
 
-    detailEl.textContent = `Letztes Update ${relative}`;
-    setText('vehicle-status', statusEl.textContent);
-    setText('vehicle-last-update', detailEl.textContent);
-    setText('side-updated', relative);
+    setText('vehicle-status', translate('Offline'));
+    setText('vehicle-last-update', state.adapterLastSeenMs
+      ? `${translate('Letzter Adapterkontakt')} ${relativeTime(state.adapterLastSeenMs)}`
+      : translate('Noch kein Adapterkontakt empfangen'));
+    setText('side-updated', state.vehicleLastSeenMs ? relativeTime(state.vehicleLastSeenMs) : '--');
+    dotEl.classList.add('offline');
     syncDot('vehicle-dot');
   }
 
@@ -605,15 +680,45 @@
     updateVehicleStatus();
   }
 
+  function updateAdapterFreshness() {
+    state.adapterLastSeenMs = ADAPTER_FRESHNESS_KEYS.reduce((latest, key) => Math.max(
+      latest,
+      parseTimestampMs(state.metadata[key]?.receivedAt)
+    ), 0);
+    updateVehicleStatus();
+  }
+
+  const SOC_TOPIC_PRIORITY = ['display/soc', 'bms/soc_display', 'bms/standard_soc'];
+
+  function resolvedSoc() {
+    const candidates = SOC_TOPIC_PRIORITY.map((key, priority) => {
+      const raw = state.values[key];
+      const value = raw === null || raw === undefined || raw === '' ? NaN : Number(raw);
+      return {
+        key,
+        priority,
+        value,
+        receivedAt: parseTimestampMs(state.metadata[key]?.receivedAt)
+      };
+    }).filter(candidate => Number.isFinite(candidate.value));
+
+    if (!candidates.length) return null;
+    // Display-CAN is the canonical SOC for the main dashboard. Older Pioneer
+    // V1 firmware can also publish a newer but invalid Standard-CAN value near
+    // 100%, so timestamps must never override the source priority here.
+    return candidates[0];
+  }
+
   function updateSocFreshness() {
-    const receivedAt = parseTimestampMs(state.metadata['display/soc']?.receivedAt);
+    const receivedAt = resolvedSoc()?.receivedAt || 0;
     if (!receivedAt) {
       setText('soc-updated', 'Stand: unbekannt');
       return;
     }
-    const ageMs = Math.max(0, Date.now() - receivedAt);
-    const stateLabel = ageMs <= VEHICLE_ONLINE_MS ? 'aktuell' : 'veraltet';
-    setText('soc-updated', `Stand: ${relativeTime(receivedAt)} · ${stateLabel}`);
+    setText('soc-updated', window.MOTFreshness.status(receivedAt, VEHICLE_ONLINE_MS, {
+      locale: activeLocale(),
+      translate
+    }));
   }
 
   function latestTopicTimestamp(keys) {
@@ -621,13 +726,6 @@
       latest,
       parseTimestampMs(state.metadata[key]?.receivedAt)
     ), 0);
-  }
-
-  function formatFreshnessTime(timestampMs) {
-    return new Intl.DateTimeFormat(activeLocale(), {
-      hour: '2-digit',
-      minute: '2-digit'
-    }).format(new Date(timestampMs));
   }
 
   function updatePowerFreshness() {
@@ -658,7 +756,10 @@
     card.classList.toggle('is-data-stale', stale);
     status.hidden = !stale;
     status.textContent = stale
-      ? `Nicht aktuell · letzter Messpunkt ${formatFreshnessTime(receivedAt)}`
+      ? window.MOTFreshness.status(receivedAt, VEHICLE_ONLINE_MS, {
+        locale: activeLocale(),
+        translate
+      })
       : '';
   }
 
@@ -780,8 +881,12 @@
     $('soc-ring')?.style.setProperty('--p', soc); $('soc-ring-2')?.style.setProperty('--p', soc);
     renderRangeForecast();
   }
+  function renderResolvedSoc() {
+    const selected = resolvedSoc();
+    if (selected) setSoc(selected.value);
+  }
   function renderRangeForecast() {
-    const soc = Number(state.values['display/soc']);
+    const soc = resolvedSoc()?.value;
     const maxRange = Number(state.rangeKmAt100 || vehicleCfg.defaultRangeKmAt100 || 140);
     const reserveSoc = Math.max(0, Math.min(50, Number(state.rangeReserveSoc || 0)));
     if (!Number.isFinite(soc)) return;
@@ -797,15 +902,15 @@
     const displayedRange = hasForecast ? Math.round(usableSoc * learned) : standardRange;
     const rangeToZero = hasForecast ? Math.round(soc * learned) : Math.round(maxRange * soc / 100);
     const reserveLabel = reserveSoc > 0 ? ` · bis ${reserveSoc}%` : '';
-    setText('range-main', `${displayedRange} km`);
+    setText('range-main', formatDistance(displayedRange));
     setText('range-reserve-label', `bis ${reserveSoc} %`);
-    setText('range-zero-main', `${rangeToZero} km`);
-    setText('range-forecast-main', `${displayedRange} km`);
-    setText('range-method-main', hasForecast ? 'Persönliche Prognose' : `Nach SoC · Basis ${maxRange} km`);
+    setText('range-zero-main', formatDistance(rangeToZero));
+    setText('range-forecast-main', formatDistance(displayedRange));
+    setText('range-method-main', hasForecast ? 'Persönliche Prognose' : `Nach SoC · Basis ${formatDistance(maxRange)}`);
     setText('range-method-reserve', reserveLabel);
-    setText('range-soc-comparison', `Nach SoC: ${standardRange} km · Basis ${maxRange} km${reserveLabel}`);
+    setText('range-soc-comparison', `Nach SoC: ${formatDistance(standardRange)} · Basis ${formatDistance(maxRange)}${reserveLabel}`);
     setText('range-forecast-basis', hasForecast
-      ? `Basierend auf ${fmtNum(forecast.distanceKm, 0)} km · ${forecast.tripCount} ${Number(forecast.tripCount) === 1 ? 'Fahrt' : 'Fahrten'}`
+      ? `Basierend auf ${formatDistance(forecast.distanceKm)} · ${forecast.tripCount} ${Number(forecast.tripCount) === 1 ? 'Fahrt' : 'Fahrten'}`
       : 'Noch keine ausreichende Fahrhistorie');
   }
   async function loadRangeForecast(force = false) {
@@ -853,13 +958,16 @@
     const marker = ['+', '=', '-'].includes(comparison.flag) ? comparison.flag : '=';
     setText('efficiency-flag', marker);
     flag?.classList.add(marker === '+' ? 'is-positive' : (marker === '-' ? 'is-negative' : 'is-neutral'));
-    setText('efficiency-personal', `${fmtNum(comparison.personal?.averageNetKwhPer100Km, 2)} kWh/100 km`);
-    setText('efficiency-community', `${fmtNum(comparison.community?.averageNetKwhPer100Km, 2)} kWh/100 km`);
+    const personalEfficiency = Number(comparison.personal?.averageNetKwhPer100Km);
+    const communityEfficiency = Number(comparison.community?.averageNetKwhPer100Km);
+    setText('efficiency-personal', formatEfficiency(personalEfficiency));
+    setText('efficiency-community', formatEfficiency(communityEfficiency));
     const label = marker === '+'
       ? 'Effizienter als die Community'
       : (marker === '-' ? 'Weniger effizient als die Community' : 'Ähnlich wie die Community');
-    const difference = Number(comparison.difference?.kwhPer100Km);
-    const signed = Number.isFinite(difference) ? `${difference >= 0 ? '+' : ''}${fmtNum(difference, 2)} kWh/100 km` : '--';
+    const signed = units()?.efficiencyDifference(
+      personalEfficiency, communityEfficiency, state.unitSystem, activeLocale(), 2
+    ) || '--';
     setText('efficiency-result', `${translate(label)} · ${signed}`);
   }
   async function loadEfficiencyComparison() {
@@ -896,14 +1004,16 @@
     const peakSoc = chargeNumber(charge?.peakSoc);
     const endSoc = chargeNumber(charge?.endSoc);
     const sessions = chargeNumber(charge?.sessionCount);
-    const minimum = Number.isFinite(coverage) && coverage < 95;
-    setText('charge-energy', Number.isFinite(energy)
+    const measuredUsable = Number.isFinite(energy) && (!Number.isFinite(coverage) || coverage >= 5);
+    const minimum = measuredUsable && Number.isFinite(coverage) && coverage < 95;
+    setText('charge-energy', measuredUsable
       ? `${minimum ? `${translate('mind.')} ` : ''}${fmtNum(energy, 2)} kWh`
-      : '-- kWh');
+      : translate('Messenergie nicht verfügbar'));
     const details = [];
     if (Number.isFinite(net)) details.push(`${translate('Netto im Akku')} ${fmtNum(net, 2)} kWh`);
     if (Number.isFinite(discharged) && discharged > 0.005) details.push(`${translate('Entladung vor Fahrt')} ${fmtNum(discharged, 2)} kWh`);
     if (Number.isFinite(estimate)) details.push(`${translate('SoC-Schätzung')} ${fmtNum(estimate, 2)} kWh`);
+    if (charge?.source === 'inferred_offline') details.push(translate('Offline-Ladung aus SOC und Kilometerstand erkannt'));
     if (Number.isFinite(startSoc) && Number.isFinite(peakSoc) && Number.isFinite(endSoc)) details.push(`SoC ${fmtNum(startSoc, 0)} → max. ${fmtNum(peakSoc, 0)} → ${fmtNum(endSoc, 0)} %`);
     if (Number.isFinite(sessions) && sessions > 1) details.push(`${fmtNum(sessions, 0)} ${translate('Ladevorgänge')}`);
     if (Number.isFinite(coverage)) details.push(`${translate('Datenabdeckung')} ${fmtNum(coverage, 0)} %`);
@@ -915,6 +1025,7 @@
   }
   function renderDriveSinceCharge() {
     const summary = state.driveSinceCharge;
+    const incomplete = summary?.distanceComplete === false;
     const number = value => {
       if (value === null || value === undefined || value === '') return NaN;
       const parsed = Number(value);
@@ -923,10 +1034,15 @@
     const distance = number(summary?.distanceKm);
     const consumption = number(summary?.consumptionKwhPer100Km);
     const duration = number(summary?.durationMinutes);
-    setText('trip', Number.isFinite(distance) ? `${fmtNum(distance, 0)} km` : '-- km');
+    setText('trip', formatDistance(distance));
     setText('consumption', Number.isFinite(consumption)
-      ? `${fmtNum(consumption, 2)} kWh/100 km`
+      ? formatEfficiency(consumption)
       : '--');
+    const incompleteNote = document.getElementById('drive-since-charge-incomplete');
+    if (incompleteNote) {
+      incompleteNote.hidden = !incomplete;
+      incompleteNote.textContent = translate('Seit letzter Ladung unvollständig: Ein Teil der Fahrt wurde offline aufgezeichnet.');
+    }
     if (!Number.isFinite(duration)) {
       setText('drive-time', '--');
     } else {
@@ -935,6 +1051,26 @@
       setText('drive-time', hours
         ? `${hours} h ${minutes % 60} min`
         : `${minutes} min`);
+    }
+  }
+  function renderDriveSinceTripReset() {
+    const summary = state.driveSinceTripReset;
+    const number = value => {
+      if (value === null || value === undefined || value === '') return NaN;
+      const parsed = Number(value);
+      return Number.isFinite(parsed) ? parsed : NaN;
+    };
+    const consumption = number(summary?.consumptionKwhPer100Km);
+    const duration = number(summary?.durationMinutes);
+    setText('trip-reset-distance', formatDistance(number(summary?.distanceKm)));
+    setText('trip-reset-consumption', Number.isFinite(consumption)
+      ? formatEfficiency(consumption) : '--');
+    if (!Number.isFinite(duration)) {
+      setText('trip-reset-time', '--');
+    } else {
+      const minutes = Math.max(0, Math.round(duration));
+      const hours = Math.floor(minutes / 60);
+      setText('trip-reset-time', hours ? `${hours} h ${minutes % 60} min` : `${minutes} min`);
     }
   }
   async function loadLastCharge() {
@@ -946,9 +1082,11 @@
       if (requestId !== state.lastChargeRequest || vehicleId !== state.selectedVehicleId) return;
       state.lastCharge = result?.lastCharge || null;
       state.driveSinceCharge = result?.driveSinceCharge || null;
+      state.driveSinceTripReset = result?.driveSinceTripReset || null;
       state.lastChargeVehicleId = vehicleId;
       renderLastCharge();
       renderDriveSinceCharge();
+      renderDriveSinceTripReset();
     } catch (error) {
       if (requestId !== state.lastChargeRequest) return;
       console.warn('MOT last charge request failed', error);
@@ -960,6 +1098,10 @@
     renderEfficiencyComparison();
     renderLastCharge();
     renderDriveSinceCharge();
+    renderDriveSinceTripReset();
+    renderAccessStatus();
+    renderTyrePressure();
+    renderSupplyVoltage();
     updateDeviceInfo();
     window.MOTHistoryChart?.render?.();
   });
@@ -1020,6 +1162,21 @@
     setText(
       'location-updated',
       `Letzte Aktualisierung ${relative} · ${absolute}`
+    );
+  }
+
+  function renderLocationAltitude() {
+    const rawAltitude = state.values['location/altitude_m'];
+    const altitude = rawAltitude === null || rawAltitude === undefined || rawAltitude === ''
+      ? NaN
+      : Number(rawAltitude);
+    const receivedAt = parseTimestampMs(state.metadata['location/altitude_m']?.receivedAt);
+    const label = receivedAt && Date.now() - receivedAt > LOCATION_CURRENT_MS
+      ? 'Letzte Höhe'
+      : 'Aktuelle Höhe';
+    setText(
+      'location-altitude',
+      Number.isFinite(altitude) ? `· ${label} ${Math.round(altitude)} m` : '· Aktuelle Höhe -- m'
     );
   }
 
@@ -1090,6 +1247,114 @@
     setText('charging-main', label);
     setText('charging-card', label);
     updatePowerFreshness();
+    renderAccessStatus();
+  }
+  function topicTrue(value) {
+    return value === true || Number(value) === 1 || String(value).toLowerCase() === 'true';
+  }
+  function renderSupplyVoltage() {
+    const voltage = Number(state.values['system/supply_voltage']);
+    const receivedAt = parseTimestampMs(state.metadata['system/supply_voltage']?.receivedAt);
+    const explicitValid = state.values['system/supply_voltage_valid'];
+    const valid = explicitValid !== false && Number(explicitValid) !== 0 && receivedAt > 0 &&
+      Number.isFinite(voltage) && voltage >= 6 && voltage <= 18;
+    const sourceAge = Number(state.values['system/supply_voltage_source_age_s']);
+    const measurementAt = valid
+      ? Math.max(0, receivedAt - (Number.isFinite(sourceAge) && sourceAge > 0 ? sourceAge * 1000 : 0))
+      : 0;
+    const stale = valid && Date.now() - measurementAt > SUPPLY_STALE_MS;
+    const undervoltage = valid && topicTrue(state.values['system/supply_undervoltage']);
+    const overvoltage = valid && topicTrue(state.values['system/supply_overvoltage']);
+    const alarm = undervoltage || overvoltage;
+    const warning = valid && !alarm && (voltage < 12.2 || voltage > 14.2);
+    setText('vehicle-supply-voltage', valid ? `${fmtNum(voltage, 2)} V` : '--');
+    setText('vehicle-supply-status', valid
+      ? translate(undervoltage ? 'Unterspannungsalarm' : overvoltage ? 'Überspannungsalarm' : warning ? 'GEL-Batterie prüfen' : 'Normal')
+      : translate('Nicht verfügbar'));
+    setText('vehicle-supply-updated', measurementAt
+      ? window.MOTFreshness.status(measurementAt, SUPPLY_STALE_MS, {
+        locale: activeLocale(),
+        translate,
+        absoluteAfterMs: SUPPLY_STALE_MS,
+        fullYear: true
+      })
+      : translate('Stand: unbekannt'));
+    const source = String(state.values['system/supply_voltage_source'] || '');
+    const sourceLabel = source === 'bm2_ble'
+      ? translate('BM2-Batteriemonitor')
+      : source === 'adapter_adc'
+        ? translate('Adaptermessung')
+        : translate('nicht verfügbar');
+    const ageLabel = Number.isFinite(sourceAge) && sourceAge > 0
+      ? ` · ${Math.round(sourceAge)} s ${translate('Messalter')}` : '';
+    const staleLabel = stale ? ` · ${translate('Letzter Wert')}` : '';
+    setText('vehicle-supply-source', valid
+      ? `${translate('Quelle')}: ${sourceLabel}${ageLabel}${staleLabel}`
+      : `${translate('Quelle')}: ${translate('nicht verfügbar')}`);
+    const status = $('vehicle-supply-status');
+    status?.classList.toggle('warning-text', warning);
+    status?.classList.toggle('alarm-text', alarm);
+    $('board-network')?.setAttribute('data-voltage-state', alarm ? 'alarm' : warning ? 'warning' : valid ? 'normal' : 'unknown');
+    $('board-network')?.setAttribute('data-voltage-stale', stale ? 'true' : 'false');
+  }
+  function renderTyrePressure() {
+    const tyres = [
+      ['front-left', 'vehicle/tyre_pressure_front_left'],
+      ['front-right', 'vehicle/tyre_pressure_front_right'],
+      ['rear-left', 'vehicle/tyre_pressure_rear_left'],
+      ['rear-right', 'vehicle/tyre_pressure_rear_right']
+    ];
+    tyres.forEach(([id, topic]) => {
+      const pressure = Number(state.values[topic]);
+      const validSignal = state.values[`${topic}_valid`];
+      const valid = validSignal !== false && Number(validSignal) !== 0 &&
+        Number.isFinite(pressure) && pressure >= 0.5 && pressure <= 5;
+      const ageSeconds = Number(state.values[`${topic}_age_s`]);
+      const stale = valid && (topicTrue(state.values[`${topic}_stale`]) ||
+        (Number.isFinite(ageSeconds) && ageSeconds > 600));
+      const alarm = valid && pressure <= 1.70;
+      const warning = valid && pressure > 2.00;
+      setText(`tyre-${id}`, valid ? `${fmtNum(pressure, 2)} bar` : '--');
+      setText(`tyre-${id}-state`, valid
+        ? stale
+          ? `${translate('Letzter Wert')}${Number.isFinite(ageSeconds)
+              ? ` · ${Math.max(10, Math.round(ageSeconds / 60))} min` : ''}`
+          : translate(alarm ? 'Alarm' : warning ? 'Prüfen' : 'Normal')
+        : translate('Nicht verfügbar'));
+      const card = document.querySelector(`[data-tyre="${id}"]`);
+      card?.setAttribute('data-pressure-state', alarm ? 'alarm' : warning ? 'warning' : valid ? 'normal' : 'unknown');
+      card?.setAttribute('data-pressure-stale', stale ? 'true' : 'false');
+    });
+  }
+  function renderAccessStatus() {
+    const element = $('access-status');
+    if (!element) return;
+    const valid = topicTrue(state.values['access/central_lock_valid']);
+    const locked = topicTrue(state.values['access/central_locked']);
+    const doorOpen = topicTrue(state.values['access/door_open']);
+    const plugged = topicTrue(state.values['charging/plugged']);
+    const charging = topicTrue(state.values['charging/is_charging']);
+    const speed = Number(state.values['display/speed_kmh'] ?? state.values['display/speed']);
+    const stopped = !Number.isFinite(speed) || speed <= 1;
+    let status = 'unknown';
+    let label = 'Schlossstatus nicht verfügbar';
+    let detail = 'Elektronischer Zentralverschluss · Display-CAN';
+    let icon = '◇';
+    if (doorOpen) {
+      status = 'warning'; label = 'Tür offen'; detail = 'Fahrzeugzugang offen'; icon = '!';
+    } else if (plugged || charging) {
+      status = 'warning'; label = 'Schlossstatus nicht bestätigt';
+      detail = 'Beim Laden kann der gemeldete Zustand stehen bleiben'; icon = '?';
+    } else if (valid && locked) {
+      status = 'locked'; label = 'Verriegelt'; detail = 'Elektronisch gemeldeter Zentralverschluss'; icon = '✓';
+    } else if (valid) {
+      status = stopped ? 'warning' : 'unlocked'; label = 'Entriegelt';
+      detail = stopped ? 'Fahrzeug steht und ist elektronisch entriegelt' : 'Während der Fahrt normal'; icon = '○';
+    }
+    element.dataset.state = status;
+    element.querySelector('.access-status-icon').textContent = icon;
+    setText('access-status-label', translate(label));
+    setText('access-status-detail', translate(detail));
   }
   function applyTopic(topic, payload, metadata = null) {
     const base = baseTopic() + '/';
@@ -1105,12 +1370,19 @@
       state.metadata[key] = { receivedAt: Date.now() };
     }
     switch (key) {
-      case 'display/soc': setSoc(val); break;
-      case 'display/speed_kmh': case 'display/speed': setText('speed-main', fmtNum(val,0)); setText('speed-card', fmtNum(val,0)); updateBmsPowerFlow(); break;
-      case 'display/odometer_km': case 'display/odo': setText('odo-main', `${fmtNum(val,0)} km`); break;
+      case 'display/soc': renderResolvedSoc(); break;
+      case 'display/speed_kmh': case 'display/speed': {
+        const converted = state.unitSystem === 'uk' ? Number(val) * 0.621371192237334 : Number(val);
+        setText('speed-main', fmtNum(converted, 0)); setText('speed-card', fmtNum(converted, 0));
+        setText('speed-main-unit', state.unitSystem === 'uk' ? 'mph' : 'km/h');
+        setText('speed-card-unit', state.unitSystem === 'uk' ? 'mph' : 'km/h');
+        updateBmsPowerFlow(); renderAccessStatus(); break;
+      }
+      case 'display/odometer_km': case 'display/odo': setText('odo-main', formatDistance(val)); break;
       case 'display/estimated_range_km': case 'display/range': state.values.range = val; renderRangeForecast(); break;
       case 'charging/is_charging': renderChargingState(); updateBmsPowerFlow(); break;
       case 'charging/plugged': renderChargingState(); break;
+      case 'access/central_lock_valid': case 'access/central_locked': case 'access/door_open': renderAccessStatus(); break;
       case 'charging/power_signed': case 'charging/power_display': {
         const p=Number(val)/10;
         const charging = state.values['charging/is_charging'] === true || Number(state.values['charging/is_charging']) === 1;
@@ -1134,11 +1406,13 @@
         setText('bms-soc-display', `${fmtNum(val,0)}%`);
         $('bms-soc-display-row')?.removeAttribute('hidden');
         $('bms-soc-details')?.removeAttribute('hidden');
+        renderResolvedSoc();
         break;
       case 'bms/standard_soc':
         setText('bms-standard-soc', `${fmtNum(val,2)}%`);
         $('bms-standard-soc-row')?.removeAttribute('hidden');
         $('bms-soc-details')?.removeAttribute('hidden');
+        renderResolvedSoc();
         break;
       case 'bms/soh_percent':
         setText('bms-soh', `${fmtNum(val,2)}%`);
@@ -1162,11 +1436,28 @@
         // not make retained OBD2 values appear current.
         break;
       case 'system/uptime': case 'system/uptime_sec': setText('uptime', uptime(val)); break;
+      case 'system/supply_voltage': case 'system/supply_undervoltage': case 'system/supply_overvoltage':
+      case 'system/supply_voltage_source': case 'system/supply_voltage_source_age_s':
+      case 'system/supply_voltage_valid': case 'system/supply_voltage_stale': renderSupplyVoltage(); break;
+      case 'vehicle/tyre_pressure_front_left': case 'vehicle/tyre_pressure_front_right':
+      case 'vehicle/tyre_pressure_rear_left': case 'vehicle/tyre_pressure_rear_right':
+      case 'vehicle/tyre_pressure_front_left_age_s': case 'vehicle/tyre_pressure_front_right_age_s':
+      case 'vehicle/tyre_pressure_rear_left_age_s': case 'vehicle/tyre_pressure_rear_right_age_s':
+      case 'vehicle/tyre_pressure_front_left_stale': case 'vehicle/tyre_pressure_front_right_stale':
+      case 'vehicle/tyre_pressure_rear_left_stale': case 'vehicle/tyre_pressure_rear_right_stale':
+      case 'vehicle/tyre_pressure_front_left_valid': case 'vehicle/tyre_pressure_front_right_valid':
+      case 'vehicle/tyre_pressure_rear_left_valid': case 'vehicle/tyre_pressure_rear_right_valid':
+      case 'vehicle/tyre_pressure_alarm': renderTyrePressure(); break;
+      case 'vehicle/vcu_software_version': setText('vehicle-vcu-version', val || '--'); break;
+      case 'vehicle/ipc_software_version': setText('vehicle-ipc-version', val || '--'); break;
+      case 'vehicle/bdu_software_version': setText('vehicle-bdu-version', val || '--'); break;
       case 'location/latitude': case 'location/lat': case 'gps/latitude': case 'gps/lat': updateCoords('mqtt'); break;
       case 'location/longitude': case 'location/lon': case 'gps/longitude': case 'gps/lon': updateCoords('mqtt'); break;
+      case 'location/altitude_m': renderLocationAltitude(); break;
     }
     if (OBD2_FRESHNESS_KEYS.includes(key)) updateObd2Freshness();
-    if (key === 'display/soc') updateSocFreshness();
+    if (ADAPTER_FRESHNESS_KEYS.includes(key)) updateAdapterFreshness();
+    if (SOC_TOPIC_PRIORITY.includes(key)) updateSocFreshness();
     if (CHARGING_FRESHNESS_KEYS.includes(key) || POWER_FRESHNESS_KEYS.includes(key)) updatePowerFreshness();
 
     if (dataSourceCfg.type === 'legacy-mqtt') {
@@ -1285,6 +1576,7 @@ function resetDashboardForVehicle(vehicleId) {
   state.lastMessage = 0;
   state.networkMode = '--';
   state.deviceIp = '--';
+  state.adapterLastSeenMs = 0;
   state.vehicleLastSeenMs = 0;
   state.vehicleLastSeenSource = '';
   state.rangeForecast = null;
@@ -1296,10 +1588,13 @@ function resetDashboardForVehicle(vehicleId) {
   state.efficiencyComparisonRequest += 1;
   state.lastCharge = null;
   state.driveSinceCharge = null;
+  state.driveSinceTripReset = null;
   state.lastChargeVehicleId = null;
   state.lastChargeRequest += 1;
   state.rangeKmAt100 = Number(vehicleCfg.defaultRangeKmAt100 || 140);
   state.rangeReserveSoc = 0;
+  state.unitSystem = 'metric';
+  window.MOTUnitSystem = 'metric';
 
   setText('side-vehicle', vehicleId || '--');
   setText('side-topic', vehicleId ? `${baseTopic(vehicleId)}/#` : '--');
@@ -1322,6 +1617,13 @@ function resetDashboardForVehicle(vehicleId) {
   setText('trip', '-- km');
   setText('consumption', '--');
   setText('drive-time', '--');
+  setText('vehicle-supply-voltage', '--');
+  setText('vehicle-supply-status', '--');
+  setText('vehicle-supply-updated', 'Stand: unbekannt');
+  setText('vehicle-vcu-version', '--');
+  setText('vehicle-ipc-version', '--');
+  setText('vehicle-bdu-version', '--');
+  $('vehicle-supply-status')?.classList.remove('warning-text');
   $('efficiency-comparison')?.setAttribute('hidden', '');
 
   setText('charging-main', 'Keine Daten');
@@ -1396,7 +1698,9 @@ function updateVehicleSelector(vehicles) {
 }
 
 async function selectVehicle(vehicleId) {
-  if (!vehicleId || vehicleId === state.selectedVehicleId) return;
+  if (!vehicleId) return;
+  state.portal?.setVehicle(vehicleId);
+  if (vehicleId === state.selectedVehicleId) return;
 
   state.selectedVehicleId = vehicleId;
   resetDashboardForVehicle(vehicleId);
@@ -1406,10 +1710,39 @@ async function selectVehicle(vehicleId) {
     await state.dataProvider.selectVehicle(vehicleId);
   }
   await loadNotificationPreferences(true);
+  await refreshAbrpManualSocAccess(true);
   loadRangeForecast().catch(error => console.warn('Range forecast failed:', error));
   loadEfficiencyComparison().catch(error => console.warn('Efficiency comparison failed:', error));
   loadLastCharge().catch(error => console.warn('Last charge failed:', error));
   window.MOTHistoryChart?.render?.();
+}
+
+async function refreshAbrpManualSocAccess(force = false) {
+  const configuredVehicles = Array.isArray(cfg.awsBackend?.abrpManualSocVehicleIds)
+    ? cfg.awsBackend.abrpManualSocVehicleIds.map(String) : [];
+  const configured = configuredVehicles.includes(String(state.selectedVehicleId || ''));
+  document.querySelectorAll('[data-abrp-soc-nav]').forEach(link => {
+    link.hidden = !configured;
+  });
+  if (!configured || !state.dataProvider?.getAbrpManualSoc
+      || !auth?.isAuthenticated() || !state.selectedVehicleId) return;
+  const now = Date.now();
+  if (!force && state.abrpManualSocVehicleId === state.selectedVehicleId
+      && now - state.abrpManualSocCheckedAt < 300000) return;
+  state.abrpManualSocVehicleId = state.selectedVehicleId;
+  state.abrpManualSocCheckedAt = now;
+  try {
+    const status = await state.dataProvider.getAbrpManualSoc();
+    document.querySelectorAll('[data-abrp-soc-nav]').forEach(link => {
+      link.hidden = status?.enabled !== true;
+    });
+  } catch (error) {
+    if ([403, 404].includes(error?.status)) {
+      document.querySelectorAll('[data-abrp-soc-nav]').forEach(link => { link.hidden = true; });
+    } else {
+      console.warn('ABRP manual SOC status failed:', error);
+    }
+  }
 }
 
 function renderNotificationPreferences(preferences = null, message = '') {
@@ -1418,7 +1751,20 @@ function renderNotificationPreferences(preferences = null, message = '') {
   if (preferences) {
     state.rangeKmAt100 = Number(preferences.rangeKmAt100 || vehicleCfg.defaultRangeKmAt100 || 140);
     state.rangeReserveSoc = Number(preferences.rangeReserveSoc || 0);
+    state.unitSystem = units()?.normalize(preferences.unitSystem) || 'metric';
+    window.MOTUnitSystem = state.unitSystem;
     renderRangeForecast();
+    renderEfficiencyComparison();
+    renderDriveSinceCharge();
+    const currentSpeed = Number(state.values['display/speed_kmh'] ?? state.values['display/speed']);
+    const displayedSpeed = state.unitSystem === 'uk' ? currentSpeed * 0.621371192237334 : currentSpeed;
+    setText('speed-main', Number.isFinite(displayedSpeed) ? fmtNum(displayedSpeed, 0) : '--');
+    setText('speed-card', Number.isFinite(displayedSpeed) ? fmtNum(displayedSpeed, 0) : '--');
+    setText('speed-main-unit', state.unitSystem === 'uk' ? 'mph' : 'km/h');
+    setText('speed-card-unit', state.unitSystem === 'uk' ? 'mph' : 'km/h');
+    const odometer = Number(state.values['display/odometer_km'] ?? state.values['display/odo']);
+    setText('odo-main', formatDistance(odometer));
+    window.MOTHistoryChart?.render?.();
   }
   if (!panel) return;
   panel.hidden = !supported || !state.selectedVehicleId;
@@ -1676,11 +2022,21 @@ function startDataProvider() {
       onVehicles: vehicles => {
         const previous = state.selectedVehicleId;
         updateVehicleSelector(vehicles);
-        const selected = provider.getSelectedVehicleId?.();
+        const providerSelected = provider.getSelectedVehicleId?.();
+        const selected = state.portal?.resolveVehicle(vehicles, providerSelected || state.selectedVehicleId)
+          || providerSelected;
 
         if (selected) {
           state.selectedVehicleId = selected;
+          state.portal?.setVehicle(selected);
           updateVehicleSelector(vehicles);
+          refreshAbrpManualSocAccess(true).catch(error => {
+            console.warn('ABRP manual SOC access failed:', error);
+          });
+
+          if (selected !== providerSelected) {
+            provider.selectVehicle?.(selected).catch(error => console.warn('Vehicle selection failed:', error));
+          }
 
           if (selected !== previous) {
             resetDashboardForVehicle(selected);
@@ -1694,12 +2050,17 @@ function startDataProvider() {
       },
       onOnboardingRequired: required => renderOnboarding(required),
       onSnapshot: snapshot => {
-        if (snapshot?.vehicleId) state.selectedVehicleId = snapshot.vehicleId;
+        if (snapshot?.vehicleId) {
+          state.selectedVehicleId = snapshot.vehicleId;
+          state.portal?.setVehicle(snapshot.vehicleId);
+        }
         state.metadata = snapshot?.metadata || {};
         updateObd2Freshness();
         updateSocFreshness();
         updatePowerFreshness();
         updateCoords('mqtt');
+        renderLocationAltitude();
+        refreshAbrpManualSocAccess().catch(error => console.warn('ABRP manual SOC access failed:', error));
       },
       onError: error => console.error('MOT data provider error:', error)
     });
@@ -1742,6 +2103,7 @@ function startDataProvider() {
     initStatic();
     resetDashboardForVehicle(state.selectedVehicleId);
     updateVehicleSelector([]);
+    const authenticationCallback = new URLSearchParams(window.location.search).has('code');
 
     if (auth) {
       renderAuthState('Sitzung wird geprüft…');
@@ -1759,9 +2121,25 @@ function startDataProvider() {
         return;
       }
     }
+    state.portal = await window.MOTPortalState?.create?.(auth);
+    if (auth && state.portal?.resumeFromMain({ afterLogin: authenticationCallback })) return;
+    state.portal?.rememberScreen('main');
+    state.portal?.updateLinks(state.selectedVehicleId);
+    state.layout = window.MOTDashboardLayout?.create?.({
+      portal: state.portal,
+      page: 'main',
+      breakpoint: 900,
+      toolbarParent: '.main',
+      containers: [
+        { id: 'primary', selector: '.hero-metrics', orderBase: { mobile: 19, desktop: 0 } },
+        { id: 'details', selector: '.grid', orderBase: { mobile: 49, desktop: 0 } },
+        { id: 'history', selector: '.history-split' }
+      ]
+    });
     setLiveStatus({ state: 'connecting', detail: 'WebSocket wird initialisiert' });
     startDataProvider();
     window.setInterval(() => loadLastCharge().catch(error => console.warn('Last charge refresh failed:', error)), 60000);
+    window.setInterval(() => refreshAbrpManualSocAccess().catch(error => console.warn('ABRP manual SOC access refresh failed:', error)), 300000);
     await Promise.all([loadFirmwareAccess(), loadPasswordRecoveryAccess(), loadUsbDiagnosticsAccess()]);
   }
 

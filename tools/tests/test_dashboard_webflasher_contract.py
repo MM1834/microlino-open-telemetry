@@ -1,4 +1,5 @@
 import pathlib
+import subprocess
 import unittest
 
 
@@ -18,7 +19,11 @@ class DashboardWebFlasherContractTests(unittest.TestCase):
         source = (DASHBOARD / "js/firmware/web-flasher.js").read_text(encoding="utf-8")
         self.assertIn("'nanoesp32c6-n16'", source)
         self.assertIn("'xiao-esp32c6'", source)
+        self.assertIn("'waveshare-esp32-c6-lcd-128-b'", source)
+        self.assertIn("'waveshare-esp32-c6-lcd-128-b-update'", source)
+        self.assertIn("'waveshare-esp32-s3-touch-lcd-185c-v2'", source)
         self.assertIn("const CHIP_FAMILY = 'ESP32-C6'", source)
+        self.assertIn("const ESP32_S3_FAMILY = 'ESP32-S3'", source)
         self.assertIn("flashSizeBytes: 16 * 1024 * 1024", source)
         self.assertIn("flashSizeBytes: 4 * 1024 * 1024", source)
         self.assertIn("const APPLICATION_OFFSET = 0x10000", source)
@@ -33,6 +38,9 @@ class DashboardWebFlasherContractTests(unittest.TestCase):
         self.assertIn("packet = this._appendArray(packet, this._intToByteArray(0))", source)
         self.assertIn("const spiAttachPacket = new Uint8Array(8)", source)
         self.assertIn("await loader.runStub()", source)
+        self.assertIn("await verifyDisplayLayout(loader, release)", source)
+        self.assertIn("await loader.readFlash(requirement.offset, requirement.size)", source)
+        self.assertIn("await loader.readFlash(\n    requirement.partitionTableOffset", source)
         self.assertIn("if (stubFlashId !== flashId)", source)
         self.assertIn("let bootloaderSession = false", source)
         self.assertIn("if (resetToApplication && bootloaderSession && currentTransport)", source)
@@ -42,7 +50,9 @@ class DashboardWebFlasherContractTests(unittest.TestCase):
         self.assertIn("await activeTransport.setRTS(false)", source)
         self.assertIn("bootloaderSession = true;\n        await loader.detectChip()", source)
         self.assertIn("factoryErase !== false", source)
-        self.assertIn("address: APPLICATION_OFFSET", source)
+        self.assertIn("installMode: 'factory-install'", source)
+        self.assertIn("offset: 0", source)
+        self.assertIn("address: profile.offset", source)
         self.assertIn("eraseAll: false", source)
         self.assertIn("flashSize: profile.flashSizeLabel", source)
         self.assertIn("Falls der Adapter nach 60 Sekunden nicht wieder im Netzwerk ist", source)
@@ -58,6 +68,7 @@ class DashboardWebFlasherContractTests(unittest.TestCase):
         self.assertLess(source.index("flashId === 0 || flashId === 0xffffff"), write_at)
         self.assertLess(source.index("await loader.runStub()"), write_at)
         self.assertLess(source.index("if (stubFlashId !== flashId)"), write_at)
+        self.assertLess(source.index("await verifyDisplayLayout(loader, release)"), write_at)
         self.assertLess(source.index("loader.DETECTED_FLASH_SIZES"), write_at)
         self.assertLess(source.index("crypto.subtle.digest('SHA-256'"), write_at)
         self.assertLess(source.index("actualSha256 !== release.sha256"), write_at)
@@ -67,6 +78,49 @@ class DashboardWebFlasherContractTests(unittest.TestCase):
         self.assertIn("selectedPort = port", connect_source)
         self.assertLess(flash_source.index("actualSha256 !== release.sha256"), flash_source.index("new Transport"))
         self.assertLess(flash_source.index("new Transport"), flash_source.index("loader.detectChip"))
+
+    def test_display_layout_guard_accepts_exact_marker_and_rejects_corruption(self) -> None:
+        module_uri = (DASHBOARD / "js/firmware/web-flasher.js").as_uri()
+        script = f"""
+          const {{ verifyDisplayLayout }} = await import('{module_uri}');
+          const partition = new Uint8Array(0xc00).fill(0x5a);
+          const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', partition));
+          const marker = new Uint8Array(128);
+          marker.set(new TextEncoder().encode('MOTDISPLAYLAYOUT'), 0);
+          new DataView(marker.buffer).setUint32(16, 1, true);
+          const target = new TextEncoder().encode('waveshare-esp32-c6-lcd-128-b');
+          marker[20] = target.length;
+          marker.set(target, 21);
+          marker.set(digest, 64);
+          marker.set(new Uint8Array(await crypto.subtle.digest('SHA-256', marker.slice(0, 96))), 96);
+          const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+          const release = {{ requiredLayoutMarker: {{
+            offset: 0x8c00, size: 128, schemaVersion: 1,
+            target: 'waveshare-esp32-c6-lcd-128-b',
+            sha256: hex(new Uint8Array(await crypto.subtle.digest('SHA-256', marker))),
+            partitionTableOffset: 0x8000, partitionTableSize: 0xc00,
+            partitionTableSha256: hex(digest)
+          }} }};
+          let reads = 0;
+          const loader = {{
+            readFlash: async () => (++reads === 1 ? marker : partition),
+            info: () => {{}}
+          }};
+          await verifyDisplayLayout(loader, release);
+          const damaged = marker.slice(); damaged[30] ^= 1;
+          reads = 0;
+          const badLoader = {{
+            readFlash: async () => (++reads === 1 ? damaged : partition),
+            info: () => {{}}
+          }};
+          let rejected = false;
+          try {{ await verifyDisplayLayout(badLoader, release); }} catch {{ rejected = true; }}
+          if (!rejected || reads !== 1) process.exit(2);
+        """
+        subprocess.run(
+            ["node", "--input-type=module", "-e", script],
+            check=True, cwd=ROOT, capture_output=True, text=True,
+        )
 
     def test_usb_selection_keeps_adapter_online_until_confirmed_update(self) -> None:
         html = (DASHBOARD / "index.html").read_text(encoding="utf-8")
@@ -87,10 +141,14 @@ class DashboardWebFlasherContractTests(unittest.TestCase):
         admin_html = (DASHBOARD / "administration/index.html").read_text(encoding="utf-8")
         admin_js = (DASHBOARD / "js/administration.js").read_text(encoding="utf-8")
         self.assertIn('id="admin-firmware-target"', admin_html)
+        self.assertIn('value="waveshare-esp32-c6-lcd-128-b"', admin_html)
+        self.assertIn('value="waveshare-esp32-c6-lcd-128-b-update"', admin_html)
+        self.assertIn('value="waveshare-esp32-s3-touch-lcd-185c-v2"', admin_html)
         self.assertIn("auth.hasGroup('mot-beta-admins')", admin_js)
         self.assertIn("'/api/firmware/grants'", admin_js)
         self.assertIn("'/api/firmware/grants/revoke'", admin_js)
         self.assertIn("approvedRelease.target", (DASHBOARD / "js/firmware/web-flasher.js").read_text(encoding="utf-8"))
+        self.assertIn("web-flasher.js?v=20261028-display-185-pre18", app)
         for path in (
             "/api/firmware/access", "/api/firmware/download", "/api/firmware/result",
             "/api/firmware/grants", "/api/firmware/grants/revoke",
@@ -105,7 +163,7 @@ class DashboardWebFlasherContractTests(unittest.TestCase):
         self.assertIn("#firmware-flasher{order:71;width:100%}", css)
         self.assertIn("#usb-diagnostics{order:72;width:100%}", css)
         self.assertIn("#password-recovery{order:73;width:100%}", css)
-        self.assertIn("dashboard.css?v=20260922-dual-range2", html)
+        self.assertIn("dashboard.css?v=20261103-trip-reset1", html)
 
     def test_esptool_is_vendored_with_license(self) -> None:
         bundle = DASHBOARD / "vendor/esptool-js/bundle-0.6.0.js"

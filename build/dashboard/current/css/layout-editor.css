@@ -1,0 +1,15 @@
+.layout-toolbar{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;position:relative;z-index:4;margin-top:8px;padding-top:8px;border-top:1px solid rgba(158,176,199,.14)}
+.layout-toolbar button{border:1px solid #315472;border-radius:999px;background:#10233a;color:#f4f8ff;padding:8px 13px;font:inherit;font-size:.82rem;font-weight:700;cursor:pointer}
+.layout-toolbar button:hover,.layout-toolbar button:focus-visible{border-color:#35bfff;outline:2px solid rgba(53,191,255,.25);outline-offset:2px}
+.layout-toolbar button[data-layout-action=reset]{color:#ffc247}
+.layout-toolbar [hidden]{display:none!important}
+[data-layout-id]{position:relative}
+.layout-drag-handle{display:none;position:absolute!important;z-index:20;top:9px;right:9px;width:36px;height:36px;align-items:center;justify-content:center;border:1px solid #35bfff!important;border-radius:999px!important;background:#102b45!important;color:#f4f8ff!important;padding:0!important;font:700 1.15rem/1 system-ui!important;box-shadow:0 4px 14px rgba(0,0,0,.35);cursor:grab;touch-action:none}
+.layout-editing .layout-drag-handle{display:flex}
+.layout-editing [data-layout-id]{outline:1px dashed rgba(53,191,255,.7);outline-offset:-2px}
+.layout-editing [data-layout-id] iframe,.layout-editing [data-layout-id] canvas,.layout-editing [data-layout-id] a,.layout-editing [data-layout-id] input,.layout-editing [data-layout-id] select{pointer-events:none}
+.layout-drag-handle:active{cursor:grabbing}
+.layout-ghost{opacity:.28!important}
+.layout-chosen{outline:2px solid #35bfff!important;box-shadow:0 12px 34px rgba(0,0,0,.45)!important}
+@media(max-width:900px){.layout-toolbar{justify-content:flex-end}.layout-toolbar[data-layout-page=main]{order:89;width:100%}.layout-toolbar button{font-size:.76rem;padding:7px 11px}.layout-toolbar[data-editing=true] button{flex:1 1 auto}.layout-drag-handle{top:8px;right:8px}}
+@media(max-width:900px){.layout-editing .hero-metrics,.layout-editing .grid{display:grid!important;grid-template-columns:1fr!important;width:100%;gap:14px}.layout-editing .hero-metrics{order:20}.layout-editing .grid{order:50}.layout-editing .hero-metrics>[data-layout-id],.layout-editing .grid>[data-layout-id]{width:100%}}

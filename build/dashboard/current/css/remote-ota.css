@@ -1,0 +1,19 @@
+.remote-ota-content { display: grid; gap: 1rem; }
+.remote-ota-target-card { display: grid; grid-template-columns: 1fr minmax(12rem, 20rem) auto; align-items: end; gap: 1rem; }
+.remote-ota-target-card > div:first-child { grid-column: 1 / -1; }
+.remote-ota-heading { display: flex; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
+.remote-ota-gate { display: inline-block; margin-top: .35rem; padding: .25rem .6rem; border-radius: 999px; background: #4b2630; color: #ffb3bd; }
+.remote-ota-gate[data-state="open"] { background: #173f34; color: #8bf0c9; }
+.remote-ota-empty { padding: 1rem; border: 1px dashed rgba(255,255,255,.22); border-radius: .65rem; color: var(--muted, #9aa8ba); }
+.remote-ota-warning { display: grid; gap: .3rem; margin: 1rem 0; padding: 1rem; border-left: 4px solid #f2b84b; background: rgba(242,184,75,.09); }
+.remote-ota-confirm { margin: 1rem 0; }
+.remote-ota-history-card table { width: 100%; }
+.remote-ota-state { font-weight: 700; }
+.remote-ota-state[data-state="SUCCEEDED"] { color: #70ddb3; }
+.remote-ota-state[data-state="FAILED"], .remote-ota-state[data-state="REJECTED"] { color: #ff8d9c; }
+.remote-ota-state[data-state="IN_PROGRESS"], .remote-ota-state[data-state="QUEUED"] { color: #f2c66d; }
+@media (max-width: 720px) {
+  .remote-ota-target-card { grid-template-columns: 1fr; }
+  .remote-ota-target-card > div:first-child { grid-column: auto; }
+  .remote-ota-history-card .admin-grants-table-wrap { overflow-x: auto; }
+}

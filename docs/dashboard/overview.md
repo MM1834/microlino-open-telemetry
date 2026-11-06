@@ -9,13 +9,129 @@ to static content, runtime status and error messages, accessibility labels,
 locale-sensitive dates and History chart annotations. The local firmware wizard
 is a separate surface and remains English-only.
 
+The authenticated Settings page also stores an independent unit system for each
+user/vehicle assignment. `metric` is the compatibility default when the setting
+is absent or invalid. The optional UK presentation uses miles, mph and mi/kWh on
+the main dashboard, Fahrt, speed History and journey/daily email summaries.
+Firmware, CAN values, backend telemetry, range forecasting and fleet statistics
+remain canonical in kilometres, km/h and kWh/100 km. The configured full-range
+value is converted back to kilometres before persistence. Because mi/kWh is the
+reciprocal efficiency representation, personal and community values are each
+converted before their displayed difference is calculated. This setting is
+independent of the portal and notification language.
+
+The four operational portal screens (main Dashboard, Fahrt, MOT Lite and MOT
+Lite Fahrt) share one browser-local last-vehicle preference scoped by Cognito
+subject. Navigation also carries the selected vehicle explicitly, while every
+target still validates it against the current server-authorized list. The main
+entry can resume the last of those four screens once per new browser session;
+Settings and Administration are never automatic resume targets.
+
+Each operational screen offers an explicit layout edit mode. SortableJS remains
+inactive during normal use, so touch scrolling and card controls keep their
+existing behavior. Saved orders are versioned, browser-local and separate for
+desktop and mobile. Existing semantic groups remain intact, cards cannot be
+resized, and reset restores the canonical order.
+
+On desktop widths the sticky left navigation is its own viewport-bounded vertical
+scroll region. Brand, navigation entries and the lower connection/information
+card retain their natural height, so short Safari windows can reach Settings,
+Administration and the complete information card without moving the dashboard
+content. Mobile layouts continue to use their existing navigation instead.
+
+The integrated **MOT Lite** page is a deliberately bounded view for the original
+WiCAN firmware line. It presents the REV11 Standard-CAN decoder/cloud contract:
+decoder-specific SOC, pack voltage/current/power, vehicle power and flow,
+provisional cell extrema, plugged/charging state, adapter reachability and the
+six retained adapter-information fields. It does not infer speed, range,
+location, journey data or temperature values that the WiCAN decoder does not
+provide. The page reuses the existing authentication, vehicle selector and four-
+language catalog; independent MOT Lite settings or product navigation remain
+future work.
+
+The detail page links to a separate **MOT Lite Fahrt** view. On a smartphone its
+first viewport prioritizes live vehicle power/flow, Standard-CAN SOC,
+plug/charge state, pack voltage/current and connection freshness. It shares the
+main journey view's explicit Screen Wake Lock control and does not add unsupported
+speed, journey or range calculations. The later 12-V board-network measurement
+is intentionally not part of this view. MOT-LITE-12V-001 instead plans the
+newest valid `system/supply_voltage` value on a dedicated responsive
+**12-V-Bordnetz** panel with the GEL warning/alarm ranges. The adjacent
+**Fahrzeug-Information** panel presents all four tyre positions from fresh,
+locally assigned sensors. Values at or below `1.70 bar` are red, `1.71–2.00 bar`
+is normal and values above `2.00 bar` use a restrained amber warning. Missing or
+stale wheel values remain unavailable. Qualified
+`system/supply_undervoltage` and `system/supply_overvoltage` states are red;
+near-limit voltage is amber. Missing topics preserve the existing `--` behavior
+for older adapters. Both panels are part of the general authenticated dashboard,
+use the optional adapter sources and are deliberately absent from Fahrt and MOT
+Lite Fahrt.
+
+The overview adds a compact vehicle-access row below the four primary metrics.
+It shows the electronically reported central-lock state from Display-CAN frame
+`0x601`. A confirmed locked state is green; an electronically unlocked vehicle
+at standstill is amber. While plugged in or charging, the row deliberately says
+that the lock state is not confirmed: field testing showed that the reported
+byte can remain at its previous value throughout charging and after unplugging
+until another electronic lock/unlock action. Mechanical key operation is not
+represented reliably and the UI therefore never describes this signal as proof
+that the vehicle is physically secured. The journey view mirrors the result in
+a small header chip rather than adding another card.
+
+The main-page grid also includes a responsive **Software-Versionen** card for
+the passively received VCU, IPC and BDU software versions. Desktop shows the
+three values side by side; smartphone widths stack them for legibility. Missing
+topics remain `--`, and changing vehicles clears all three values before the new
+snapshot arrives.
+
+For N16 journeys using the firmware counter, the Fahrt distance card also shows
+the recuperation power peak of the current or last completed journey and the
+highest retained peak for that vehicle. Both are expressed in kW and remain `--`
+for older firmware or journeys without fresh peak evidence. The peak is captured
+only while moving outside charging; the portal does not derive it from its
+sampled chart points.
+
+Existing firmware is supported through an `AWS sample` source: Notification
+retains the greatest qualifying BMS power sample it actually receives during
+the journey. A fresh local firmware counter takes precedence and is labelled
+`measured locally`. The source distinction is retained for the vehicle maximum;
+an AWS sample is not presented as an unsampled CAN-level peak.
+
+The main dashboard treats Display-CAN `display/soc` as the canonical vehicle
+SOC whenever it is available. Optional Pioneer V1 `bms/soc_display` and V2
+`bms/standard_soc` values remain fallback sources only; a newer timestamp cannot
+override Display-CAN. This protects older Pioneer V1 firmware whose unrelated
+Standard-CAN byte can remain near 100 percent. The dedicated MOT Lite pages
+continue to select their decoder-specific BMS SOC because that hardware has no
+Display-CAN source.
+
+The Microlino/OBD2 connection indicator separates adapter connectivity from
+vehicle telemetry freshness. A fresh adapter heartbeat without fresh CAN-backed
+display telemetry is shown in amber as **Adapter connected**. Fresh SOC, speed or
+odometer telemetry changes the indicator to green as **Sending data**. When the
+adapter heartbeat is no longer fresh, the indicator is red/offline. This prevents
+a powered and cloud-connected adapter that is not attached to a vehicle from
+appearing faulty while preserving a clear distinction from real vehicle data.
+
+The portal uses one freshness presentation across the main Dashboard, Fahrt,
+MOT Lite, MOT Lite Fahrt and the speed/power History statuses. Its form is
+`Stand: <time> · current|stale` in the selected language. Ages below 24 hours
+are relative (seconds, minutes or hours); from 24 hours onward the portal shows
+the locale-specific date and time. Missing timestamps are `Stand: unknown`.
+Existing per-signal freshness thresholds remain unchanged.
+The 12-V board-network card applies a dedicated one-hour boundary to the latest
+plausible measurement. Up to one hour it shows a relative `Stand: ... · aktuell`
+label. After one hour it retains the last voltage for diagnostic context and
+switches to the locale-specific full date and time plus `veraltet`; an explicit
+invalid measurement remains unavailable. When the monitor reports a source age,
+that age is subtracted from the cloud receipt timestamp so the label describes
+the measurement rather than merely the latest publication.
 The adaptive charging/power overview card evaluates the authoritative timestamp
 of the topics used by its current mode. After the existing 120-second freshness
 boundary, the retained charging or power presentation is dimmed and annotated
-with `Nicht aktuell · letzter Messpunkt hh:mm`; a fresh update clears the marker.
-The net-power History card uses the same current/stale wording. Its timestamp is
-derived from the last real power sample rather than synthetic zeroes used only to
-close inactive chart gaps.
+with the shared stale status; a fresh update clears the marker. The net-power
+History card uses the same wording. Its timestamp is derived from the last real
+power sample rather than synthetic zeroes used only to close inactive chart gaps.
 For the AWS backend it renders authorized SOC, Speed, signed-power, charging and
 plugged history for 24 hours, 7 days and 30 days. Speed and power gaps are closed
 at zero in the chart rather than linearly interpolated across missing reception.
@@ -27,6 +143,22 @@ AWS History is loaded on entry, range selection and actual vehicle changes rathe
 than on the five-second live-state poll. Concurrent same-range requests are
 coalesced, stale responses are ignored, and a transient API failure leaves the
 last successfully rendered charts visible with a warning.
+The History toolbar also provides an explicit **Aktualisieren** action that
+reloads the currently selected 24-hour, 7-day or 30-day range without changing
+that selection.
+The one-hour 12-V freshness presentation and explicit History refresh were
+uploaded and accepted in the hosted portal on 2026-11-06.
+On mouse/trackpad devices, hovering over any History chart selects one shared
+timestamp across SoC, speed, net power and charging/cable. Each available chart
+shows a synchronized guide line and a compact timestamp/value tooltip; binary
+signals are labelled `Ein` or `Aus`. The interaction is disabled for touch-only
+input and does not change the smartphone presentation. A tooltip value is only
+eligible when that signal has a real measurement in the selected History bucket
+(5 minutes for 24 hours, 30 minutes for 7 days and 2 hours for 30 days). Missing
+optional values such as internal SOC remain absent instead of carrying the last
+known or nearest value into an empty interval. The shared hover timestamp snaps
+to the nearest real point of the chart currently under the pointer. Its primary
+value therefore remains visible, while only missing secondary rows are omitted.
 
 The overview range card uses an automatic personal forecast when the backend has
 enough valid distance/SOC evidence. The vehicle card explains the basis as driven
@@ -36,17 +168,15 @@ only displayed forecast. The leading overview card presents that same forecast
 as two compact remaining-distance values: first to the configured SOC reserve,
 then to zero SOC. Both values share the same learned or fixed calculation basis,
 so a configured 15-percent reserve is shown unambiguously as, for example,
-`18 km / 33 km` with `bis 15 % / bis 0 %` labels. On smartphone layouts the
-method line omits its duplicate reserve suffix because both direct value labels
-remain visible. Both `/dashboard/` and `/motbeta/` consume this shared portal
-source.
+`18 km / 33 km` with `bis 15 % / bis 0 %` labels. Both `/dashboard/` and
+`/motbeta/` consume this shared portal source.
 
 The dedicated journey page additionally shows the current or retained-last
 journey distance and the newest real odometer. Its separate `Seit letzter Ladung`
 card uses the SOC and odometer retained when the last qualified charging session
 ended. Between the observed distance and the SOC-based projections it shows the
 backend-derived average net consumption in kWh/100 km; missing or implausible
-evidence stays unavailable. The same card now also shows the measured energy of that completed charge,
+evidence stays unavailable. The same card also shows the measured energy of that completed charge,
 its power-data coverage and the separate SOC estimate when available. Coverage
 below 95 percent labels the measured value as a minimum, matching the charging
 email. It displays observed distance and SOC development immediately but only
@@ -54,6 +184,24 @@ projects range to zero and the configured reserve after at least 5 km and 5 SOC
 percentage points. Missing or inconsistent values remain unavailable rather than
 being inferred. This short-window observation is deliberately separate from the
 long-term personal range forecast.
+
+On smartphone widths the journey header includes a compact sun/moon control for
+a page-local high-contrast light theme. The browser retains the choice locally;
+it affects only the journey page and redraws the canvas chart with matching
+colours. The light background improves daytime readability without changing the
+main dashboard theme.
+
+When filtered GNSS altitude evidence exists, the same current/last-journey
+distance card adds one secondary `Höhenmeter: +… / -… m` line. It is omitted as
+unavailable for older firmware or insufficient samples. The values come from the
+backend journey accumulator rather than directly summing noisy raw GPS samples.
+
+The live `location/altitude_m` value is also shown beside the location heading
+on the main dashboard and in the already reserved status line of the journey
+power card. This adds no card height. Older firmware remains compatible and is
+shown as unavailable until it publishes altitude. Once altitude telemetry is
+older than the existing two-minute location freshness boundary, both views label
+the retained value as `Letzte Höhe` rather than presenting it as current.
 
 The main dashboard's charging card uses that same protected last-charge record in
 its existing energy field. It shows measured energy, marks incomplete coverage as
@@ -167,6 +315,7 @@ detail-card layout is unchanged by this desktop-only rule.
 
 ## Main views
 - Home
+- MOT Lite
 - Battery
 - Vehicle
 - Charging
@@ -213,6 +362,15 @@ vehicle. The page does not start telemetry polling or a WebSocket connection.
 The main dashboard retains only a background preference read for full-range and
 SOC-reserve values because those two settings directly affect its range forecast.
 
+## Journey screen wake lock
+
+The dedicated journey screen requests the browser's standard Screen Wake Lock
+while it is visible. Its compact localized header control shows whether the
+screen is being kept awake and permits release or retry. The request is repeated
+after returning from a hidden tab and released on page exit. Unsupported or
+policy-rejected browsers continue without this convenience; no wake lock is
+requested by the main dashboard.
+
 ## Journey email preference
 
 The optional daily summary is independent from individual journey and charging
@@ -227,6 +385,14 @@ without that channel. The repository UI describes delivery for qualifying
 journeys and notes that each email identifies either `Telemetrie-Schätzung` or
 `Firmware-Zähler` as its energy source. Existing devices use the estimate path;
 future firmware counters can take priority without changing the preference.
+
+The same vehicle-scoped Settings page exposes the controlled tyre-pressure
+notification options independently from the local wheel assignments. The
+adapter owns discovery and front-left/front-right/rear-left/rear-right mapping;
+the portal owns channel opt-in and alarm delivery. The current daily email pilot
+records at most one fresh red-pressure observation per user, vehicle and
+Europe/Zurich day. Tyre-pressure SMS remains a separate, default-off option and
+is not implied by an assigned sensor or by an enabled email channel.
 
 Journey completion normally follows ten minutes of stable standstill. For the
 accepted Pioneer Standard-CAN decoder, a confirmed plug or charging signal is a

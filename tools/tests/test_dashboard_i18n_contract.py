@@ -17,7 +17,7 @@ class DashboardI18nContractTests(unittest.TestCase):
         self.assertIn("<html lang=\"de\">", INDEX)
 
     def test_language_selector_and_catalog_are_loaded(self):
-        self.assertIn('src="js/i18n.js?v=20260922-dual-range1"', INDEX)
+        self.assertIn('src="js/i18n.js?v=20261103-trip-reset1"', INDEX)
         self.assertIn('id="dashboard-language"', INDEX)
         for language in ("de", "en", "fr", "it"):
             self.assertIn(f'<option value="{language}">', INDEX)
@@ -43,6 +43,29 @@ class DashboardI18nContractTests(unittest.TestCase):
             "SMS-Status vorübergehend nicht verfügbar.", "Sitzung wird geprüft…",
         ):
             self.assertIn(f"'{source}':", I18N)
+
+    def test_vehicle_information_and_board_network_copy_is_localized(self):
+        expected = {
+            "en": (
+                "'Rot': 'Red'", "'Grün': 'Green'", "'Gelb': 'Yellow'",
+                "'GEL Warnbereich': 'GEL warning range'",
+                "Alarm only after three consecutive 60-second measurement cycles",
+            ),
+            "fr": (
+                "'Rot': 'Rouge'", "'Amber': 'Orange'", "'Grün': 'Vert'", "'Gelb': 'Jaune'",
+                "'GEL Warnbereich': 'Plage d’avertissement GEL'",
+                "Alarme uniquement après trois cycles de mesure consécutifs",
+            ),
+            "it": (
+                "'Rot': 'Rosso'", "'Amber': 'Ambra'", "'Grün': 'Verde'", "'Gelb': 'Giallo'",
+                "'GEL Warnbereich': 'Intervallo di avviso GEL'",
+                "Allarme solo dopo tre cicli di misurazione consecutivi",
+            ),
+        }
+        for language, markers in expected.items():
+            with self.subTest(language=language):
+                for marker in markers:
+                    self.assertIn(marker, I18N)
 
     def test_value_dependent_time_and_reserve_patterns_are_localized(self):
         for marker in (

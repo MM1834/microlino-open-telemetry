@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#07111f" />
+  <title>ABRP: SOC Eingabe</title>
+  <link rel="stylesheet" href="../css/dashboard.css?v=20261025-abrp-menu1" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <img src="../img/microlino.jpeg" alt="Microlino" />
+        <div><strong>MICROLINO</strong><span>Telemetrie Dashboard</span></div>
+      </div>
+      <nav class="nav">
+        <a href="../">⌂ Übersicht</a>
+        <a href="../drive/">◉ Fahrt</a>
+        <a class="active" href="./">ABRP: SOC Eingabe</a>
+        <a href="../settings/">⚙ Einstellungen</a>
+      </nav>
+    </aside>
+    <main class="main abrp-soc-main">
+      <header class="topbar card compact">
+        <div><h1>ABRP: SOC Eingabe</h1><span class="muted">Manuelle Fahrzeugmeldung</span></div>
+        <div class="top-spacer"></div>
+        <div class="auth-controls">
+          <span id="abrp-auth-status" class="auth-status" aria-live="polite">Sitzung wird geprüft…</span>
+          <a class="auth-button secondary" href="../">Zum Dashboard</a>
+          <button id="abrp-logout" class="auth-button" type="button" hidden>Abmelden</button>
+        </div>
+      </header>
+      <section id="abrp-denied" class="card abrp-soc-card" hidden>
+        <h2>Funktion nicht verfügbar</h2>
+        <p id="abrp-denied-message">Bitte zuerst anmelden.</p>
+        <button id="abrp-login" class="auth-button" type="button">Anmelden</button>
+      </section>
+      <section id="abrp-entry" class="card abrp-soc-card" hidden>
+        <h2>Aktuellen Ladestand eintragen</h2>
+        <p>Für <strong id="abrp-vehicle">--</strong> wird der SOC manuell vom Microlino-Display übernommen und an ABRP übertragen.</p>
+        <div id="abrp-last" class="abrp-soc-last" hidden>
+          Zuletzt erfasst: <strong id="abrp-last-soc">--</strong>
+          <span id="abrp-last-time" class="muted"></span>
+        </div>
+        <form id="abrp-form" class="abrp-soc-form" autocomplete="off">
+          <label for="abrp-soc">Aktueller SOC vom Microlino-Display</label>
+          <div class="abrp-soc-input">
+            <input id="abrp-soc" name="soc" type="number" min="0" max="100" step="0.1" inputmode="decimal" required />
+            <span>%</span>
+          </div>
+          <p class="muted">Du kannst jederzeit einen neuen Wert eingeben. Die Maske bleibt nach jeder Übertragung verfügbar.</p>
+          <button id="abrp-save" class="auth-button" type="submit">SOC an ABRP übergeben</button>
+          <p id="abrp-status" class="connection-detail" aria-live="polite"></p>
+        </form>
+      </section>
+    </main>
+  </div>
+  <script src="../config.js?v=20261026-abrp-stable1"></script>
+  <script src="../js/auth/pkce.js"></script>
+  <script src="../js/auth/token-store.js?v=20260814-persist1"></script>
+  <script src="../js/auth/auth-manager.js?v=20261001-beta-path1"></script>
+  <script src="../js/portal-state.js?v=20261025-abrp-menu1"></script>
+  <script src="../js/providers/provider-registry.js"></script>
+  <script src="../js/providers/aws-backend-provider.js?v=20261025-abrp-manual1"></script>
+  <script src="../js/abrp-soc.js?v=20261025-abrp-menu1"></script>
+</body>
+</html>

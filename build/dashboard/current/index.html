@@ -5,13 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#07111f" />
   <title>MOT Dashboard</title>
-  <link rel="stylesheet" href="css/dashboard.css?v=20260922-dual-range2" />
-  <link rel="stylesheet" href="css/history.css?v=20260821-history-resilience1">
+  <link rel="stylesheet" href="css/dashboard.css?v=20261103-trip-reset1" />
+  <link rel="stylesheet" href="css/history.css?v=20260921-history-tooltips1">
   <link rel="stylesheet" href="css/history-controls.css">
   <link rel="stylesheet" href="css/history-soc-speed.css">
   <link rel="stylesheet" href="css/location-map.css?v=20260904-touch-interaction1">
   <link rel="stylesheet" href="css/location-map-cleanup.css">
-  <script src="js/i18n.js?v=20260922-dual-range1"></script>
+  <link rel="stylesheet" href="css/layout-editor.css?v=20261001-layout-fix1">
+  <script src="js/i18n.js?v=20261103-trip-reset1"></script>
+  <script src="js/freshness.js?v=20261106-supply-freshness1"></script>
+  <script src="js/units.js?v=20260929-unit-uk1"></script>
 </head>
 <body>
   <div class="app-shell">
@@ -22,15 +25,20 @@
       </div>
       <nav class="nav">
         <a class="active" href="#overview">⌂ Übersicht</a>
-        <a href="drive/">◉ Fahrt</a>
+        <a href="drive/" data-portal-screen="drive" data-portal-path="drive/">◉ Fahrt</a>
+        <a href="lite/" data-portal-screen="lite" data-portal-path="lite/">◈ MOT Lite</a>
         <a href="#location">⌖ Standort</a>
         <a href="#battery">▣ Batterie</a>
+        <a href="#vehicle-information">◉ Fahrzeug-Information</a>
+        <a href="#board-network">⚡ 12-V-Bordnetz</a>
         <a href="#vehicle">▱ Fahrzeug</a>
         <a href="#charging">⌁ Laden</a>
         <a href="#temps">♨ Temperaturen</a>
         <a href="#cells">▦ Zellen</a>
         <a href="#history">↗ History</a>
+        <a href="abrp-soc/" data-abrp-soc-nav data-portal-screen="abrp-soc" data-portal-path="abrp-soc/" hidden>ABRP: SOC Eingabe</a>
         <a href="settings/">⚙ Einstellungen</a>
+        <a href="remote-ota/" data-remote-ota-nav hidden>↻ Software-Updates</a>
         <a href="administration/" data-admin-nav hidden>⌘ Administration</a>
       </nav>
       <div class="side-status card compact">
@@ -102,8 +110,12 @@
           <label id="auth-remember-wrap" class="auth-remember"><input id="auth-remember" type="checkbox" /><span>Angemeldet bleiben</span></label>
           <button id="auth-login" class="auth-button" type="button">Anmelden</button>
           <button id="vehicle-add" class="auth-button" type="button" hidden>Fahrzeug hinzufügen</button>
-          <a class="auth-button mobile-drive-link" href="drive/">Fahrt</a>
+          <a class="auth-button mobile-drive-link" href="drive/" data-portal-screen="drive" data-portal-path="drive/">Fahrt</a>
+          <a class="auth-button mobile-lite-link" href="lite/" data-portal-screen="lite" data-portal-path="lite/">MOT Lite</a>
+          <a class="auth-button mobile-abrp-link" href="abrp-soc/" data-abrp-soc-nav
+             data-portal-screen="abrp-soc" data-portal-path="abrp-soc/" hidden>ABRP: SOC Eingabe</a>
           <a class="auth-button mobile-settings-link" href="settings/" data-settings-nav hidden>Einstellungen</a>
+          <a class="auth-button" href="remote-ota/" data-remote-ota-nav hidden>Software-Updates</a>
           <a class="auth-button mobile-admin-link" href="administration/" data-admin-nav hidden>Administration</a>
           <button id="auth-logout" class="auth-button" type="button" hidden>Abmelden</button>
         </div>
@@ -133,19 +145,23 @@
           <a class="history-link" href="#history">History ansehen →</a>
         </div>
         <div class="hero-metrics">
-          <div class="metric-card soc-card overview-soc"><div class="ring" id="soc-ring"><span id="soc-main">--%</span><small>SoC</small></div><p>Reichweite</p><div class="overview-range-values"><span><strong id="range-main">-- km</strong><small id="range-reserve-label">bis 0 %</small></span><i aria-hidden="true">/</i><span><strong id="range-zero-main">-- km</strong><small>bis 0 %</small></span></div><small id="range-method" class="range-method"><span id="range-method-main">Nach SoC · Basis 140 km</span><span id="range-method-reserve"></span></small><small id="soc-updated" class="muted">Stand: --</small></div>
-          <div class="metric-card overview-speed"><span class="metric-icon">◷</span><strong id="speed-main">--</strong><small>km/h</small><p>Geschwindigkeit</p></div>
-          <div class="metric-card overview-charging">
+          <div class="metric-card soc-card overview-soc" data-layout-id="range" data-layout-default-desktop="1" data-layout-default-mobile="2"><div class="ring" id="soc-ring"><span id="soc-main">--%</span><small>SoC</small></div><p>Reichweite</p><div class="overview-range-values"><span><strong id="range-main">-- km</strong><small id="range-reserve-label">bis 0 %</small></span><i aria-hidden="true">/</i><span><strong id="range-zero-main">-- km</strong><small>bis 0 %</small></span></div><small id="range-method" class="range-method"><span id="range-method-main">Nach SoC · Basis 140 km</span><span id="range-method-reserve"></span></small><small id="soc-updated" class="muted">Stand: --</small></div>
+          <div class="metric-card overview-speed" data-layout-id="speed" data-layout-default-desktop="2" data-layout-default-mobile="3"><span class="metric-icon">◷</span><strong id="speed-main">--</strong><small id="speed-main-unit">km/h</small><p>Geschwindigkeit</p></div>
+          <div class="metric-card overview-charging" data-layout-id="power" data-layout-default-desktop="3" data-layout-default-mobile="1">
             <div class="overview-charging-stationary"><span class="metric-icon green">⌁</span><strong id="charging-main">--</strong><small id="charging-power-main" hidden>-- kW</small><span class="overview-power-meter" data-power-meter hidden role="progressbar" aria-label="Leistung" aria-valuemin="0" aria-valuemax="20"><span data-power-meter-fill></span></span><p>Ladestatus</p></div>
             <div class="mobile-driving-flow" aria-live="polite"><span class="metric-icon green">↯</span><strong id="mobile-power-flow">--</strong><small id="mobile-vehicle-power">-- kW</small><span class="overview-power-meter" data-power-meter hidden role="progressbar" aria-label="Leistung" aria-valuemin="0" aria-valuemax="20"><span data-power-meter-fill></span></span><p>Leistungsfluss</p></div>
             <small id="power-updated" class="metric-freshness muted" aria-live="polite" hidden></small>
           </div>
-          <div class="metric-card overview-odometer"><span class="metric-icon">⌁</span><strong id="odo-main">-- km</strong><p>Gesamtkilometer</p></div>
+          <div class="metric-card overview-odometer" data-layout-id="odometer" data-layout-default-desktop="4" data-layout-default-mobile="4"><span class="metric-icon">⌁</span><strong id="odo-main">-- km</strong><p>Gesamtkilometer</p></div>
+        </div>
+        <div id="access-status" class="access-status" data-state="unknown" aria-live="polite">
+          <span class="access-status-icon" aria-hidden="true">◇</span>
+          <div><strong id="access-status-label">Schlossstatus nicht verfügbar</strong><small id="access-status-detail">Elektronischer Zentralverschluss · Display-CAN</small></div>
         </div>
 
         <article id="location" class="hero-location">
           <div class="hero-location-heading">
-            <h2>⌖ Standort</h2>
+            <h2>⌖ Standort <small id="location-altitude">· Aktuelle Höhe -- m</small></h2>
             <a id="location-map-link" class="location-map-link" href="#" target="_blank" rel="noopener">OpenStreetMap öffnen</a>
           </div>
           <div id="location-map-interaction" class="location-map-interaction">
@@ -178,7 +194,7 @@
       </section>
 
       <section class="grid">
-        <article id="battery" class="card panel battery-panel">
+        <article id="battery" class="card panel battery-panel" data-layout-id="battery">
           <h2>▣ Batterie</h2>
           <div class="battery-layout">
             <div class="battery-values">
@@ -191,9 +207,9 @@
           </div>
           <div id="bms-soc-details" class="cell-meta" hidden><span id="bms-soc-internal-row" hidden>Interner Batterie-SoC: <b id="bms-soc-internal">--</b></span><span id="bms-soc-display-row" hidden>Standard-CAN Anzeige-SoC: <b id="bms-soc-display">--</b></span><span id="bms-standard-soc-row" hidden>BMS-SoC: <b id="bms-standard-soc">--</b></span><span id="bms-soh-row" hidden>Batteriezustand (SoH): <b id="bms-soh">--</b></span></div>
         </article>
-        <article id="vehicle" class="card panel">
+        <article id="vehicle" class="card panel" data-layout-id="vehicle">
           <h2>▱ Fahrzeug</h2>
-          <div class="speedo"><div class="speedo-arc"></div><strong id="speed-card">--</strong><span>km/h</span></div>
+          <div class="speedo"><div class="speedo-arc"></div><strong id="speed-card">--</strong><span id="speed-card-unit">km/h</span></div>
           <div class="range-forecast" aria-live="polite"><label>Reichweitenprognose</label><strong id="range-forecast-main">-- km</strong><span id="range-forecast-basis">Noch keine ausreichende Fahrhistorie</span><small id="range-soc-comparison">Nach SoC: -- km</small></div>
           <div id="efficiency-comparison" class="efficiency-comparison" aria-live="polite" hidden>
             <div class="efficiency-heading"><label>Deine Fahreffizienz im Vergleich zur Community</label><strong id="efficiency-flag">=</strong></div>
@@ -201,18 +217,56 @@
             <div class="efficiency-values"><span>Du <b id="efficiency-personal">--</b></span><span>Community <b id="efficiency-community">--</b></span></div>
             <small id="efficiency-result">Noch nicht genügend Vergleichsdaten</small>
           </div>
-          <div class="mini-grid"><div><label>Trip</label><strong id="trip">-- km</strong></div><div><label>Verbrauch</label><strong id="consumption">--</strong></div><div><label>Fahrzeit</label><strong id="drive-time">--</strong></div></div>
+          <label class="period-label">Seit erkanntem Trip-Reset</label>
+          <div class="mini-grid"><div><label>Strecke</label><strong id="trip-reset-distance">-- km</strong></div><div><label>Verbrauch</label><strong id="trip-reset-consumption">--</strong></div><div><label>Fahrzeit</label><strong id="trip-reset-time">--</strong></div></div>
+          <label class="period-label">Seit letzter Ladung</label>
+          <div class="mini-grid"><div><label>Strecke</label><strong id="trip">-- km</strong></div><div><label>Verbrauch</label><strong id="consumption">--</strong></div><div><label>Fahrzeit</label><strong id="drive-time">--</strong></div></div>
+          <small id="drive-since-charge-incomplete" class="muted vehicle-supply-note" hidden>Seit letzter Ladung unvollständig: Ein Teil der Fahrt wurde offline aufgezeichnet.</small>
         </article>
-        <article id="charging" class="card panel">
+        <article id="vehicle-information" class="card panel tyre-panel" data-layout-id="vehicle-information">
+          <h2>◉ Fahrzeug-Information</h2>
+          <div class="tyre-grid" aria-live="polite">
+            <div data-tyre="front-left"><label class="tyre-label-two-line">Vorne links</label><strong id="tyre-front-left">--</strong><small id="tyre-front-left-state">Nicht verfügbar</small></div>
+            <div data-tyre="front-right"><label>Vorne rechts</label><strong id="tyre-front-right">--</strong><small id="tyre-front-right-state">Nicht verfügbar</small></div>
+            <div data-tyre="rear-left"><label>Hinten links</label><strong id="tyre-rear-left">--</strong><small id="tyre-rear-left-state">Nicht verfügbar</small></div>
+            <div data-tyre="rear-right"><label>Hinten rechts</label><strong id="tyre-rear-right">--</strong><small id="tyre-rear-right-state">Nicht verfügbar</small></div>
+          </div>
+          <div class="tyre-limits"><span><b>Rot</b> ≤ 1,70 bar</span><span><b>Normal</b> 1,71–2,00 bar</span><span><b>Amber</b> &gt; 2,00 bar</span></div>
+          <small class="muted vehicle-supply-note">Aktuelle Werte der lokal zugewiesenen Radsensoren; fehlende oder veraltete Messungen bleiben ausgeblendet.</small>
+        </article>
+        <article id="software-versions" class="card panel software-versions-panel" data-layout-id="software-versions">
+          <h2>⌘ Software-Versionen</h2>
+          <dl class="software-version-list" aria-live="polite">
+            <div><dt>VCU</dt><dd id="vehicle-vcu-version">--</dd></div>
+            <div><dt>IPC</dt><dd id="vehicle-ipc-version">--</dd></div>
+            <div><dt>BDU</dt><dd id="vehicle-bdu-version">--</dd></div>
+          </dl>
+          <small class="muted">Passiv vom Fahrzeug-CAN empfangen</small>
+        </article>
+        <article id="board-network" class="card panel board-network-panel" data-layout-id="board-network">
+          <h2>⚡ 12-V-Bordnetz</h2>
+          <div class="board-network-reading" aria-live="polite">
+            <strong id="vehicle-supply-voltage">--</strong>
+            <span id="vehicle-supply-status" class="board-network-status">Nicht verfügbar</span>
+          </div>
+          <small id="vehicle-supply-updated" class="muted vehicle-supply-note">Stand: unbekannt</small>
+          <small id="vehicle-supply-source" class="muted vehicle-supply-note">Quelle: nicht verfügbar</small>
+          <div class="vehicle-supply-grid">
+            <div><label>GEL Warnbereich</label><strong>11,80–12,19 V / 14,21–14,40 V</strong></div>
+            <div><label>Alarm</label><strong>&lt; 11,80 V / &gt; 14,40 V</strong></div>
+          </div>
+          <small class="muted vehicle-supply-note">Alarm erst nach drei aufeinanderfolgenden 60-Sekunden-Messzyklen. Ruhe-, Lade- und Temperaturzustand beachten.</small>
+        </article>
+        <article id="charging" class="card panel" data-layout-id="charging">
           <h2>⌁ Laden</h2>
           <div class="charging-state"><span>⌁</span><strong id="charging-card">--</strong></div>
           <div class="mini-grid"><div><label>Ladestrom</label><strong id="charge-current">-- A</strong></div><div><label>Ladespannung</label><strong id="charge-voltage">-- V</strong></div><div><label>Ladebilanz</label><strong id="charge-energy">-- kWh</strong><small id="charge-energy-detail" class="muted">Noch keine abgeschlossene Ladung</small></div></div>
         </article>
-        <article id="temps" class="card panel">
+        <article id="temps" class="card panel" data-layout-id="temperatures">
           <h2>♨ Temperaturen</h2>
           <ul class="data-list"><li><span>Batterie Min</span><strong id="temp-min">-- °C</strong></li><li><span>Batterie Max</span><strong id="temp-max">-- °C</strong></li><li><span>Batterie Ø</span><strong id="temp-avg">-- °C</strong></li><li><span>Umgebung</span><strong id="temp-ambient">-- °C</strong></li></ul>
         </article>
-        <article id="cells" class="card panel cells-panel">
+        <article id="cells" class="card panel cells-panel" data-layout-id="cells">
           <h2>▦ Zellspannungs-Kandidaten</h2>
           <div class="cell-meta"><span>Min: <b id="cell-min">--</b></span><span>Max: <b id="cell-max">--</b></span><span>Δ: <b id="cell-delta">--</b></span></div>
           <small class="muted">Zwei plausible Standard-CAN-Werte; packweite Extrema noch nicht bestätigt.</small>
@@ -229,10 +283,11 @@
     <button class="active" data-history-range="24">24h</button>
     <button data-history-range="168">7d</button>
     <button data-history-range="720">30d</button>
+    <button id="history-refresh" type="button">Aktualisieren</button>
     <span id="history-request-status" class="history-request-status" aria-live="polite"></span>
   </div>
   <div class="history-split">
-    <div class="history-mini">
+    <div class="history-mini" data-layout-id="history-soc">
       <h3>SoC Verlauf</h3>
       <div class="history-chart-wrap">
         <div id="soc-history-empty" class="history-empty">Noch keine SOC-History vorhanden.</div>
@@ -240,7 +295,7 @@
       </div>
     </div>
 
-    <div class="history-mini">
+    <div class="history-mini" data-layout-id="history-speed">
       <h3>Ø Speed Verlauf</h3>
       <div id="speed-history-status" class="history-series-status" aria-live="polite"></div>
       <div class="history-chart-wrap">
@@ -248,7 +303,7 @@
         <canvas id="speed-history-chart"></canvas>
       </div>
     </div>
-    <div class="history-mini">
+    <div class="history-mini" data-layout-id="history-power">
       <h3>Ø Nettoleistung</h3>
       <div id="power-history-status" class="history-series-status" aria-live="polite"></div>
       <div class="history-series-status">− Verbrauch · + Laden/Rekuperation</div>
@@ -257,7 +312,7 @@
         <canvas id="power-history-chart"></canvas>
       </div>
     </div>
-    <div class="history-mini history-binary-card">
+    <div class="history-mini history-binary-card" data-layout-id="history-charging">
       <h3>Ladezustand &amp; Ladekabel</h3>
       <div class="history-series-status history-binary-legend" aria-hidden="true">
         <span class="history-legend-item"><i class="history-legend-line is-charging"></i>Lädt</span>
@@ -283,8 +338,8 @@
 <section id="firmware-flasher" class="card firmware-card" hidden>
   <div class="card-header">
     <div>
-      <h2>Adapter-Firmware</h2>
-      <span class="muted">Freigegebenes Update · Konfiguration bleibt erhalten</span>
+      <h2 id="firmware-title">Adapter-Firmware</h2>
+      <span id="firmware-subtitle" class="muted">Freigegebenes Update · Konfiguration bleibt erhalten</span>
     </div>
     <strong id="firmware-release-version">--</strong>
   </div>
@@ -292,13 +347,13 @@
     Dieser Browser unterstützt Web Serial nicht. Bitte Chrome oder Edge über HTTPS auf macOS oder Windows verwenden.
   </div>
   <ol class="firmware-steps">
-    <li>Adapter vom Fahrzeug trennen und nur über ein USB-C-Datenkabel mit dem Computer verbinden.</li>
-    <li><strong>USB-Gerät auswählen</strong> wählen. Der Adapter bleibt dabei normal im Netzwerk.</li>
-    <li>Danach bestätigen und <strong>Firmware aktualisieren</strong> starten. Erst dann wird der Adapter für Prüfung und Schreiben vorübergehend offline genommen.</li>
+    <li id="firmware-step-connect">Adapter vom Fahrzeug trennen und nur über ein USB-C-Datenkabel mit dem Computer verbinden.</li>
+    <li id="firmware-step-select"><strong>USB-Gerät auswählen</strong> wählen. Der Adapter bleibt dabei normal im Netzwerk.</li>
+    <li id="firmware-step-install">Danach bestätigen und <strong>Firmware aktualisieren</strong> starten. Erst dann wird der Adapter für Prüfung und Schreiben vorübergehend offline genommen.</li>
   </ol>
   <dl class="firmware-meta">
     <div><dt>Ziel</dt><dd id="firmware-release-target">--</dd></div>
-    <div><dt>Flash-Bereich</dt><dd>Applikation ab 0x10000 · kein Factory Reset</dd></div>
+    <div><dt>Flash-Bereich</dt><dd id="firmware-write-scope">Applikation ab 0x10000 · kein Factory Reset</dd></div>
     <div><dt>Freigabe gültig bis</dt><dd id="firmware-access-expiry">--</dd></div>
     <div><dt>SHA-256</dt><dd><code id="firmware-release-sha">--</code></dd></div>
     <div><dt>Erkanntes Gerät</dt><dd id="firmware-device">Noch nicht geprüft</dd></div>
@@ -307,7 +362,7 @@
     <button id="firmware-connect" class="auth-button secondary" type="button">USB-Gerät auswählen</button>
     <label class="firmware-confirmation">
       <input id="firmware-confirm" type="checkbox" disabled />
-      <span>Der Adapter ist vom Fahrzeug getrennt und bleibt während des Updates per USB verbunden.</span>
+      <span id="firmware-confirm-text">Der Adapter ist vom Fahrzeug getrennt und bleibt während des Updates per USB verbunden.</span>
     </label>
     <button id="firmware-flash" class="auth-button" type="button" disabled>Firmware aktualisieren – Konfiguration behalten</button>
   </div>
@@ -390,17 +445,20 @@
 
 </main>
   </div>
-  <script src="config.js"></script>
+  <script src="config.js?v=20261026-abrp-stable1"></script>
   <script src="js/auth/pkce.js"></script>
   <script src="js/auth/token-store.js?v=20260814-persist1"></script>
-  <script src="js/auth/auth-manager.js?v=20260814-persist1"></script>
+  <script src="js/auth/auth-manager.js?v=20261001-beta-path1"></script>
+  <script src="js/portal-state.js?v=20261001-nav1"></script>
+  <script src="vendor/Sortable-1.15.7.min.js"></script>
+  <script src="js/dashboard-layout.js?v=20261001-layout-fix2"></script>
   <script src="js/providers/provider-registry.js"></script>
   <script src="js/live/websocket-client.js"></script>
-  <script src="js/providers/aws-backend-provider.js?v=20260917-usbdiag1"></script>
-  <script src="js/app.js?v=20260922-dual-range2"></script>
+  <script src="js/providers/aws-backend-provider.js?v=20261025-abrp-manual1"></script>
+  <script src="js/app.js?v=20261106-supply-freshness1"></script>
   <script src="js/history/history-db.js"></script>
   <script src="js/history/history-recorder.js?v=20260924-mot-lite-soc1"></script>
-  <script src="js/history/history-chart.js?v=20261027-supply-axis1"></script>
+  <script src="js/history/history-chart.js?v=20261106-hover-gaps2"></script>
   <script src="js/history/history-export.js"></script>
   <script src="js/history/history-debug.js"></script>
 </body>

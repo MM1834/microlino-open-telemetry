@@ -17,7 +17,7 @@ async function update(telemetry,options={}){
   const sample={
     ts:now,
     vehicleId,
-    soc:readNumber(telemetry,["display/soc","display.soc","soc"]),
+    soc:readNumber(telemetry,["display/soc","display.soc","bms/soc_display","bms.soc_display","bms/standard_soc","bms.standard_soc","soc"]),
     rangeKm:readNumber(telemetry,["display/estimated_range_km","display/range","display.estimated_range_km","display.range","rangeKm"]),
     odometerKm:readNumber(telemetry,["display/odometer_km","display/odo","display.odometer_km","display.odo","odometerKm"]),
     speedKmh:readNumber(telemetry,["display/speed_kmh","display/speed","display.speed_kmh","display.speed","speedKmh"]),

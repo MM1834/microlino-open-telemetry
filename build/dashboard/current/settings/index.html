@@ -5,8 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#07111f" />
   <title>MOT Einstellungen</title>
-  <link rel="stylesheet" href="../css/dashboard.css?v=20260910-drv-eff1" />
-  <script src="../js/i18n.js?v=20260911-ntf-i18n2"></script>
+  <link rel="stylesheet" href="../css/dashboard.css?v=20260924-lite12v1" />
+  <script src="../js/i18n.js?v=20261028-tpms-daily1"></script>
+  <script src="../js/units.js?v=20260929-unit-uk1"></script>
 </head>
 <body class="settings-page">
   <div class="app-shell">
@@ -19,6 +20,7 @@
         <a href="../">⌂ Übersicht</a>
         <a href="../drive/">◉ Fahrt</a>
         <a class="active" href="./">⚙ Einstellungen</a>
+        <a href="../remote-ota/" data-remote-ota-nav hidden>↻ Software-Updates</a>
         <a href="../administration/" data-admin-nav hidden>⌘ Administration</a>
       </nav>
     </aside>
@@ -67,10 +69,17 @@
           <fieldset class="journey-notification-setting range-setting">
             <legend>Reichweite</legend>
             <label>
+              Einheitensystem
+              <select id="unit-system">
+                <option value="metric">Metrisch · km, km/h, kWh/100 km</option>
+                <option value="uk">UK · mi, mph, mi/kWh</option>
+              </select>
+            </label>
+            <label>
               Reichweite bei 100 % SOC
               <div class="settings-input-suffix">
                 <input id="range-km-at-100" type="number" min="20" max="500" step="1" value="140" required />
-                <span>km</span>
+                <span id="range-unit-label">km</span>
               </div>
             </label>
             <label>
@@ -151,6 +160,30 @@
             <small id="notification-daily-summary-state" class="connection-detail">Europe/Zurich · Versand nach Mitternacht, bei laufenden Vorgängen spätestens um 08:05 Uhr · keine E-Mail ohne Aktivität.</small>
           </fieldset>
           <fieldset class="journey-notification-setting">
+            <legend>12-V-Bordnetz</legend>
+            <label class="settings-toggle">
+              <input id="notification-supply-email-enabled" type="checkbox" />
+              <span>E-Mail bei qualifizierter Unter- oder Überspannung</span>
+            </label>
+            <label class="settings-toggle">
+              <input id="notification-supply-sms-enabled" type="checkbox" />
+              <span>SMS bei qualifizierter Unter- oder Überspannung</span>
+            </label>
+            <small class="connection-detail">GEL-Profil: Alarm unter 11,80 V oder über 14,40 V nach drei Messzyklen. Standardmäßig deaktiviert; pro Alarmphase höchstens eine Meldung.</small>
+          </fieldset>
+          <fieldset class="journey-notification-setting">
+            <legend>Reifendruck</legend>
+            <label class="settings-toggle">
+              <input id="notification-tyre-email-enabled" type="checkbox" />
+              <span>Tägliche E-Mail bei rotem Reifendruckalarm</span>
+            </label>
+            <label class="settings-toggle">
+              <input id="notification-tyre-sms-enabled" type="checkbox" />
+              <span>SMS bei rotem Reifendruckalarm</span>
+            </label>
+            <small class="connection-detail">Alarm unter 1,50 bar oder über 2,50 bar. Standardmäßig deaktiviert; pro Alarmphase höchstens eine Meldung. Aktuell Testwerte des Adapters.</small>
+          </fieldset>
+          <fieldset class="journey-notification-setting">
             <legend>SMS (Schweiz / Deutschland)</legend>
             <label>
               Mobilnummer im Format +41… oder +49…
@@ -195,10 +228,15 @@
           <div><dt>DeviceId</dt><dd id="adapter-device-id">--</dd></div>
           <div><dt>Board</dt><dd id="adapter-board">--</dd></div>
           <div><dt>Firmware</dt><dd id="adapter-firmware">--</dd></div>
+          <div><dt>Display-Typ</dt><dd id="display-target">--</dd></div>
+          <div><dt>Display-Firmware</dt><dd id="display-firmware">--</dd></div>
           <div><dt>CAN1</dt><dd id="adapter-can1">--</dd></div>
           <div><dt>CAN2</dt><dd id="adapter-can2">--</dd></div>
           <div><dt>IP-Adresse</dt><dd id="adapter-ip-address">--</dd></div>
+          <div><dt>12-V-Bordnetzspannung</dt><dd id="adapter-supply-voltage">--</dd></div>
+          <div><dt>12-V-Status</dt><dd id="adapter-supply-status">--</dd></div>
         </dl>
+        <p class="muted settings-note">Wenn verfügbar, aktuell nur MOT Lite.</p>
         <small id="adapter-information-status" class="connection-detail" aria-live="polite"></small>
       </section>
     </main>
@@ -206,9 +244,9 @@
   <script src="../config.js"></script>
   <script src="../js/auth/pkce.js"></script>
   <script src="../js/auth/token-store.js?v=20260814-persist1"></script>
-  <script src="../js/auth/auth-manager.js?v=20260814-persist1"></script>
+  <script src="../js/auth/auth-manager.js?v=20261001-beta-path1"></script>
   <script src="../js/providers/provider-registry.js"></script>
   <script src="../js/providers/aws-backend-provider.js?v=20260910-drv-eff1"></script>
-  <script src="../js/settings.js?v=20260911-ntf-i18n1"></script>
+  <script src="../js/settings.js?v=20260929-unit-uk1"></script>
 </body>
 </html>

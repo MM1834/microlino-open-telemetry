@@ -16,7 +16,13 @@
   }
 
   function createAuthManager(options = {}) {
-    const config = options.config || {};
+    const configured = options.config || {};
+    const betaPath = window.location.pathname === '/motbeta' || window.location.pathname.startsWith('/motbeta/');
+    const config = betaPath ? {
+      ...configured,
+      redirectUri: `${window.location.origin}/motbeta/callback/`,
+      logoutUri: `${window.location.origin}/motbeta/`
+    } : configured;
     const tokenStore = options.tokenStore || window.MOTTokenStore?.create();
     const persistentTokenStore = options.persistentTokenStore || (() => {
       try { return window.MOTTokenStore?.create({ storage: window.localStorage }); }

@@ -35,6 +35,7 @@
 .firmware-meta div { min-width: 0; padding: .7rem .8rem; border: 1px solid var(--line, #d5dce5); border-radius: 10px; }
 .firmware-meta dt { color: var(--muted, #687386); font-size: .82rem; }
 .firmware-meta dd { margin: .2rem 0 0; font-weight: 600; overflow-wrap: anywhere; }
+.firmware-meta dd.warning-text { color: var(--amber, #f2a72b); }
 .firmware-meta code { font-size: .78rem; font-weight: 500; }
 .firmware-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1rem; }
 .firmware-confirmation { display: flex; align-items: flex-start; gap: .55rem; flex: 1 1 28rem; }
@@ -114,6 +115,9 @@
 .vehicle-dot.stale{
   background:var(--amber);
 }
+.vehicle-dot.connected{
+  background:var(--amber);
+}
 .vehicle-dot.offline{
   background:var(--red);
 }
@@ -160,6 +164,8 @@
 .auth-button { border:1px solid rgba(255,255,255,.18); border-radius:.55rem; padding:.45rem .7rem; background:rgba(255,255,255,.08); color:inherit; cursor:pointer; }
 .auth-button:hover:not(:disabled) { background:rgba(255,255,255,.14); }
 .auth-button:disabled { opacity:.55; cursor:not-allowed; }
+.abrp-soc-main{max-width:760px}.abrp-soc-card{padding:24px}.abrp-soc-card h2{margin-top:0}
+.abrp-soc-form label{display:block;margin:1rem 0 .4rem;font-weight:650}.abrp-soc-input{display:flex;align-items:center;gap:.6rem}.abrp-soc-input input{width:min(12rem,70vw);font:inherit;font-size:2rem;font-variant-numeric:tabular-nums;padding:.7rem .8rem;border-radius:.65rem;border:1px solid rgba(255,255,255,.22);background:#0f1821;color:inherit}.abrp-soc-input span{font-size:1.4rem}.abrp-soc-last{margin:1rem 0;padding:.8rem 1rem;border-radius:.7rem;background:rgba(255,255,255,.05)}
 @media (max-width: 760px) { .auth-status { display:none; } }
 
 /* SPR-0004B.4A: Live WebSocket connection state */
@@ -185,9 +191,15 @@
 .history-link{display:inline-block;margin-top:7px;color:var(--muted);font-size:.78rem;text-decoration:none;opacity:.78}
 .history-link:hover,.history-link:focus-visible{color:var(--blue);opacity:1;text-decoration:underline;text-underline-offset:3px}
 .hero-metrics{grid-column:1/-1;grid-template-columns:repeat(4,minmax(0,1fr));align-self:auto}
+.access-status{grid-column:1/-1;display:flex;align-items:center;gap:12px;padding:11px 14px;border:1px solid rgba(158,176,199,.18);border-radius:13px;background:rgba(255,255,255,.025)}
+.access-status-icon{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:rgba(158,176,199,.12);font-weight:800}.access-status div{display:flex;flex-direction:column;gap:2px}.access-status small{color:var(--muted)}
+.access-status[data-state=locked]{border-color:rgba(56,226,62,.25)}.access-status[data-state=locked] .access-status-icon,.access-status[data-state=locked] strong{color:var(--green)}
+.access-status[data-state=warning]{border-color:rgba(255,194,71,.55);background:rgba(255,194,71,.09)}.access-status[data-state=warning] .access-status-icon,.access-status[data-state=warning] strong{color:var(--amber)}
+.access-status[data-state=unlocked]{border-color:rgba(158,176,199,.28)}
 .hero-location{grid-column:1;padding:18px;border:1px solid var(--line);border-radius:16px;background:rgba(5,16,29,.72);min-width:0}
 .hero-location-heading{display:flex;align-items:baseline;justify-content:space-between;gap:18px;margin-bottom:12px}
 .hero-location-heading h2{margin:0;font-size:1.2rem}
+.hero-location-heading h2 small{color:var(--muted);font-size:.78em;font-weight:500;white-space:nowrap}
 .hero-location .location-map-frame{height:190px}
 .hero-location .location-text{margin-top:10px}
 .hero-image-wrap{grid-column:2;min-height:250px;align-self:stretch}
@@ -258,6 +270,7 @@
   .overview-speed{order:22}
   .overview-odometer{order:23}
   .overview-odometer p{font-size:1rem}
+  .access-status{order:24;width:100%}
   .hero-location{order:30;width:100%;border:1px solid var(--line);border-radius:var(--radius);background:linear-gradient(180deg,rgba(12,28,47,.92),rgba(6,17,30,.92));box-shadow:var(--shadow)}
   .mobile-connection-card{display:block;order:40;padding:18px}
   .mobile-connection-card h2{margin:0 0 14px;font-size:1.2rem}
@@ -361,16 +374,17 @@
   #vehicle .speedo{display:flex;flex:0 0 auto;flex-direction:column;align-items:center;justify-content:center;gap:4px}
   #vehicle .speedo strong{line-height:1}
   #vehicle .speedo span{position:static;line-height:1}
-  #vehicle .mini-grid{margin-top:auto}
+  #vehicle .mini-grid{margin-top:8px}
+  .period-label{display:block;margin-top:14px;color:var(--muted);font-size:.78rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase}
   #charging .mini-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
   #charging .mini-grid>div:last-child{grid-column:1/-1}
   .cell-meta>span{display:flex;flex-direction:column;gap:3px}
   #bms-soc-details{flex-wrap:wrap}
 }
 .language-selector{display:flex;align-items:center;gap:.45rem;color:var(--muted);font-size:.78rem}.language-selector select{background:rgba(15,23,42,.75);border:1px solid rgba(148,163,184,.28);border-radius:.5rem;color:var(--text);padding:.35rem .5rem}.language-selector select:focus{outline:2px solid rgba(56,189,248,.65);outline-offset:2px}
-.mobile-admin-link,.mobile-settings-link{display:none;text-decoration:none}
+.mobile-admin-link,.mobile-settings-link,.mobile-abrp-link{display:none;text-decoration:none}
 @media(min-width:901px){.topbar{flex-wrap:wrap}.connection-status{flex:1 1 560px}.connection-item{min-width:150px}.topbar .top-spacer{display:none}.language-selector{margin-top:10px}}
-@media(max-width:900px){.topbar .language-selector{order:3;margin-right:auto}.topbar .auth-controls{order:4}.topbar>#time-now{order:5}.mobile-admin-link:not([hidden]),.mobile-settings-link:not([hidden]){display:inline-flex}}
+@media(max-width:900px){.topbar .language-selector{order:3;margin-right:auto}.topbar .auth-controls{order:4}.topbar>#time-now{order:5}.mobile-admin-link:not([hidden]),.mobile-settings-link:not([hidden]),.mobile-abrp-link:not([hidden]){display:inline-flex}}
 @media(max-width:760px){.language-selector span{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.language-selector select{max-width:6.5rem}}
 
 /* Dedicated authorization-gated administration surface. */
@@ -404,9 +418,59 @@
 .settings-vehicle-selector select{width:100%;border:1px solid var(--line);border-radius:9px;padding:10px;color:var(--text);background:var(--panel)}
 @media(max-width:900px){.settings-page .app-shell{padding:10px}.settings-page .settings-topbar{position:static;order:0;flex-wrap:wrap}.settings-page #settings,.settings-page #settings-denied{order:1}.settings-page #adapter-information{order:2}.settings-page .settings-topbar>div:first-child{flex:1 1 100%}.settings-page .settings-topbar .top-spacer{display:none}.settings-page .settings-topbar .language-selector,.settings-page .settings-topbar .auth-controls{order:initial}.settings-page .settings-card{padding:18px}.settings-page .settings-card .card-header{flex-direction:column}.settings-vehicle-selector{width:100%}}
 
+.software-version-list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:18px 0}
+.software-version-list div{background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.09);border-radius:12px;padding:14px}
+.software-version-list dt{color:var(--muted);font-size:.78rem;letter-spacing:.08em;text-transform:uppercase}
+.software-version-list dd{margin:6px 0 0;font-size:1.25rem;font-weight:700;overflow-wrap:anywhere}
+@media(max-width:600px){.software-version-list{grid-template-columns:1fr}.software-version-list div{display:flex;align-items:center;justify-content:space-between;padding:11px 13px}.software-version-list dd{margin:0;font-size:1.05rem}}
+
 /* Blend the photographic vehicle teaser into the dashboard card. */
 .hero-image-wrap{background:rgba(5,16,29,.72)}
 .hero-image-wrap img{
   -webkit-mask-image:radial-gradient(ellipse 94% 92% at center,#000 68%,rgba(0,0,0,.82) 82%,transparent 100%);
   mask-image:radial-gradient(ellipse 94% 92% at center,#000 68%,rgba(0,0,0,.82) 82%,transparent 100%);
+}
+
+.vehicle-supply-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:10px}
+.vehicle-supply-grid>div{padding:10px 12px;border:1px solid rgba(158,176,199,.14);border-radius:12px;background:rgba(255,255,255,.025)}
+.vehicle-supply-grid label,.vehicle-supply-grid strong{display:block;overflow-wrap:anywhere}
+.vehicle-supply-note{display:block;margin-top:7px}
+.board-network-reading{display:flex;align-items:flex-start;flex-direction:column;gap:8px;margin:22px 0}
+.board-network-reading>strong{font-size:clamp(2.6rem,5vw,4rem);line-height:1;color:#20d9b5}
+.board-network-status{font-size:1.05rem;font-weight:700;color:#20d9b5}
+.board-network-status.warning-text{color:#ffd447}
+.board-network-status.alarm-text{color:#ff5252}
+.board-network-panel[data-voltage-state="warning"]{border-color:rgba(255,212,71,.7)}
+.board-network-panel[data-voltage-state="alarm"]{border-color:rgba(255,82,82,.85)}
+.board-network-panel[data-voltage-stale="true"]{border-style:dashed;background:rgba(255,255,255,.012)}
+@media(max-width:640px){.board-network-reading>strong{font-size:3.25rem}}
+.warning-text{color:var(--amber)!important}
+@media(max-width:520px){.vehicle-supply-grid{grid-template-columns:1fr}}
+.tyre-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.tyre-grid>div{padding:14px;border:1px solid rgba(158,176,199,.18);border-radius:14px;background:rgba(255,255,255,.025)}
+.tyre-grid label,.tyre-grid strong,.tyre-grid small{display:block}.tyre-grid strong{font-size:2rem;margin:7px 0}.tyre-grid small{color:var(--muted)}
+.tyre-grid .tyre-label-two-line{max-width:5.5ch}
+.tyre-grid>div[data-pressure-state="normal"] strong,.tyre-grid>div[data-pressure-state="normal"] small{color:var(--green)}
+.tyre-grid>div[data-pressure-state="warning"] strong,.tyre-grid>div[data-pressure-state="warning"] small{color:var(--amber)}
+.tyre-grid>div[data-pressure-state="alarm"]{border-color:rgba(255,82,82,.85)}
+.tyre-grid>div[data-pressure-state="alarm"] strong,.tyre-grid>div[data-pressure-state="alarm"] small{color:var(--red)}
+.tyre-grid>div[data-pressure-stale="true"]{border-style:dashed;background:rgba(255,255,255,.012)}
+.tyre-grid>div[data-pressure-stale="true"] small{opacity:.72}
+.tyre-limits{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 14px;margin-top:14px;color:var(--muted);font-size:.86rem}
+@media(max-width:520px){.tyre-grid,.tyre-limits{grid-template-columns:1fr}}
+
+/* Keep the sticky desktop navigation independently reachable on shorter Safari viewports. */
+@media(min-width:901px){
+  .sidebar{
+    align-self:start;
+    height:calc(100vh - 32px);
+    height:calc(100dvh - 32px);
+    min-height:0;
+    overflow-x:hidden;
+    overflow-y:auto;
+    overscroll-behavior:contain;
+    -webkit-overflow-scrolling:touch;
+    scrollbar-gutter:stable;
+  }
+  .sidebar>.brand,.sidebar>.nav,.sidebar>.side-status{flex:0 0 auto}
 }

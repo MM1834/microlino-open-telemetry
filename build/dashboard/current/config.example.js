@@ -16,6 +16,8 @@ window.MOT_CONFIG = {
     apiBaseUrl: "https://YOUR_API_ID.execute-api.eu-north-1.amazonaws.com",
     onboardingApiBaseUrl: "https://YOUR_ONBOARDING_API_ID.execute-api.eu-north-1.amazonaws.com",
     notificationApiBaseUrl: "https://YOUR_NOTIFICATION_API_ID.execute-api.eu-north-1.amazonaws.com",
+    abrpBridgeApiBaseUrl: "https://YOUR_ABRP_BRIDGE_API_ID.execute-api.eu-north-1.amazonaws.com",
+    abrpManualSocVehicleIds: ["YOUR_MANUAL_SOC_VEHICLE_ID"],
     websocketUrl: "wss://YOUR_WEBSOCKET_API_ID.execute-api.eu-north-1.amazonaws.com/$default",
 
     // REST remains the data source in Phase 4A. WebSocket carries connection,
@@ -41,6 +43,16 @@ window.MOT_CONFIG = {
     logoutUri: "https://YOUR_DASHBOARD_URL/",
     scopes: ["openid", "email", "profile"],
     rememberDays: 30
+  },
+
+  remoteOta: {
+    // Default-disabled isolated management path. The server still requires an
+    // ACTIVE OWNER assignment and an administrator-prepared expiring release.
+    enabled: false,
+    apiBaseUrl: "https://YOUR_REMOTE_OTA_API_ID.execute-api.eu-north-1.amazonaws.com",
+    targets: {
+      "YOUR_VEHICLE_ID": "YOUR_AWS_IOT_THING_NAME"
+    }
   },
 
   vehicle: {

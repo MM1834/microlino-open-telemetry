@@ -11,6 +11,7 @@
     const baseUrl = () => String(config.apiBaseUrl || '').replace(/\/$/, '');
     const onboardingBaseUrl = () => String(config.onboardingApiBaseUrl || '').replace(/\/$/, '');
     const notificationBaseUrl = () => String(config.notificationApiBaseUrl || '').replace(/\/$/, '');
+    const abrpBridgeBaseUrl = () => String(config.abrpBridgeApiBaseUrl || '').replace(/\/$/, '');
     const interval = () => {
       const value = Number(config.pollingIntervalMs ?? 5000);
       return Number.isFinite(value) && value >= 1000 ? value : 5000;
@@ -106,6 +107,26 @@
         : await fetch(`${notificationBaseUrl()}${path}`, options);
       if (!response.ok) {
         const error = new Error(`Notification API HTTP ${response.status}`);
+        error.status = response.status;
+        if (response.status === 401) config.onUnauthorized?.(error);
+        throw error;
+      }
+      return response.json();
+    }
+
+    async function abrpBridgeRequest(path, method = 'GET', body = null) {
+      if (!abrpBridgeBaseUrl()) throw new Error('ABRP Bridge API URL fehlt');
+      const options = {
+        method,
+        headers: { ...(await headers()), ...(body ? { 'content-type': 'application/json' } : {}) },
+        cache: 'no-store',
+        body: body ? JSON.stringify(body) : null
+      };
+      const response = method === 'GET'
+        ? await fetchWithRetry(`${abrpBridgeBaseUrl()}${path}`, options)
+        : await fetch(`${abrpBridgeBaseUrl()}${path}`, options);
+      if (!response.ok) {
+        const error = new Error(`ABRP Bridge API HTTP ${response.status}`);
         error.status = response.status;
         if (response.status === 401) config.onUnauthorized?.(error);
         throw error;
@@ -302,12 +323,13 @@
         return post('/api/onboarding/claims', { vehicleId });
       },
 
-      async getFirmwareAccess() {
-        return firmwareRequest('/api/firmware/access');
+      async getFirmwareAccess(target = '') {
+        const query = target ? `?target=${encodeURIComponent(target)}` : '';
+        return firmwareRequest(`/api/firmware/access${query}`);
       },
 
-      async authorizeFirmwareDownload() {
-        return firmwareRequest('/api/firmware/download', 'POST', {});
+      async authorizeFirmwareDownload(target = '') {
+        return firmwareRequest('/api/firmware/download', 'POST', target ? { target } : {});
       },
 
       async reportFirmwareResult(operationId, result, target) {
@@ -384,6 +406,21 @@
         );
       },
 
+      async getAbrpManualSoc() {
+        if (!activeVehicleId) throw new Error('Kein Fahrzeug ausgewählt');
+        return abrpBridgeRequest(
+          `/api/vehicles/${encodeURIComponent(activeVehicleId)}/abrp-manual-soc`
+        );
+      },
+
+      async saveAbrpManualSoc(soc) {
+        if (!activeVehicleId) throw new Error('Kein Fahrzeug ausgewählt');
+        return abrpBridgeRequest(
+          `/api/vehicles/${encodeURIComponent(activeVehicleId)}/abrp-manual-soc`,
+          'PUT', { soc }
+        );
+      },
+
       stop() {
         stopped = true;
         callbacksRef = null;
@@ -400,6 +437,7 @@
           apiBaseUrl: baseUrl(),
           onboardingApiBaseUrl: onboardingBaseUrl(),
           notificationApiBaseUrl: notificationBaseUrl(),
+          abrpBridgeApiBaseUrl: abrpBridgeBaseUrl(),
           websocketUrl: String(config.websocketUrl || ''),
           vehicleId: activeVehicleId,
           pollingIntervalMs: interval(),

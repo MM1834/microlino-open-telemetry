@@ -29,7 +29,8 @@ class DashboardEfficiencyContractTests(unittest.TestCase):
             "async function loadEfficiencyComparison", 1
         )[0]
         self.assertIn("averageNetKwhPer100Km", renderer)
-        self.assertIn("kwhPer100Km", renderer)
+        self.assertIn("formatEfficiency(personalEfficiency)", renderer)
+        self.assertIn("efficiencyDifference", renderer)
         self.assertNotIn("soc", renderer.lower())
 
     def test_all_languages_cover_comparison_wording(self):

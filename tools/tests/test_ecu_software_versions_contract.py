@@ -26,6 +26,9 @@ class EcuSoftwareVersionsContractTest(unittest.TestCase):
             self.assertIn('vehicle/vcu_software_version', source)
             self.assertIn('vehicle/ipc_software_version', source)
             self.assertIn('vehicle/bdu_software_version', source)
+            self.assertIn('SOFTWARE_VERSION_PUBLISH_INTERVAL_MS = 24UL * 60UL * 60UL * 1000UL', source)
+            self.assertIn('currentSoftwareFingerprint != lastSoftwareVersionFingerprint', source)
+            self.assertIn('softwareVersionsIncluded && telemetry.vehicleSoftware.vcuValid', source)
 
     def test_dual_can_keeps_ipc_frame_in_display_decoder(self):
         source = (ROOT / "firmware/esp32-c6/src/c6_dual_can.cpp").read_text()

@@ -7,6 +7,8 @@ window.MOT_CONFIG = {
     apiBaseUrl: "https://yaugi9zu8l.execute-api.eu-north-1.amazonaws.com",
     onboardingApiBaseUrl: "https://3izicgmdxi.execute-api.eu-north-1.amazonaws.com",
     notificationApiBaseUrl: "https://llojj35e6e.execute-api.eu-north-1.amazonaws.com",
+    abrpBridgeApiBaseUrl: "https://fnc2it251h.execute-api.eu-north-1.amazonaws.com",
+    abrpManualSocVehicleIds: ["ml-pilot-027"],
     websocketUrl: "wss://pvmzhwb5c1.execute-api.eu-north-1.amazonaws.com/$default",
     pollingIntervalMs: 30000,
     heartbeatMs: 30000,
@@ -25,6 +27,16 @@ window.MOT_CONFIG = {
     logoutUri: "https://www.microlino-open-telemetry.ch/dashboard/",
     scopes: ["openid", "email", "profile"],
     rememberDays: 30
+  },
+  remoteOta: {
+    // The page is production-visible only for this explicitly mapped reference
+    // vehicle. The independent AWS job-creation gate remains fail-closed.
+    enabled: true,
+    apiBaseUrl: "https://q1uterm83g.execute-api.eu-north-1.amazonaws.com",
+    targets: {
+      "ml-pilot-025": "mot-esp32c6-4085d9",
+      "pioneer": "mot-esp32c6-daa280"
+    }
   },
   vehicle: {
     name: "Microlino Pioneer",

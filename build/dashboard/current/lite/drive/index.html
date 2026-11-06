@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#07111f" />
+  <title>MOT Lite Fahrt</title>
+  <link rel="stylesheet" href="../../css/lite-drive.css?v=20260924-lite-drive1" />
+  <link rel="stylesheet" href="../../css/layout-editor.css?v=20261001-layout-fix1" />
+  <script src="../../js/i18n.js?v=20261001-layout-fix1"></script>
+  <script src="../../js/freshness.js?v=20261106-supply-freshness1"></script>
+</head>
+<body>
+  <main class="lite-drive-shell">
+    <header class="lite-drive-header">
+      <div class="lite-drive-title">
+        <strong>MOT Lite Fahrt</strong>
+        <span id="lite-drive-status">Sitzung wird geprüft…</span>
+        <button id="lite-drive-wake-lock" class="wake-lock" type="button" aria-pressed="true" data-state="requesting">Bildschirm aktiv halten</button>
+      </div>
+      <label>Fahrzeug<select id="lite-drive-vehicle"></select></label>
+      <label>Sprache<select id="dashboard-language" aria-label="Sprache"><option value="de">Deutsch</option><option value="en">Englisch</option><option value="fr">Französisch</option><option value="it">Italienisch</option></select></label>
+      <a href="../" class="quiet-link" data-portal-screen="lite" data-portal-path="../">MOT Lite</a>
+    </header>
+
+    <section id="lite-drive-denied" class="drive-card drive-message">
+      <p id="lite-drive-denied-message">Bitte zuerst anmelden.</p>
+      <button id="lite-drive-login" type="button">Anmelden</button>
+    </section>
+
+    <div id="lite-drive-content" hidden>
+      <section class="drive-card power-card" data-mode="unavailable" aria-live="polite" data-layout-id="power">
+        <div class="power-heading"><span id="lite-drive-power-mode" class="eyebrow">Bereit</span><span id="lite-drive-connection" class="connection-chip" data-state="offline">Offline</span></div>
+        <strong id="lite-drive-power">-- kW</strong>
+        <span id="lite-drive-power-updated" class="freshness">Noch kein Messpunkt</span>
+        <div id="lite-drive-power-meter" class="power-meter" role="meter" aria-label="Leistung" aria-valuemin="0" aria-valuemax="20" aria-valuenow="0"><i></i></div>
+      </section>
+
+      <section class="drive-summary-grid" data-layout-id="summary">
+        <article class="drive-card soc-card">
+          <div class="soc-ring" id="lite-drive-soc-ring"><strong id="lite-drive-soc">--</strong><small>SoC</small></div>
+          <span id="lite-drive-soc-source">Standard-CAN SoC</span>
+        </article>
+        <article class="drive-card charge-card">
+          <span class="eyebrow">Ladestatus</span>
+          <strong id="lite-drive-charging-state">--</strong>
+          <small id="lite-drive-charging-detail">Ladekabel: --</small>
+        </article>
+      </section>
+
+      <section class="drive-compact-values" data-layout-id="battery-values">
+        <article class="drive-card"><span>Spannung</span><strong id="lite-drive-voltage">-- V</strong></article>
+        <article class="drive-card"><span>Strom</span><strong id="lite-drive-current">-- A</strong></article>
+      </section>
+    </div>
+  </main>
+  <script src="../../config.js"></script>
+  <script src="../../js/auth/pkce.js"></script>
+  <script src="../../js/auth/token-store.js?v=20260814-persist1"></script>
+  <script src="../../js/auth/auth-manager.js?v=20261001-beta-path1"></script>
+  <script src="../../js/portal-state.js?v=20261001-nav1"></script>
+  <script src="../../vendor/Sortable-1.15.7.min.js"></script>
+  <script src="../../js/dashboard-layout.js?v=20261001-layout-fix2"></script>
+  <script src="../../js/providers/provider-registry.js"></script>
+  <script src="../../js/live/websocket-client.js"></script>
+  <script src="../../js/providers/aws-backend-provider.js?v=20260917-usbdiag1"></script>
+  <script src="../../js/lite-drive.js?v=20261023-freshness1"></script>
+</body>
+</html>

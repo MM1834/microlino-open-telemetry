@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#07111f" />
+  <title>MOT Lite</title>
+  <link rel="stylesheet" href="../css/lite.css?v=20260924-lite2" />
+  <link rel="stylesheet" href="../css/layout-editor.css?v=20261001-layout-fix1" />
+  <script src="../js/i18n.js?v=20261001-layout-fix1"></script>
+  <script src="../js/freshness.js?v=20261106-supply-freshness1"></script>
+</head>
+<body>
+  <main class="lite-shell">
+    <header class="lite-header">
+      <div class="lite-title"><strong>MOT Lite</strong><span>WiCAN · Standard-CAN Telemetrie</span></div>
+      <label>Fahrzeug<select id="lite-vehicle"></select></label>
+      <label>Sprache<select id="dashboard-language" aria-label="Sprache"><option value="de">Deutsch</option><option value="en">Englisch</option><option value="fr">Französisch</option><option value="it">Italienisch</option></select></label>
+      <nav class="lite-header-nav" aria-label="Seitennavigation">
+        <a href="drive/" class="quiet-link" data-portal-screen="lite-drive" data-portal-path="drive/">Fahrtansicht</a>
+        <a href="../" class="quiet-link" data-portal-screen="main" data-portal-path="../">Dashboard</a>
+      </nav>
+    </header>
+
+    <section id="lite-denied" class="lite-card lite-message">
+      <p id="lite-denied-message">Bitte zuerst anmelden.</p>
+      <button id="lite-login" type="button">Anmelden</button>
+    </section>
+
+    <div id="lite-content" hidden>
+      <section class="lite-status-grid" aria-live="polite" data-layout-id="status">
+        <article class="lite-card status-card"><span id="lite-cloud-dot" class="status-dot"></span><div><small>Cloud</small><strong id="lite-cloud-status">Verbindung wird geprüft…</strong><span id="lite-cloud-detail">AWS Vehicle API</span></div></article>
+        <article class="lite-card status-card"><span id="lite-adapter-dot" class="status-dot"></span><div><small>WiCAN Adapter</small><strong id="lite-adapter-status">Noch kein Adapterkontakt empfangen</strong><span id="lite-adapter-detail">--</span></div></article>
+        <article class="lite-card status-card"><span id="lite-vehicle-dot" class="status-dot"></span><div><small>Standard-CAN</small><strong id="lite-vehicle-status">Noch keine Fahrzeugdaten empfangen</strong><span id="lite-vehicle-detail">--</span></div></article>
+      </section>
+
+      <section class="lite-primary-grid" data-layout-id="primary-values">
+        <article class="lite-card soc-card">
+          <span class="eyebrow">Batterie</span>
+          <div class="soc-ring" id="lite-soc-ring"><strong id="lite-soc">--</strong><small>SoC</small></div>
+          <span id="lite-soc-source">Standard-CAN SoC</span>
+          <small id="lite-soc-updated">Noch kein Messpunkt</small>
+        </article>
+
+        <article class="lite-card power-card" data-mode="unavailable">
+          <span class="eyebrow" id="lite-power-mode">Leistungsfluss</span>
+          <strong id="lite-power">-- kW</strong>
+          <div id="lite-power-meter" class="power-meter" role="meter" aria-label="Leistung" aria-valuemin="0" aria-valuemax="20" aria-valuenow="0"><i></i></div>
+          <small id="lite-power-updated">Noch kein Messpunkt</small>
+        </article>
+
+        <article class="lite-card charging-card">
+          <span class="eyebrow">Laden</span>
+          <strong id="lite-charging-state">--</strong>
+          <dl class="binary-values">
+            <div><dt>Ladekabel</dt><dd id="lite-plugged">--</dd></div>
+            <div><dt>Ladevorgang</dt><dd id="lite-charging">--</dd></div>
+          </dl>
+          <small id="lite-charging-updated">Noch kein Messpunkt</small>
+        </article>
+      </section>
+
+      <section class="lite-detail-grid" data-layout-id="details">
+        <article class="lite-card detail-card">
+          <div class="section-heading"><div><h1>Batteriedaten</h1><span>Vom Standard-CAN Decoder</span></div><span id="lite-battery-updated"></span></div>
+          <dl class="value-grid">
+            <div><dt>Spannung</dt><dd id="lite-voltage">-- V</dd></div>
+            <div><dt>Strom</dt><dd id="lite-current">-- A</dd></div>
+            <div><dt>Packleistung</dt><dd id="lite-pack-power">-- kW</dd></div>
+            <div><dt>Interner Batterie-SoC</dt><dd id="lite-internal-soc">--</dd></div>
+            <div><dt>Batteriezustand (SoH)</dt><dd id="lite-soh">--</dd></div>
+          </dl>
+        </article>
+
+        <article class="lite-card detail-card">
+          <div class="section-heading"><div><h1>Zellspannungs-Kandidaten</h1><span>Standard-CAN Min/Max</span></div><span id="lite-cells-updated"></span></div>
+          <dl class="value-grid cells-grid">
+            <div><dt>Min</dt><dd id="lite-cell-min">-- V</dd></div>
+            <div><dt>Max</dt><dd id="lite-cell-max">-- V</dd></div>
+            <div><dt>Delta</dt><dd id="lite-cell-delta">-- mV</dd></div>
+          </dl>
+          <small>Zwei plausible Standard-CAN-Werte; packweite Extrema noch nicht bestätigt.</small>
+        </article>
+      </section>
+
+      <section class="lite-card adapter-card" data-layout-id="adapter-information">
+        <div class="section-heading"><div><h1>MOT Adapter Informationen</h1><span>Vom Adapter über AWS gemeldete Konfiguration</span></div><span id="lite-adapter-information-status"></span></div>
+        <dl class="adapter-grid">
+          <div><dt>DeviceId</dt><dd id="lite-device-id">--</dd></div>
+          <div><dt>Board</dt><dd id="lite-board">--</dd></div>
+          <div><dt>Firmware</dt><dd id="lite-firmware">--</dd></div>
+          <div><dt>CAN1</dt><dd id="lite-can1">--</dd></div>
+          <div><dt>CAN2</dt><dd id="lite-can2">--</dd></div>
+          <div><dt>IP-Adresse</dt><dd><a id="lite-ip" href="#" target="_blank" rel="noopener" aria-disabled="true">--</a></dd></div>
+          <div><dt>12-V-Bordnetzspannung</dt><dd id="lite-supply-voltage">--</dd></div>
+          <div><dt>12-V-Status</dt><dd id="lite-supply-status">--</dd></div>
+        </dl>
+        <small class="adapter-supply-note">Wenn verfügbar, aktuell nur MOT Lite.</small>
+      </section>
+
+      <p class="lite-boundary" data-layout-id="scope-note">MOT Lite zeigt ausschließlich die vom WiCAN Standard-CAN Decoder gelieferten und über MOT Cloud publizierten Werte.</p>
+    </div>
+  </main>
+  <script src="../config.js"></script>
+  <script src="../js/auth/pkce.js"></script>
+  <script src="../js/auth/token-store.js?v=20260814-persist1"></script>
+  <script src="../js/auth/auth-manager.js?v=20261001-beta-path1"></script>
+  <script src="../js/portal-state.js?v=20261001-nav1"></script>
+  <script src="../vendor/Sortable-1.15.7.min.js"></script>
+  <script src="../js/dashboard-layout.js?v=20261001-layout-fix2"></script>
+  <script src="../js/providers/provider-registry.js"></script>
+  <script src="../js/live/websocket-client.js"></script>
+  <script src="../js/providers/aws-backend-provider.js?v=20260917-usbdiag1"></script>
+  <script src="../js/lite.js?v=20261023-freshness1"></script>
+</body>
+</html>
