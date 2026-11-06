@@ -5,6 +5,7 @@
 #include "display/mot_display_ble_protocol.h"
 
 void motBleClientSetup();
+void motBleClientSetIdentity(const char *target, const char *firmwareVersion);
 void motBleClientLoop();
 bool motBleClientLatest(MotDisplayBle::TelemetryV1 &packet, uint32_t &receivedAgeMs);
 bool motBleClientLatestStatus(MotDisplayBle::StatusV1 &packet, uint32_t &receivedAgeMs);
@@ -14,13 +15,23 @@ bool motBleClientLatestChargeSummary(MotDisplayBle::ChargeSummaryV1 &packet,
                                      uint32_t &receivedAgeMs);
 bool motBleClientLatestJourneyAltitude(MotDisplayBle::JourneyAltitudeV1 &packet,
                                        uint32_t &receivedAgeMs);
+bool motBleClientLatestLocation(MotDisplayBle::LocationV1 &packet,
+                                uint32_t &receivedAgeMs);
 bool motBleClientLatestVehicleBoardNetwork(MotDisplayBle::VehicleBoardNetworkV1 &packet,
                                            uint32_t &receivedAgeMs);
 bool motBleClientLatestSoftwareVersions(MotDisplayBle::SoftwareVersionsV1 &packet,
                                        uint32_t &receivedAgeMs);
+bool motBleClientLatestRangeEstimate(MotDisplayBle::RangeEstimateV1 &packet,
+                                     uint32_t &receivedAgeMs);
 bool motBleClientLatestPresentationConfig(MotDisplayBle::PresentationConfigV1 &packet,
                                           uint32_t &receivedAgeMs);
 bool motBleClientWritePresentationConfig(uint8_t language, uint8_t unitSystem);
+bool motBleClientOtaAvailable(const char *target, const char *currentVersion,
+                              String *offeredVersion = nullptr);
+bool motBleClientStartOta(const char *target, const char *currentVersion);
+bool motBleClientOtaRunning();
+uint8_t motBleClientOtaProgress();
+const char *motBleClientOtaStatus();
 const char *motBleClientStatus();
 bool motBleClientIsBound();
 void motBleClientForgetPairing();

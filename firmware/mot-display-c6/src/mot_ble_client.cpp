@@ -8,22 +8,61 @@
 #include <BLEScan.h>
 #include <BLESecurity.h>
 #include <Preferences.h>
+#include <Update.h>
+#ifdef MOT_DISPLAY_PRIVATE_WIFI_OTA
+#include <HTTPClient.h>
+#include <WiFi.h>
+#endif
 #include <cstring>
+#include <mbedtls/pk.h>
+#include <mbedtls/sha256.h>
+#include <esp_heap_caps.h>
 
 #if defined(CONFIG_NIMBLE_ENABLED)
 #include "host/ble_store.h"
+#include "host/ble_hs.h"
+#elif defined(CONFIG_BLUEDROID_ENABLED)
+#include <esp_gattc_api.h>
 #endif
 
 namespace {
 constexpr uint32_t kScanRetryMs = 5000;
 constexpr uint32_t kPacketStaleMs = 2500;
 constexpr uint32_t kScanDurationSeconds = 3;
+constexpr uint32_t kEspImageSha256Bytes = 32;
+#ifdef MOT_DISPLAY_FIRMWARE_VERSION
+static_assert(sizeof(MOT_DISPLAY_FIRMWARE_VERSION) <=
+                  MotDisplayBle::kOtaVersionBytes,
+              "Display firmware version exceeds BLE OTA contract");
+#endif
 #ifndef MOT_DISPLAY_INITIAL_PAIRING_MS
 #define MOT_DISPLAY_INITIAL_PAIRING_MS 120000
 #endif
 constexpr uint32_t kInitialPairingWindowMs = MOT_DISPLAY_INITIAL_PAIRING_MS;
 constexpr char kPreferencesNamespace[] = "mot-display";
 constexpr char kPeerAddressKey[] = "peer";
+constexpr char kRemoteOtaSigningKeyId[] = "mot-remote-ota-p256-v1";
+#ifndef MOT_REMOTE_OTA_DISPLAY_BOARD
+#define MOT_REMOTE_OTA_DISPLAY_BOARD "waveshare-esp32-s3-touch-lcd-185c"
+#endif
+#ifndef MOT_REMOTE_OTA_DISPLAY_CHIP
+#define MOT_REMOTE_OTA_DISPLAY_CHIP "ESP32-S3"
+#endif
+#ifndef MOT_REMOTE_OTA_DISPLAY_PARTITION
+#define MOT_REMOTE_OTA_DISPLAY_PARTITION "esp32-s3-default-16mb-v1"
+#endif
+#ifndef MOT_REMOTE_OTA_DISPLAY_FLASH_SIZE
+#define MOT_REMOTE_OTA_DISPLAY_FLASH_SIZE 16777216U
+#endif
+constexpr char kRemoteOtaDisplayBoard[] = MOT_REMOTE_OTA_DISPLAY_BOARD;
+constexpr char kRemoteOtaDisplayChip[] = MOT_REMOTE_OTA_DISPLAY_CHIP;
+constexpr char kRemoteOtaDisplayPartition[] = MOT_REMOTE_OTA_DISPLAY_PARTITION;
+constexpr uint32_t kRemoteOtaDisplayFlashSize = MOT_REMOTE_OTA_DISPLAY_FLASH_SIZE;
+constexpr char kRemoteOtaSigningPublicKey[] =
+    "-----BEGIN PUBLIC KEY-----\n"
+    "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEMWhKe/WQGZbVfkFfB7/r+uvUdkzt\n"
+    "7Ch0mNkhn7z+XRirArpnfKfS3dmPv1WBHTvRVBWfFH+G8s7aFFbu9pYw3w==\n"
+    "-----END PUBLIC KEY-----\n";
 
 BLEAdvertisedDevice *candidate = nullptr;
 BLEClient *client = nullptr;
@@ -34,18 +73,41 @@ BLERemoteCharacteristic *drivingStatusCharacteristic = nullptr;
 BLERemoteCharacteristic *presentationConfigCharacteristic = nullptr;
 BLERemoteCharacteristic *chargeSummaryCharacteristic = nullptr;
 BLERemoteCharacteristic *journeyAltitudeCharacteristic = nullptr;
+BLERemoteCharacteristic *locationCharacteristic = nullptr;
 BLERemoteCharacteristic *vehicleBoardNetworkCharacteristic = nullptr;
 BLERemoteCharacteristic *softwareVersionsCharacteristic = nullptr;
+BLERemoteCharacteristic *rangeEstimateCharacteristic = nullptr;
+BLERemoteCharacteristic *otaManifestCharacteristic = nullptr;
+BLERemoteCharacteristic *otaControlCharacteristic = nullptr;
+BLERemoteCharacteristic *otaDataCharacteristic = nullptr;
+BLERemoteCharacteristic *otaDataV2Characteristic = nullptr;
+BLERemoteCharacteristic *otaSignedManifestV2Characteristic = nullptr;
+BLERemoteCharacteristic *otaPrivateWifiCharacteristic = nullptr;
+BLERemoteCharacteristic *displayIdentityCharacteristic = nullptr;
+bool remoteSignedManifestRequired = false;
 volatile bool connected = false;
 volatile bool connectPending = false;
 volatile bool connectWorkerRunning = false;
+#ifdef MOT_DISPLAY_PRIVATE_WIFI_OTA
+volatile bool pollWorkerRunning = false;
+volatile bool pollIoActive = false;
+#endif
 volatile bool scanRunning = false;
+volatile bool forgetPairingPending = false;
+volatile bool securityResetPending = false;
+volatile bool peerAddressPersistPending = false;
 bool pairingMode = false;
 bool securityRecoveryAttempted = false;
 uint32_t pairingDeadlineMs = 0;
 String boundPeerAddress;
 Preferences preferences;
 uint32_t lastScanMs = 0;
+uint32_t lastExtendedPollMs = 0;
+uint32_t lastOptionalPollMs = 0;
+uint32_t lastBasePollMs = 0;
+uint32_t lastStatusPollMs = 0;
+uint32_t lastManifestPollMs = 0;
+uint8_t optionalPollIndex = 0;
 MotDisplayBle::TelemetryV1 latestPacket{};
 uint32_t latestPacketMs = 0;
 MotDisplayBle::StatusV1 latestStatus{};
@@ -60,12 +122,600 @@ MotDisplayBle::ChargeSummaryV1 latestChargeSummary{};
 uint32_t latestChargeSummaryMs = 0;
 MotDisplayBle::JourneyAltitudeV1 latestJourneyAltitude{};
 uint32_t latestJourneyAltitudeMs = 0;
+MotDisplayBle::LocationV1 latestLocation{};
+uint32_t latestLocationMs = 0;
 MotDisplayBle::VehicleBoardNetworkV1 latestVehicleBoardNetwork{};
 uint32_t latestVehicleBoardNetworkMs = 0;
 MotDisplayBle::SoftwareVersionsV1 latestSoftwareVersions{};
 uint32_t latestSoftwareVersionsMs = 0;
+MotDisplayBle::RangeEstimateV1 latestRangeEstimate{};
+uint32_t latestRangeEstimateMs = 0;
+MotDisplayBle::DisplayOtaManifestV1 latestOtaManifest{};
+bool latestOtaManifestValid = false;
+char latestOtaOfferedVersion[MotDisplayBle::kOtaVersionBytes]{};
 portMUX_TYPE packetMux = portMUX_INITIALIZER_UNLOCKED;
 const char *statusText = "SUCHE MOT";
+volatile bool otaRunning = false;
+volatile bool bleReleasedForWifiOta = false;
+volatile uint8_t otaProgress = 0;
+const char *otaStatusText = "KEIN UPDATE";
+String otaRequestedTarget;
+String otaCurrentVersion;
+char configuredDisplayTarget[MotDisplayBle::kDisplayIdentityTargetBytes]{};
+char configuredDisplayVersion[MotDisplayBle::kOtaVersionBytes]{};
+
+String digestHex(const uint8_t digest[MotDisplayBle::kOtaSha256Bytes])
+{
+    char value[(MotDisplayBle::kOtaSha256Bytes * 2) + 1]{};
+    for (size_t index = 0; index < MotDisplayBle::kOtaSha256Bytes; ++index)
+        snprintf(value + (index * 2), 3, "%02x", digest[index]);
+    return String(value);
+}
+
+bool verifyRemoteSignedManifest(
+    const MotDisplayBle::DisplayOtaSignedManifestV2 &release,
+    const MotDisplayBle::DisplayOtaManifestV1 &transport,
+    const String &requestedTarget, const String &currentVersion)
+{
+    if (!MotDisplayBle::valid(release) ||
+        currentVersion != release.predecessor ||
+        transport.imageSize != release.imageSize ||
+        MotDisplayBle::displayTargetHash(requestedTarget.c_str()) !=
+            transport.targetHash ||
+        MotDisplayBle::displayTargetHash(release.firmwareVersion) !=
+            transport.firmwareVersionHash ||
+        release.signingKeyIdHash !=
+            MotDisplayBle::displayTargetHash(kRemoteOtaSigningKeyId))
+        return false;
+    String canonical = "MOT-REMOTE-OTA-V2\n";
+    canonical += "schemaVersion=2\noperation=display-update\n";
+    canonical += "target=" + requestedTarget + "\n";
+    canonical += "board=" + String(kRemoteOtaDisplayBoard) + "\n";
+    canonical += "chip=" + String(kRemoteOtaDisplayChip) + "\n";
+    canonical += "flashSize=" + String(kRemoteOtaDisplayFlashSize) + "\n";
+    canonical += "partitionSchema=" + String(kRemoteOtaDisplayPartition) + "\n";
+    canonical += "predecessor=" + String(release.predecessor) + "\n";
+    canonical += "version=" + String(release.firmwareVersion) + "\n";
+    canonical += "size=" + String(release.imageSize) + "\n";
+    canonical += "sha256=" + digestHex(release.sha256) + "\n";
+    uint8_t digest[32]{};
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+    if (mbedtls_sha256(
+            reinterpret_cast<const unsigned char *>(canonical.c_str()),
+            canonical.length(), digest, 0) != 0)
+        return false;
+#else
+    mbedtls_sha256(reinterpret_cast<const unsigned char *>(canonical.c_str()),
+                   canonical.length(), digest, 0);
+#endif
+    mbedtls_pk_context key;
+    mbedtls_pk_init(&key);
+    const int parsed = mbedtls_pk_parse_public_key(
+        &key, reinterpret_cast<const unsigned char *>(kRemoteOtaSigningPublicKey),
+        sizeof(kRemoteOtaSigningPublicKey));
+    const int verified = parsed == 0 ? mbedtls_pk_verify(
+        &key, MBEDTLS_MD_SHA256, digest, sizeof(digest), release.signature,
+        release.signatureLength) : -1;
+    mbedtls_pk_free(&key);
+    return verified == 0;
+}
+
+bool readOtaManifest(MotDisplayBle::DisplayOtaManifestV1 &manifest)
+{
+    if (!connected || !otaManifestCharacteristic || !otaManifestCharacteristic->canRead())
+        return false;
+    const auto value = otaManifestCharacteristic->readValue();
+    if (value.length() != sizeof(manifest)) return false;
+    memcpy(&manifest, value.c_str(), sizeof(manifest));
+    return MotDisplayBle::valid(manifest) &&
+        (manifest.flags & MotDisplayBle::kOtaManifestAvailable) &&
+        manifest.imageSize > 0 && manifest.chunkSize > 0 &&
+        manifest.chunkSize <= MotDisplayBle::kOtaChunkBytes;
+}
+
+bool readOtaOfferedVersion(char *version, size_t length)
+{
+    if (!version || length == 0 || !connected ||
+        !otaSignedManifestV2Characteristic ||
+        !otaSignedManifestV2Characteristic->canRead()) return false;
+    const auto value = otaSignedManifestV2Characteristic->readValue();
+    MotDisplayBle::DisplayOtaSignedManifestV2 release{};
+    if (value.length() != sizeof(release)) return false;
+    memcpy(&release, value.c_str(), sizeof(release));
+    if (!MotDisplayBle::valid(release) || release.firmwareVersion[0] == '\0')
+        return false;
+    strlcpy(version, release.firmwareVersion, length);
+    return true;
+}
+
+void acceptOtaManifest(const uint8_t *data, size_t length)
+{
+    MotDisplayBle::DisplayOtaManifestV1 manifest{};
+    const bool valid = data && length == sizeof(manifest);
+    if (valid) memcpy(&manifest, data, sizeof(manifest));
+    const bool accepted = valid && MotDisplayBle::valid(manifest) &&
+        (manifest.flags & MotDisplayBle::kOtaManifestAvailable) &&
+        manifest.imageSize > 0 && manifest.chunkSize > 0 &&
+        manifest.chunkSize <= MotDisplayBle::kOtaChunkBytes;
+    bool changed = false;
+    portENTER_CRITICAL(&packetMux);
+    changed = latestOtaManifestValid != accepted ||
+        (accepted && (latestOtaManifest.targetHash != manifest.targetHash ||
+                      latestOtaManifest.firmwareVersionHash !=
+                          manifest.firmwareVersionHash ||
+                      latestOtaManifest.imageSize != manifest.imageSize));
+    latestOtaManifest = manifest;
+    latestOtaManifestValid = accepted;
+    if (!accepted) latestOtaOfferedVersion[0] = '\0';
+    portEXIT_CRITICAL(&packetMux);
+    if (!changed) return;
+    if (accepted) {
+        Serial.printf("BLE: display OTA offer target=%08lx version=%08lx (%lu bytes)\n",
+                      static_cast<unsigned long>(manifest.targetHash),
+                      static_cast<unsigned long>(manifest.firmwareVersionHash),
+                      static_cast<unsigned long>(manifest.imageSize));
+    } else {
+        Serial.println("BLE: no valid display OTA offer");
+    }
+}
+
+void otaManifestNotificationCallback(BLERemoteCharacteristic *, uint8_t *data,
+                                     size_t length, bool)
+{
+    acceptOtaManifest(data, length);
+}
+
+#ifdef MOT_DISPLAY_PRIVATE_WIFI_OTA
+bool runPrivateWifiOta(
+    const MotDisplayBle::DisplayOtaManifestV1 &manifest,
+    const MotDisplayBle::DisplayOtaSignedManifestV2 &signedRelease,
+    const MotDisplayBle::DisplayOtaPrivateWifiV1 &grant)
+{
+    otaStatusText = "WLAN VERBINDET";
+    WiFi.mode(WIFI_STA);
+    WiFi.begin(grant.ssid, grant.password);
+    const uint32_t connectStartedMs = millis();
+    while (WiFi.status() != WL_CONNECTED &&
+           millis() - connectStartedMs < 15000U)
+        delay(50);
+    if (WiFi.status() != WL_CONNECTED) {
+        otaStatusText = "WLAN VERBINDUNG FEHLER";
+        WiFi.disconnect(true, false);
+        return false;
+    }
+
+    char url[160]{};
+    snprintf(url, sizeof(url), "http://%u.%u.%u.%u:%u/api/remote-ota/display.bin?token=%s",
+             grant.host[0], grant.host[1], grant.host[2], grant.host[3],
+             grant.port, grant.token);
+    HTTPClient http;
+    http.setConnectTimeout(5000);
+    http.setTimeout(10000);
+    if (!http.begin(url) || http.GET() != HTTP_CODE_OK ||
+        http.getSize() != static_cast<int>(manifest.imageSize)) {
+        otaStatusText = "WLAN DOWNLOAD FEHLER";
+        http.end();
+        WiFi.disconnect(true, false);
+        return false;
+    }
+    if (!Update.begin(manifest.imageSize, U_FLASH)) {
+        otaStatusText = "OTA PARTITION FEHLT";
+        http.end();
+        WiFi.disconnect(true, false);
+        return false;
+    }
+
+    mbedtls_sha256_context imageSha{};
+    mbedtls_sha256_context artifactSha{};
+    mbedtls_sha256_init(&imageSha);
+    mbedtls_sha256_init(&artifactSha);
+    bool ok = mbedtls_sha256_starts(&imageSha, 0) == 0 &&
+        mbedtls_sha256_starts(&artifactSha, 0) == 0;
+    const uint32_t imageDigestOffset = manifest.imageSize - kEspImageSha256Bytes;
+    uint8_t expectedDigest[kEspImageSha256Bytes]{};
+    uint32_t expectedDigestBytes = 0;
+    uint32_t offset = 0;
+    // NetworkClient::write(Stream&) on the adapter emits 1360-byte chunks.
+    // Do not wait for a full 4096-byte read here: on the S3 that can leave the
+    // sender blocked after exactly 3 * 1360 bytes while this receiver waits
+    // for the remaining 16 bytes. Consume whatever TCP has made available.
+    constexpr size_t kWifiOtaReadBytes = 1024;
+    constexpr uint32_t kWifiOtaIdleTimeoutMs = 10000U;
+    auto *buffer = static_cast<uint8_t *>(malloc(kWifiOtaReadBytes));
+    if (!buffer) ok = false;
+    WiFiClient *stream = http.getStreamPtr();
+    otaStatusText = "UPDATE VIA PRIVAT-WLAN";
+    uint32_t lastDataMs = millis();
+    while (ok && offset < manifest.imageSize) {
+        const int available = stream->available();
+        if (available <= 0) {
+            if (!http.connected() ||
+                millis() - lastDataMs >= kWifiOtaIdleTimeoutMs) {
+                otaStatusText = "WLAN DOWNLOAD UNTERBROCHEN";
+                ok = false;
+                break;
+            }
+            delay(2);
+            continue;
+        }
+        const size_t wanted = min<size_t>(
+            kWifiOtaReadBytes,
+            min<size_t>(static_cast<size_t>(available), manifest.imageSize - offset));
+        const int received = stream->read(buffer, wanted);
+        if (received <= 0) {
+            delay(2);
+            continue;
+        }
+        const size_t count = static_cast<size_t>(received);
+        lastDataMs = millis();
+        if (Update.write(buffer, count) != count ||
+            mbedtls_sha256_update(&artifactSha, buffer, count) != 0) {
+            otaStatusText = "FLASH SCHREIBFEHLER";
+            ok = false;
+            break;
+        }
+        const uint32_t hashLength = offset < imageDigestOffset
+            ? min<uint32_t>(count, imageDigestOffset - offset) : 0U;
+        if (hashLength && mbedtls_sha256_update(&imageSha, buffer, hashLength) != 0) {
+            otaStatusText = "IMAGE HASH FEHLER";
+            ok = false;
+            break;
+        }
+        if (offset + count > imageDigestOffset) {
+            const uint32_t digestStart = max<uint32_t>(offset, imageDigestOffset);
+            const uint32_t sourceOffset = digestStart - offset;
+            const uint32_t destinationOffset = digestStart - imageDigestOffset;
+            const uint32_t digestLength = count - sourceOffset;
+            if (destinationOffset != expectedDigestBytes ||
+                destinationOffset + digestLength > sizeof(expectedDigest)) {
+                otaStatusText = "IMAGE HASH FORMATFEHLER";
+                ok = false;
+                break;
+            }
+            memcpy(expectedDigest + destinationOffset, buffer + sourceOffset,
+                   digestLength);
+            expectedDigestBytes += digestLength;
+        }
+        offset += count;
+        otaProgress = static_cast<uint8_t>((offset * 100ULL) / manifest.imageSize);
+        delay(1);
+    }
+    free(buffer);
+    uint8_t imageDigest[kEspImageSha256Bytes]{};
+    uint8_t artifactDigest[MotDisplayBle::kOtaSha256Bytes]{};
+    if (ok && (mbedtls_sha256_finish(&imageSha, imageDigest) != 0 ||
+               mbedtls_sha256_finish(&artifactSha, artifactDigest) != 0)) {
+        otaStatusText = "HASH ABSCHLUSS FEHLER";
+        ok = false;
+    }
+    mbedtls_sha256_free(&imageSha);
+    mbedtls_sha256_free(&artifactSha);
+    http.end();
+    WiFi.disconnect(true, false);
+    if (ok && memcmp(artifactDigest, signedRelease.sha256,
+                     sizeof(artifactDigest)) != 0) {
+        otaStatusText = "RELEASE HASH UNGUELTIG";
+        ok = false;
+    }
+    if (ok && (expectedDigestBytes != sizeof(expectedDigest) ||
+               memcmp(imageDigest, expectedDigest, sizeof(imageDigest)) != 0)) {
+        otaStatusText = "IMAGE HASH UNGUELTIG";
+        ok = false;
+    }
+    if (ok && (!Update.end(true) || !Update.isFinished())) {
+        otaStatusText = "UPDATE ABSCHLUSS FEHLER";
+        ok = false;
+    }
+    if (!ok) Update.abort();
+    Serial.printf("Display private WiFi OTA: bytes=%lu result=%s\n",
+                  static_cast<unsigned long>(offset), ok ? "ok" : otaStatusText);
+    return ok;
+}
+#endif
+
+void otaWorker(void *)
+{
+    MotDisplayBle::DisplayOtaManifestV1 manifest{};
+    bool manifestValid = false;
+    portENTER_CRITICAL(&packetMux);
+    manifest = latestOtaManifest;
+    manifestValid = latestOtaManifestValid;
+    portEXIT_CRITICAL(&packetMux);
+    bool updateStarted = false;
+    bool ok = manifestValid &&
+        MotDisplayBle::displayTargetHash(otaRequestedTarget.c_str()) ==
+            manifest.targetHash &&
+        MotDisplayBle::displayTargetHash(otaCurrentVersion.c_str()) !=
+            manifest.firmwareVersionHash &&
+        manifest.imageSize > kEspImageSha256Bytes;
+    MotDisplayBle::DisplayOtaSignedManifestV2 signedRelease{};
+    const bool remoteSignedRelease = remoteSignedManifestRequired;
+    if (ok && remoteSignedRelease && !otaSignedManifestV2Characteristic) {
+        ok = false;
+        otaStatusText = "SIGNATUR FEHLT";
+    }
+    if (ok && remoteSignedRelease) {
+        const auto value = otaSignedManifestV2Characteristic->readValue();
+        if (value.length() == sizeof(signedRelease))
+            memcpy(&signedRelease, value.c_str(), sizeof(signedRelease));
+        if (value.length() != sizeof(signedRelease) ||
+            !verifyRemoteSignedManifest(
+                signedRelease, manifest, otaRequestedTarget, otaCurrentVersion)) {
+            ok = false;
+            otaStatusText = "SIGNATUR UNGUELTIG";
+        }
+    }
+#ifdef MOT_DISPLAY_PRIVATE_WIFI_OTA
+    if (ok && remoteSignedRelease && otaPrivateWifiCharacteristic) {
+        MotDisplayBle::DisplayOtaPrivateWifiV1 wifiGrant{};
+        String value;
+        for (uint8_t attempt = 0; attempt < 20; ++attempt) {
+            value = otaPrivateWifiCharacteristic->readValue();
+            if (value.length() == sizeof(wifiGrant)) {
+                memcpy(&wifiGrant, value.c_str(), sizeof(wifiGrant));
+                if (MotDisplayBle::valid(wifiGrant) &&
+                    wifiGrant.imageSize == manifest.imageSize) break;
+            }
+            delay(250);
+        }
+        Serial.printf("Display private WiFi OTA: grant read bytes=%u\n",
+                      static_cast<unsigned>(value.length()));
+        if (value.length() == sizeof(wifiGrant))
+            memcpy(&wifiGrant, value.c_str(), sizeof(wifiGrant));
+        if (value.length() == sizeof(wifiGrant) &&
+            MotDisplayBle::valid(wifiGrant) &&
+            wifiGrant.imageSize == manifest.imageSize) {
+            // The 1.85C does not have enough internal RAM for the discovered
+            // encrypted GATT database and the WiFi driver at the same time.
+            // All control material is local now, so hand the radio and its
+            // controller memory from BLE to WiFi before starting HTTP.
+            bleReleasedForWifiOta = true;
+            if (client && client->isConnected()) client->disconnect();
+            const uint32_t disconnectStartedMs = millis();
+            while ((connected || pollWorkerRunning) &&
+                   millis() - disconnectStartedMs < 3000U)
+                delay(20);
+            BLEDevice::deinit(true);
+            client = nullptr;
+            delay(100);
+            Serial.printf("Display private WiFi OTA: BLE released internalHeap=%u\n",
+                          static_cast<unsigned>(
+                              heap_caps_get_free_size(MALLOC_CAP_INTERNAL)));
+            const bool wifiOk = runPrivateWifiOta(manifest, signedRelease, wifiGrant);
+            otaRunning = false;
+            if (wifiOk) {
+                otaProgress = 100;
+                otaStatusText = "UPDATE OK - NEUSTART";
+                delay(500);
+                ESP.restart();
+            }
+            delay(3000);
+            // BLE controller memory was intentionally released and cannot be
+            // reinitialized in this boot. Restart to restore the offer and
+            // normal telemetry after any WiFi/HTTP failure.
+            ESP.restart();
+        }
+        Serial.printf(
+            "Display private WiFi OTA: invalid grant bytes=%u valid=%s image=%lu expected=%lu; using BLE fallback\n",
+            static_cast<unsigned>(value.length()),
+            value.length() == sizeof(wifiGrant) && MotDisplayBle::valid(wifiGrant)
+                ? "yes" : "no",
+            static_cast<unsigned long>(wifiGrant.imageSize),
+            static_cast<unsigned long>(manifest.imageSize));
+    }
+#endif
+    if (!ok) otaStatusText = "UPDATE NICHT VERFUEGBAR";
+    if (ok && !Update.begin(manifest.imageSize, U_FLASH)) {
+        ok = false;
+        otaStatusText = "OTA PARTITION FEHLT";
+    } else if (ok) {
+        updateStarted = true;
+        otaStatusText = "UPDATE LAEUFT";
+    }
+
+    mbedtls_sha256_context sha{};
+    mbedtls_sha256_context artifactSha{};
+    mbedtls_sha256_init(&sha);
+    mbedtls_sha256_init(&artifactSha);
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+    if (ok && mbedtls_sha256_starts(&sha, 0) != 0) {
+        ok = false;
+        otaStatusText = "HASH START FEHLER";
+    }
+    if (ok && remoteSignedRelease &&
+        mbedtls_sha256_starts(&artifactSha, 0) != 0) {
+        ok = false;
+        otaStatusText = "RELEASE HASH START FEHLER";
+    }
+#else
+    if (ok) mbedtls_sha256_starts(&sha, 0);
+#endif
+    const uint32_t imageDigestOffset = manifest.imageSize - kEspImageSha256Bytes;
+    uint8_t expectedDigest[kEspImageSha256Bytes]{};
+    uint32_t expectedDigestBytes = 0;
+    const bool useV2 = otaDataV2Characteristic && otaDataV2Characteristic->canRead();
+    const uint16_t transferChunkSize = useV2
+        ? MotDisplayBle::kOtaV2ChunkBytes : manifest.chunkSize;
+    Serial.printf("BLE: display OTA transfer protocol=%s chunk=%u mtu=%u\n",
+                  useV2 ? "v2" : "v1", transferChunkSize,
+                  client ? client->getMTU() : 0U);
+    uint32_t offset = 0;
+    while (ok && offset < manifest.imageSize) {
+        MotDisplayBle::DisplayOtaControlV1 request{};
+        request.magic = MotDisplayBle::kMagic;
+        request.version = MotDisplayBle::kProtocolVersion;
+        request.command = useV2 ? MotDisplayBle::kOtaReadChunkV2
+                                : MotDisplayBle::kOtaReadChunk;
+        request.offset = offset;
+        request.requestedLength = static_cast<uint16_t>(min<uint32_t>(
+            transferChunkSize, manifest.imageSize - offset));
+        MotDisplayBle::seal(request);
+        otaControlCharacteristic->writeValue(
+            reinterpret_cast<uint8_t *>(&request), sizeof(request), true);
+        const auto value = (useV2 ? otaDataV2Characteristic
+                                  : otaDataCharacteristic)->readValue();
+        MotDisplayBle::DisplayOtaChunkV2 chunkV2{};
+        MotDisplayBle::DisplayOtaChunkV1 chunkV1{};
+        const size_t expectedRecordSize = useV2 ? sizeof(chunkV2) : sizeof(chunkV1);
+        if (value.length() != expectedRecordSize) {
+            Serial.printf("BLE: OTA data length error offset=%lu got=%u expected=%u\n",
+                          static_cast<unsigned long>(offset),
+                          static_cast<unsigned>(value.length()),
+                          static_cast<unsigned>(expectedRecordSize));
+            ok = false;
+            otaStatusText = "BLE DATENFEHLER";
+            break;
+        }
+        uint8_t *chunkData = nullptr;
+        uint32_t chunkOffset = 0;
+        uint16_t chunkLength = 0;
+        bool chunkValid = false;
+        if (useV2) {
+            memcpy(&chunkV2, value.c_str(), sizeof(chunkV2));
+            chunkValid = MotDisplayBle::valid(chunkV2);
+            chunkOffset = chunkV2.offset;
+            chunkLength = chunkV2.length;
+            chunkData = chunkV2.data;
+        } else {
+            memcpy(&chunkV1, value.c_str(), sizeof(chunkV1));
+            chunkValid = MotDisplayBle::valid(chunkV1);
+            chunkOffset = chunkV1.offset;
+            chunkLength = chunkV1.length;
+            chunkData = chunkV1.data;
+        }
+        if (!chunkValid || chunkOffset != offset ||
+            chunkLength != request.requestedLength || chunkLength > transferChunkSize) {
+            const uint16_t receivedCrc = useV2 ? chunkV2.crc16 : chunkV1.crc16;
+            MotDisplayBle::DisplayOtaChunkV2 chunkV2ForCrc = chunkV2;
+            chunkV2ForCrc.crc16 = 0;
+            const uint16_t computedCrc = useV2
+                ? MotDisplayBle::crc16Ccitt(
+                    reinterpret_cast<const uint8_t *>(&chunkV2ForCrc),
+                    sizeof(chunkV2ForCrc))
+                : MotDisplayBle::crc16Ccitt(
+                    reinterpret_cast<const uint8_t *>(&chunkV1),
+                    offsetof(MotDisplayBle::DisplayOtaChunkV1, crc16));
+            const uint16_t payloadCrc = MotDisplayBle::crc16Ccitt(chunkData, chunkLength);
+            Serial.printf("BLE: OTA record error offset=%lu valid=%s recordOffset=%lu "
+                          "length=%u requested=%u max=%u magic=%04x version=%u "
+                          "receivedCrc=%04x computedCrc=%04x payloadCrc=%04x\n",
+                          static_cast<unsigned long>(offset), chunkValid ? "yes" : "no",
+                          static_cast<unsigned long>(chunkOffset), chunkLength,
+                          request.requestedLength, transferChunkSize,
+                          useV2 ? chunkV2.magic : chunkV1.magic,
+                          useV2 ? chunkV2.version : chunkV1.version,
+                          receivedCrc, computedCrc, payloadCrc);
+            ok = false;
+            otaStatusText = "BLE PRUEFUNG FEHLER";
+            break;
+        }
+        if (Update.write(chunkData, chunkLength) != chunkLength) {
+            Serial.printf("BLE: OTA flash write error offset=%lu length=%u error=%u\n",
+                          static_cast<unsigned long>(offset), chunkLength,
+                          static_cast<unsigned>(Update.getError()));
+            ok = false;
+            otaStatusText = "FLASH SCHREIBFEHLER";
+            break;
+        }
+        bool artifactHashFailed = false;
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+        artifactHashFailed = remoteSignedRelease &&
+            mbedtls_sha256_update(&artifactSha, chunkData, chunkLength) != 0;
+#else
+        if (remoteSignedRelease)
+            mbedtls_sha256_update(&artifactSha, chunkData, chunkLength);
+#endif
+        if (artifactHashFailed) {
+            ok = false;
+            otaStatusText = "RELEASE HASH FEHLER";
+            break;
+        }
+        const uint32_t hashLength = offset < imageDigestOffset
+            ? min<uint32_t>(chunkLength, imageDigestOffset - offset)
+            : 0U;
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+        if (hashLength && mbedtls_sha256_update(&sha, chunkData, hashLength) != 0) {
+            ok = false;
+            otaStatusText = "HASH SCHREIBFEHLER";
+            break;
+        }
+#else
+        if (hashLength) mbedtls_sha256_update(&sha, chunkData, hashLength);
+#endif
+        if (offset + chunkLength > imageDigestOffset) {
+            const uint32_t digestStart = max<uint32_t>(offset, imageDigestOffset);
+            const uint32_t sourceOffset = digestStart - offset;
+            const uint32_t destinationOffset = digestStart - imageDigestOffset;
+            const uint32_t digestLength = chunkLength - sourceOffset;
+            if (destinationOffset != expectedDigestBytes ||
+                destinationOffset + digestLength > sizeof(expectedDigest)) {
+                ok = false;
+                otaStatusText = "IMAGE HASH FORMATFEHLER";
+                break;
+            }
+            memcpy(expectedDigest + destinationOffset, chunkData + sourceOffset,
+                   digestLength);
+            expectedDigestBytes += digestLength;
+        }
+        offset += chunkLength;
+        otaProgress = static_cast<uint8_t>((offset * 100ULL) / manifest.imageSize);
+        delay(1);
+    }
+
+    uint8_t digest[MotDisplayBle::kOtaSha256Bytes]{};
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+    if (ok && mbedtls_sha256_finish(&sha, digest) != 0) {
+        ok = false;
+        otaStatusText = "HASH ABSCHLUSS FEHLER";
+    }
+#else
+    if (ok) mbedtls_sha256_finish(&sha, digest);
+#endif
+    mbedtls_sha256_free(&sha);
+    uint8_t artifactDigest[MotDisplayBle::kOtaSha256Bytes]{};
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+    const bool artifactFinishFailed = ok && remoteSignedRelease &&
+        mbedtls_sha256_finish(&artifactSha, artifactDigest) != 0;
+#else
+    const bool artifactFinishFailed = false;
+    if (ok && remoteSignedRelease)
+        mbedtls_sha256_finish(&artifactSha, artifactDigest);
+#endif
+    if (artifactFinishFailed) {
+        ok = false;
+        otaStatusText = "RELEASE HASH ABSCHLUSS FEHLER";
+    }
+    mbedtls_sha256_free(&artifactSha);
+    if (ok && remoteSignedRelease &&
+        memcmp(artifactDigest, signedRelease.sha256, sizeof(artifactDigest)) != 0) {
+        ok = false;
+        otaStatusText = "RELEASE HASH UNGUELTIG";
+    }
+    if (ok && (expectedDigestBytes != sizeof(expectedDigest) ||
+               memcmp(digest, expectedDigest, sizeof(digest)) != 0)) {
+        ok = false;
+        otaStatusText = "IMAGE HASH UNGUELTIG";
+    }
+    if (ok && (!Update.end(true) || !Update.isFinished())) {
+        ok = false;
+        otaStatusText = "UPDATE ABSCHLUSS FEHLER";
+    }
+    if (!ok && updateStarted) Update.abort();
+    if (!ok) {
+        Serial.printf("BLE: display OTA aborted offset=%lu progress=%u status=%s\n",
+                      static_cast<unsigned long>(offset), otaProgress, otaStatusText);
+        // Keep the full-screen result visible long enough to be readable.
+        delay(3000);
+    }
+    otaRunning = false;
+    if (ok) {
+        otaProgress = 100;
+        otaStatusText = "UPDATE OK - NEUSTART";
+        delay(500);
+        ESP.restart();
+    }
+    vTaskDelete(nullptr);
+}
 
 bool clearStoredBonds()
 {
@@ -74,15 +724,35 @@ bool clearStoredBonds()
     Serial.printf("BLE: local bond store clear rc=%d\n", result);
     return result == 0;
 #else
-    Serial.println("BLE: local bond-store reset is unavailable on this BLE stack");
-    return false;
+    const int count = esp_ble_get_bond_device_num();
+    if (count <= 0) {
+        Serial.println("BLE: Bluedroid bond store already empty");
+        return true;
+    }
+    auto *devices = static_cast<esp_ble_bond_dev_t *>(
+        calloc(static_cast<size_t>(count), sizeof(esp_ble_bond_dev_t)));
+    if (!devices) {
+        Serial.println("BLE: Bluedroid bond-store reset allocation failed");
+        return false;
+    }
+    int listed = count;
+    esp_err_t result = esp_ble_get_bond_device_list(&listed, devices);
+    bool ok = result == ESP_OK;
+    for (int i = 0; ok && i < listed; ++i) {
+        result = esp_ble_remove_bond_device(devices[i].bd_addr);
+        if (result != ESP_OK) ok = false;
+    }
+    free(devices);
+    Serial.printf("BLE: Bluedroid bond store cleared count=%d ok=%s rc=%d\n",
+                  listed, ok ? "yes" : "no", static_cast<int>(result));
+    return ok;
 #endif
 }
 
 bool addressAllowed(BLEAdvertisedDevice &device)
 {
     if (boundPeerAddress.length()) {
-        return device.getAddress().toString().equalsIgnoreCase(boundPeerAddress);
+        return String(device.getAddress().toString().c_str()).equalsIgnoreCase(boundPeerAddress);
     }
     return pairingMode && static_cast<int32_t>(pairingDeadlineMs - millis()) > 0;
 }
@@ -189,6 +859,27 @@ void journeyAltitudeNotificationCallback(BLERemoteCharacteristic *, uint8_t *dat
     acceptJourneyAltitude(data, length);
 }
 
+void acceptLocation(const uint8_t *data, size_t length)
+{
+    if (!data || length != sizeof(MotDisplayBle::LocationV1)) return;
+    MotDisplayBle::LocationV1 packet{};
+    memcpy(&packet, data, sizeof(packet));
+    if (!MotDisplayBle::valid(packet)) {
+        Serial.println("BLE: invalid location packet rejected");
+        return;
+    }
+    portENTER_CRITICAL(&packetMux);
+    latestLocation = packet;
+    latestLocationMs = millis();
+    portEXIT_CRITICAL(&packetMux);
+}
+
+void locationNotificationCallback(BLERemoteCharacteristic *, uint8_t *data,
+                                  size_t length, bool)
+{
+    acceptLocation(data, length);
+}
+
 void acceptVehicleBoardNetwork(const uint8_t *data, size_t length)
 {
     if (!data || length != sizeof(MotDisplayBle::VehicleBoardNetworkV1)) return;
@@ -224,6 +915,19 @@ void softwareVersionsNotificationCallback(BLERemoteCharacteristic *, uint8_t *da
                                           size_t length, bool)
 {
     acceptSoftwareVersions(data, length);
+}
+
+void acceptRangeEstimate(const uint8_t *data, size_t length)
+{
+    if (!data || length != sizeof(MotDisplayBle::RangeEstimateV1)) return;
+    MotDisplayBle::RangeEstimateV1 packet{};
+    memcpy(&packet, data, sizeof(packet));
+    if (!MotDisplayBle::valid(packet) || packet.targetSocPercent > 50 ||
+        packet.confidencePercent > 100) return;
+    portENTER_CRITICAL(&packetMux);
+    latestRangeEstimate = packet;
+    latestRangeEstimateMs = millis();
+    portEXIT_CRITICAL(&packetMux);
 }
 
 void acceptDriving(const uint8_t *data, size_t length)
@@ -268,6 +972,9 @@ class ClientCallbacks final : public BLEClientCallbacks {
     void onDisconnect(BLEClient *) override
     {
         connected = false;
+        portENTER_CRITICAL(&packetMux);
+        latestOtaManifestValid = false;
+        portEXIT_CRITICAL(&packetMux);
         telemetryCharacteristic = nullptr;
         statusCharacteristic = nullptr;
         extendedTelemetryCharacteristic = nullptr;
@@ -275,8 +982,18 @@ class ClientCallbacks final : public BLEClientCallbacks {
         presentationConfigCharacteristic = nullptr;
         chargeSummaryCharacteristic = nullptr;
         journeyAltitudeCharacteristic = nullptr;
+        locationCharacteristic = nullptr;
         vehicleBoardNetworkCharacteristic = nullptr;
         softwareVersionsCharacteristic = nullptr;
+        rangeEstimateCharacteristic = nullptr;
+        otaManifestCharacteristic = nullptr;
+        otaControlCharacteristic = nullptr;
+        otaDataCharacteristic = nullptr;
+        otaDataV2Characteristic = nullptr;
+        otaSignedManifestV2Characteristic = nullptr;
+        otaPrivateWifiCharacteristic = nullptr;
+        remoteSignedManifestRequired = false;
+        displayIdentityCharacteristic = nullptr;
         statusText = "VERBINDUNG WEG";
         Serial.println("BLE: MOT disconnected");
     }
@@ -336,28 +1053,56 @@ void startScan()
 bool connectToCandidate(BLEAdvertisedDevice *target)
 {
     if (!target) return false;
+    const String targetAddress = target->getAddress().toString().c_str();
     if (!client) {
         client = BLEDevice::createClient();
         client->setClientCallbacks(new ClientCallbacks());
     }
     if (!client->connect(target)) {
+        delete target;
         statusText = "MOT NICHT ERREICHBAR";
         return false;
     }
+    // The Arduino BLE scanner can accumulate several kilobytes of advertising
+    // payload in this object. GATT discovery needs that heap for descriptors,
+    // particularly now that the signed-manifest characteristic is present.
+    // The peer address is all we need after connect(), so release both the
+    // candidate and cached scan results before service discovery.
+    delete target;
+    BLEDevice::getScan()->clearResults();
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
     if (!client->secureConnection()) {
         client->disconnect();
         if (!securityRecoveryAttempted) {
             securityRecoveryAttempted = true;
-            clearStoredBonds();
-            lastScanMs = millis() - kScanRetryMs;
+            securityResetPending = true;
             statusText = "KOPPLUNG WIRD ERNEUERT";
-            Serial.println("BLE: security failed; cleared local bonds for one recovery attempt");
+            Serial.println("BLE: security failed; scheduling clean bond-store recovery");
         } else {
             statusText = "KOPPLUNG FEHLER";
         }
         return false;
     }
-    client->setMTU(128);
+    // secureConnection() confirms that the security procedure was started,
+    // not that the controller has already completed link encryption.  After a
+    // simultaneous adapter/display reboot, immediately issuing several reads
+    // against encrypted characteristics can therefore hit Bluedroid's
+    // "earlier enc was not done" path.  Let the bonded link settle before GATT
+    // discovery; this is outside the realtime data path and happens only once
+    // per connection.
+    delay(500);
+#endif
+    // The Bluedroid connect event requests a larger MTU asynchronously. Do
+    // not discover/read the 60-byte status and other extended records while
+    // the link still reports the 23-byte default, otherwise they arrive
+    // truncated and fail CRC validation.
+    for (uint8_t attempt = 0; attempt < 10 && client->getMTU() <= 23; ++attempt)
+        delay(50);
+    if (client->getMTU() <= 23) {
+        client->setMTU(517);
+        delay(500);
+    }
+    Serial.printf("BLE: negotiated MTU=%u\n", client->getMTU());
     BLERemoteService *service = client->getService(BLEUUID(MotDisplayBle::kServiceUuid));
     if (!service) {
         client->disconnect();
@@ -369,13 +1114,13 @@ bool connectToCandidate(BLEAdvertisedDevice *target)
     BLERemoteCharacteristic *capabilitiesCharacteristic =
         service->getCharacteristic(BLEUUID(MotDisplayBle::kCapabilitiesUuid));
     if (!telemetryCharacteristic || !telemetryCharacteristic->canNotify() ||
-        !statusCharacteristic || !statusCharacteristic->canNotify() ||
+        !statusCharacteristic || !statusCharacteristic->canRead() ||
         !capabilitiesCharacteristic || !capabilitiesCharacteristic->canRead()) {
         client->disconnect();
         statusText = "FALSCHES PROTOKOLL";
         return false;
     }
-    const String capabilityValue = capabilitiesCharacteristic->readValue();
+    const auto capabilityValue = capabilitiesCharacteristic->readValue();
     MotDisplayBle::CapabilitiesV1 capabilities{};
     if (capabilityValue.length() != sizeof(capabilities)) {
         client->disconnect();
@@ -391,108 +1136,231 @@ bool connectToCandidate(BLEAdvertisedDevice *target)
         statusText = "VERSION NICHT KOMPATIBEL";
         return false;
     }
+#ifndef MOT_DISPLAY_PRIVATE_WIFI_OTA
+    // Allocate the mandatory CCCD objects before optional characteristic
+    // reads fragment the small internal heap. registerForNotify() reuses these
+    // cached descriptors later instead of constructing a semaphore at the
+    // lowest-memory point of service discovery.
+    if (!telemetryCharacteristic->getDescriptor(BLEUUID(static_cast<uint16_t>(0x2902))) ||
+        (statusCharacteristic->canNotify() &&
+         !statusCharacteristic->getDescriptor(BLEUUID(static_cast<uint16_t>(0x2902))))) {
+        client->disconnect();
+        statusText = "BLE SPEICHER FEHLER";
+        return false;
+    }
+#endif
+    Serial.printf("BLE: capabilities features=0x%04x screens=0x%04x\n",
+                  capabilities.featureFlags, capabilities.screenFlags);
     if (capabilities.featureFlags & MotDisplayBle::kExtendedTelemetryV1Feature) {
         extendedTelemetryCharacteristic = service->getCharacteristic(
             BLEUUID(MotDisplayBle::kExtendedTelemetryUuid));
         if (extendedTelemetryCharacteristic && extendedTelemetryCharacteristic->canRead()) {
-            const String value = extendedTelemetryCharacteristic->readValue();
+            const auto value = extendedTelemetryCharacteristic->readValue();
             acceptExtended(reinterpret_cast<const uint8_t *>(value.c_str()), value.length());
         }
-        if (extendedTelemetryCharacteristic && extendedTelemetryCharacteristic->canNotify())
-            extendedTelemetryCharacteristic->registerForNotify(extendedNotificationCallback);
-        else extendedTelemetryCharacteristic = nullptr;
+        if (!extendedTelemetryCharacteristic || !extendedTelemetryCharacteristic->canRead())
+            extendedTelemetryCharacteristic = nullptr;
     }
     if (capabilities.featureFlags & MotDisplayBle::kDrivingStatusV1Feature) {
         drivingStatusCharacteristic = service->getCharacteristic(
             BLEUUID(MotDisplayBle::kDrivingStatusUuid));
         if (drivingStatusCharacteristic && drivingStatusCharacteristic->canRead()) {
-            const String value = drivingStatusCharacteristic->readValue();
+            const auto value = drivingStatusCharacteristic->readValue();
             acceptDriving(reinterpret_cast<const uint8_t *>(value.c_str()), value.length());
         }
+#ifndef MOT_DISPLAY_PRIVATE_WIFI_OTA
         if (drivingStatusCharacteristic && drivingStatusCharacteristic->canNotify())
             drivingStatusCharacteristic->registerForNotify(drivingNotificationCallback);
+#endif
         else drivingStatusCharacteristic = nullptr;
     }
     if (capabilities.featureFlags & MotDisplayBle::kPresentationConfigV1Feature) {
         presentationConfigCharacteristic = service->getCharacteristic(
             BLEUUID(MotDisplayBle::kPresentationConfigUuid));
         if (presentationConfigCharacteristic && presentationConfigCharacteristic->canRead()) {
-            const String value = presentationConfigCharacteristic->readValue();
+            const auto value = presentationConfigCharacteristic->readValue();
             acceptPresentationConfig(reinterpret_cast<const uint8_t *>(value.c_str()),
                                      value.length());
         }
-        if (presentationConfigCharacteristic && presentationConfigCharacteristic->canNotify())
-            presentationConfigCharacteristic->registerForNotify(
-                presentationConfigNotificationCallback);
-        if (!presentationConfigCharacteristic || !presentationConfigCharacteristic->canWrite())
+        if (!presentationConfigCharacteristic || !presentationConfigCharacteristic->canRead() ||
+            !presentationConfigCharacteristic->canWrite())
             presentationConfigCharacteristic = nullptr;
     }
     if (capabilities.featureFlags & MotDisplayBle::kChargeSummaryV1Feature) {
         chargeSummaryCharacteristic = service->getCharacteristic(
             BLEUUID(MotDisplayBle::kChargeSummaryUuid));
         if (chargeSummaryCharacteristic && chargeSummaryCharacteristic->canRead()) {
-            const String value = chargeSummaryCharacteristic->readValue();
+            const auto value = chargeSummaryCharacteristic->readValue();
             acceptChargeSummary(reinterpret_cast<const uint8_t *>(value.c_str()), value.length());
         }
-        if (chargeSummaryCharacteristic && chargeSummaryCharacteristic->canNotify())
-            chargeSummaryCharacteristic->registerForNotify(chargeSummaryNotificationCallback);
-        else chargeSummaryCharacteristic = nullptr;
+        if (!chargeSummaryCharacteristic || !chargeSummaryCharacteristic->canRead())
+            chargeSummaryCharacteristic = nullptr;
     }
     if (capabilities.featureFlags & MotDisplayBle::kJourneyAltitudeV1Feature) {
         journeyAltitudeCharacteristic = service->getCharacteristic(
             BLEUUID(MotDisplayBle::kJourneyAltitudeUuid));
         if (journeyAltitudeCharacteristic && journeyAltitudeCharacteristic->canRead()) {
-            const String value = journeyAltitudeCharacteristic->readValue();
+            const auto value = journeyAltitudeCharacteristic->readValue();
             acceptJourneyAltitude(reinterpret_cast<const uint8_t *>(value.c_str()),
                                   value.length());
         }
-        if (journeyAltitudeCharacteristic && journeyAltitudeCharacteristic->canNotify())
-            journeyAltitudeCharacteristic->registerForNotify(
-                journeyAltitudeNotificationCallback);
-        else journeyAltitudeCharacteristic = nullptr;
+        if (!journeyAltitudeCharacteristic || !journeyAltitudeCharacteristic->canRead())
+            journeyAltitudeCharacteristic = nullptr;
+    }
+    if (capabilities.featureFlags & MotDisplayBle::kLocationV1Feature) {
+        locationCharacteristic = service->getCharacteristic(
+            BLEUUID(MotDisplayBle::kLocationUuid));
+        if (locationCharacteristic && locationCharacteristic->canRead()) {
+            const auto value = locationCharacteristic->readValue();
+            acceptLocation(reinterpret_cast<const uint8_t *>(value.c_str()), value.length());
+        }
+        if (!locationCharacteristic || !locationCharacteristic->canRead())
+            locationCharacteristic = nullptr;
     }
     if (capabilities.featureFlags & MotDisplayBle::kVehicleBoardNetworkV1Feature) {
         vehicleBoardNetworkCharacteristic = service->getCharacteristic(
             BLEUUID(MotDisplayBle::kVehicleBoardNetworkUuid));
         if (vehicleBoardNetworkCharacteristic && vehicleBoardNetworkCharacteristic->canRead()) {
-            const String value = vehicleBoardNetworkCharacteristic->readValue();
+            const auto value = vehicleBoardNetworkCharacteristic->readValue();
             acceptVehicleBoardNetwork(reinterpret_cast<const uint8_t *>(value.c_str()),
                                       value.length());
         }
-        if (vehicleBoardNetworkCharacteristic && vehicleBoardNetworkCharacteristic->canNotify())
-            vehicleBoardNetworkCharacteristic->registerForNotify(
-                vehicleBoardNetworkNotificationCallback);
-        else vehicleBoardNetworkCharacteristic = nullptr;
+        if (!vehicleBoardNetworkCharacteristic ||
+            !vehicleBoardNetworkCharacteristic->canRead())
+            vehicleBoardNetworkCharacteristic = nullptr;
     }
     if (capabilities.featureFlags & MotDisplayBle::kSoftwareVersionsV1Feature) {
         softwareVersionsCharacteristic = service->getCharacteristic(
             BLEUUID(MotDisplayBle::kSoftwareVersionsUuid));
         if (softwareVersionsCharacteristic && softwareVersionsCharacteristic->canRead()) {
-            const String value = softwareVersionsCharacteristic->readValue();
+            const auto value = softwareVersionsCharacteristic->readValue();
             acceptSoftwareVersions(reinterpret_cast<const uint8_t *>(value.c_str()),
                                    value.length());
         }
-        if (softwareVersionsCharacteristic && softwareVersionsCharacteristic->canNotify())
-            softwareVersionsCharacteristic->registerForNotify(
-                softwareVersionsNotificationCallback);
-        else softwareVersionsCharacteristic = nullptr;
+        if (!softwareVersionsCharacteristic || !softwareVersionsCharacteristic->canRead())
+            softwareVersionsCharacteristic = nullptr;
+    }
+    if (capabilities.featureFlags & MotDisplayBle::kRangeEstimateV1Feature) {
+        rangeEstimateCharacteristic = service->getCharacteristic(
+            BLEUUID(MotDisplayBle::kRangeEstimateUuid));
+        if (rangeEstimateCharacteristic && rangeEstimateCharacteristic->canRead()) {
+            const auto value = rangeEstimateCharacteristic->readValue();
+            acceptRangeEstimate(reinterpret_cast<const uint8_t *>(value.c_str()),
+                                value.length());
+        }
+        if (!rangeEstimateCharacteristic || !rangeEstimateCharacteristic->canRead())
+            rangeEstimateCharacteristic = nullptr;
+    }
+    if (capabilities.featureFlags & MotDisplayBle::kDisplayOtaV1Feature) {
+        otaManifestCharacteristic = service->getCharacteristic(
+            BLEUUID(MotDisplayBle::kOtaManifestUuid));
+        otaControlCharacteristic = service->getCharacteristic(
+            BLEUUID(MotDisplayBle::kOtaControlUuid));
+        otaDataCharacteristic = service->getCharacteristic(
+            BLEUUID(MotDisplayBle::kOtaDataUuid));
+        otaDataV2Characteristic = service->getCharacteristic(
+            BLEUUID(MotDisplayBle::kOtaDataV2Uuid));
+#ifdef MOT_DISPLAY_PRIVATE_WIFI_OTA
+        otaPrivateWifiCharacteristic = service->getCharacteristic(
+            BLEUUID(MotDisplayBle::kOtaPrivateWifiV1Uuid));
+        if (!otaPrivateWifiCharacteristic || !otaPrivateWifiCharacteristic->canRead())
+            otaPrivateWifiCharacteristic = nullptr;
+#endif
+        if (capabilities.featureFlags &
+            MotDisplayBle::kDisplayOtaSignedManifestV2Feature) {
+            remoteSignedManifestRequired = true;
+            otaSignedManifestV2Characteristic = service->getCharacteristic(
+                BLEUUID(MotDisplayBle::kOtaSignedManifestV2Uuid));
+            if (!otaSignedManifestV2Characteristic ||
+                !otaSignedManifestV2Characteristic->canRead())
+                otaSignedManifestV2Characteristic = nullptr;
+        }
+        if (!otaManifestCharacteristic || !otaManifestCharacteristic->canNotify() ||
+            !otaControlCharacteristic || !otaControlCharacteristic->canWrite() ||
+            !otaDataCharacteristic || !otaDataCharacteristic->canRead()) {
+            otaManifestCharacteristic = nullptr;
+            otaControlCharacteristic = nullptr;
+            otaDataCharacteristic = nullptr;
+        }
+        if (!otaDataV2Characteristic || !otaDataV2Characteristic->canRead())
+            otaDataV2Characteristic = nullptr;
+        Serial.printf("BLE: OTA characteristics manifest=%s control=%s data=%s dataV2=%s signedV2=%s wifi=%s\n",
+                      otaManifestCharacteristic ? "yes" : "no",
+                      otaControlCharacteristic ? "yes" : "no",
+                      otaDataCharacteristic ? "yes" : "no",
+                      otaDataV2Characteristic ? "yes" : "no",
+                      otaSignedManifestV2Characteristic ? "yes" : "no",
+#ifdef MOT_DISPLAY_PRIVATE_WIFI_OTA
+                      otaPrivateWifiCharacteristic ? "dedicated-read" : "no");
+#else
+                      "no");
+#endif
+    }
+    if (capabilities.featureFlags & MotDisplayBle::kDisplayIdentityV1Feature) {
+        displayIdentityCharacteristic = service->getCharacteristic(
+            BLEUUID(MotDisplayBle::kDisplayIdentityUuid));
+        if (!displayIdentityCharacteristic || !displayIdentityCharacteristic->canWrite()) {
+            displayIdentityCharacteristic = nullptr;
+        } else if (configuredDisplayTarget[0] && configuredDisplayVersion[0]) {
+            MotDisplayBle::DisplayIdentityV1 identity{};
+            identity.magic = MotDisplayBle::kMagic;
+            identity.version = MotDisplayBle::kProtocolVersion;
+            strlcpy(identity.target, configuredDisplayTarget, sizeof(identity.target));
+            strlcpy(identity.firmwareVersion, configuredDisplayVersion,
+                    sizeof(identity.firmwareVersion));
+            MotDisplayBle::seal(identity);
+            displayIdentityCharacteristic->writeValue(
+                reinterpret_cast<uint8_t *>(&identity), sizeof(identity), true);
+            Serial.printf("BLE: reported display identity %s / %s\n",
+                          identity.target, identity.firmwareVersion);
+        }
     }
     if (telemetryCharacteristic->canRead()) {
-        const String value = telemetryCharacteristic->readValue();
+        const auto value = telemetryCharacteristic->readValue();
         acceptPacket(reinterpret_cast<const uint8_t *>(value.c_str()), value.length());
     }
+#ifndef MOT_DISPLAY_PRIVATE_WIFI_OTA
     telemetryCharacteristic->registerForNotify(notificationCallback);
-    statusCharacteristic->registerForNotify(statusNotificationCallback);
+#endif
+    // Do not depend on the first periodic notification for the status page.
+    // Reading the characteristic once makes Wi-Fi/AWS/AP information
+    // available immediately after reconnect, even if CCCD settling delays the
+    // first notification.
+    {
+        const auto value = statusCharacteristic->readValue();
+        acceptStatus(reinterpret_cast<const uint8_t *>(value.c_str()), value.length());
+    }
+#ifndef MOT_DISPLAY_PRIVATE_WIFI_OTA
+    if (statusCharacteristic->canNotify())
+        statusCharacteristic->registerForNotify(statusNotificationCallback);
+#endif
     connected = true;
     securityRecoveryAttempted = false;
     if (!boundPeerAddress.length()) {
-        boundPeerAddress = target->getAddress().toString();
-        preferences.putString(kPeerAddressKey, boundPeerAddress);
+        boundPeerAddress = targetAddress;
+        peerAddressPersistPending = true;
         pairingMode = false;
         Serial.printf("BLE: paired permanently with MOT %s\n", boundPeerAddress.c_str());
     }
     statusText = "MOT VERBUNDEN";
     Serial.println("BLE: MOT telemetry connected and subscribed");
+    // Subscribe to the OTA offer only after the required telemetry path is
+    // completely usable. The adapter sends the current manifest immediately;
+    // doing this earlier can keep the connection worker inside the CCCD write
+    // while notifications are already arriving, leaving the UI at VERBINDE.
+    BLERemoteCharacteristic *manifestToSubscribe = otaManifestCharacteristic;
+    if (manifestToSubscribe && client && client->isConnected()) {
+#ifndef MOT_DISPLAY_PRIVATE_WIFI_OTA
+        manifestToSubscribe->registerForNotify(otaManifestNotificationCallback);
+        Serial.println("BLE: display OTA manifest subscribed");
+#else
+        MotDisplayBle::DisplayOtaManifestV1 currentManifest{};
+        if (readOtaManifest(currentManifest))
+            acceptOtaManifest(reinterpret_cast<const uint8_t *>(&currentManifest),
+                              sizeof(currentManifest));
+        Serial.println("BLE: display OTA manifest polling active");
+#endif
+    }
     return true;
 }
 
@@ -502,10 +1370,96 @@ void connectWorker(void *)
     candidate = nullptr;
     connectPending = false;
     connectToCandidate(target);
-    delete target;
     connectWorkerRunning = false;
+#ifdef MOT_DISPLAY_PRIVATE_WIFI_OTA
+    vTaskDeleteWithCaps(nullptr);
+#else
     vTaskDelete(nullptr);
+#endif
 }
+
+#ifdef MOT_DISPLAY_PRIVATE_WIFI_OTA
+void pollWorker(void *)
+{
+    Serial.println("BLE: background polling worker active");
+    while (connected) {
+        if (otaRunning) {
+            delay(20);
+            continue;
+        }
+        const uint32_t now = millis();
+        pollIoActive = true;
+        if (now - lastBasePollMs >= 500U && telemetryCharacteristic) {
+            lastBasePollMs = now;
+            const auto value = telemetryCharacteristic->readValue();
+            acceptPacket(reinterpret_cast<const uint8_t *>(value.c_str()), value.length());
+        }
+        if (connected && now - lastStatusPollMs >= 1000U && statusCharacteristic) {
+            lastStatusPollMs = now;
+            const auto value = statusCharacteristic->readValue();
+            acceptStatus(reinterpret_cast<const uint8_t *>(value.c_str()), value.length());
+            if (drivingStatusCharacteristic) {
+                const auto driving = drivingStatusCharacteristic->readValue();
+                acceptDriving(reinterpret_cast<const uint8_t *>(driving.c_str()),
+                              driving.length());
+            }
+        }
+        if (connected && now - lastManifestPollMs >= 5000U) {
+            lastManifestPollMs = now;
+            MotDisplayBle::DisplayOtaManifestV1 currentManifest{};
+            if (otaManifestCharacteristic && readOtaManifest(currentManifest)) {
+                acceptOtaManifest(reinterpret_cast<const uint8_t *>(&currentManifest),
+                                  sizeof(currentManifest));
+                char offeredVersion[MotDisplayBle::kOtaVersionBytes]{};
+                if (readOtaOfferedVersion(offeredVersion, sizeof(offeredVersion)) &&
+                    MotDisplayBle::displayTargetHash(offeredVersion) ==
+                        currentManifest.firmwareVersionHash) {
+                    portENTER_CRITICAL(&packetMux);
+                    strlcpy(latestOtaOfferedVersion, offeredVersion,
+                            sizeof(latestOtaOfferedVersion));
+                    portEXIT_CRITICAL(&packetMux);
+                }
+            }
+        }
+        if (connected && extendedTelemetryCharacteristic &&
+            now - lastExtendedPollMs >= 750U) {
+            lastExtendedPollMs = now;
+            const auto value = extendedTelemetryCharacteristic->readValue();
+            acceptExtended(reinterpret_cast<const uint8_t *>(value.c_str()), value.length());
+        }
+        if (connected && now - lastOptionalPollMs >= 450U) {
+            lastOptionalPollMs = now;
+            BLERemoteCharacteristic *characteristic = nullptr;
+            void (*accept)(const uint8_t *, size_t) = nullptr;
+            switch (optionalPollIndex++ % 7U) {
+                case 0: characteristic = presentationConfigCharacteristic;
+                        accept = acceptPresentationConfig; break;
+                case 1: characteristic = chargeSummaryCharacteristic;
+                        accept = acceptChargeSummary; break;
+                case 2: characteristic = journeyAltitudeCharacteristic;
+                        accept = acceptJourneyAltitude; break;
+                case 3: characteristic = locationCharacteristic;
+                        accept = acceptLocation; break;
+                case 4: characteristic = vehicleBoardNetworkCharacteristic;
+                        accept = acceptVehicleBoardNetwork; break;
+                case 5: characteristic = softwareVersionsCharacteristic;
+                        accept = acceptSoftwareVersions; break;
+                default: characteristic = rangeEstimateCharacteristic;
+                         accept = acceptRangeEstimate; break;
+            }
+            if (characteristic && accept) {
+                const auto value = characteristic->readValue();
+                accept(reinterpret_cast<const uint8_t *>(value.c_str()), value.length());
+            }
+        }
+        pollIoActive = false;
+        delay(20);
+    }
+    pollIoActive = false;
+    pollWorkerRunning = false;
+    vTaskDeleteWithCaps(nullptr);
+}
+#endif
 }  // namespace
 
 void motBleClientSetup()
@@ -515,9 +1469,23 @@ void motBleClientSetup()
     pairingMode = !boundPeerAddress.length();
     pairingDeadlineMs = millis() + kInitialPairingWindowMs;
     BLEDevice::init("MOT Display");
+#if defined(CONFIG_NIMBLE_ENABLED) && defined(MOT_DISPLAY_PRIVATE_WIFI_OTA)
+    // PRE45 evolves an already bonded adapter service. Force live discovery
+    // so NimBLE cannot hide newly added OTA characteristics behind a stale,
+    // persistent GATT cache.
+    ble_hs_cfg.gatt_use_cache = 0;
+    Serial.println("BLE: persistent GATT cache disabled for PRE45 discovery");
+#endif
+    const esp_err_t mtuResult = BLEDevice::setMTU(517);
+    Serial.printf("BLE: preferred MTU=517 rc=%d\n", static_cast<int>(mtuResult));
     BLESecurity *security = new BLESecurity();
     security->setCapability(ESP_IO_CAP_NONE);
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
     security->setAuthenticationMode(true, false, true);
+#else
+    security->setAuthenticationMode(ESP_LE_AUTH_REQ_SC_BOND);
+    BLEDevice::setEncryptionLevel(ESP_BLE_SEC_ENCRYPT);
+#endif
     BLEScan *scanner = BLEDevice::getScan();
     scanner->setAdvertisedDeviceCallbacks(new ScanCallbacks());
     scanner->setInterval(160);
@@ -527,12 +1495,61 @@ void motBleClientSetup()
     statusText = pairingMode ? "KOPPELBEREIT" : "SUCHE GEKOPPELTES MOT";
 }
 
+void motBleClientSetIdentity(const char *target, const char *firmwareVersion)
+{
+    strlcpy(configuredDisplayTarget, target ? target : "",
+            sizeof(configuredDisplayTarget));
+    strlcpy(configuredDisplayVersion, firmwareVersion ? firmwareVersion : "",
+            sizeof(configuredDisplayVersion));
+}
+
 void motBleClientLoop()
 {
+    // Private-WiFi OTA permanently releases the BLE controller for this boot.
+    // The OTA worker owns the remaining lifecycle until success or restart.
+    if (bleReleasedForWifiOta) return;
+    if (peerAddressPersistPending && !connectWorkerRunning) {
+        peerAddressPersistPending = false;
+        preferences.putString(kPeerAddressKey, boundPeerAddress);
+        Serial.println("BLE: paired MOT address persisted on main task");
+    }
+    // A failed security attempt can still have NimBLE GATT callbacks in flight.
+    // Clearing its bond store and immediately reusing the client corrupts the
+    // descriptor-discovery state on the S3. Wait for the worker and disconnect
+    // callback, then restart with a clean controller state.
+    if (securityResetPending && !connected && !connectWorkerRunning) {
+        clearStoredBonds();
+        securityResetPending = false;
+        Serial.println("BLE: bond store cleared; restarting BLE stack cleanly");
+        delay(100);
+        ESP.restart();
+    }
+    if (forgetPairingPending && !connected && !connectWorkerRunning) {
+        clearStoredBonds();
+        preferences.remove(kPeerAddressKey);
+        boundPeerAddress = "";
+        pairingMode = true;
+        pairingDeadlineMs = millis() + kInitialPairingWindowMs;
+        lastScanMs = millis() - kScanRetryMs;
+        statusText = "KOPPELBEREIT";
+        forgetPairingPending = false;
+        Serial.println("BLE: fixed MOT assignment cleared; pairing window opened");
+        return;
+    }
     if (connectPending && !connectWorkerRunning) {
         connectWorkerRunning = true;
-        BaseType_t started = xTaskCreate(connectWorker, "mot-ble-connect", 16384,
-                                         nullptr, 1, nullptr);
+        // Service/descriptor discovery allocates from the same internal heap.
+        // Descriptor discovery allocates several short-lived BLE semaphores
+        // from internal RAM. The 1.85C has PSRAM, so keep the temporary worker
+        // stack there and reserve internal RAM for the GATT/CCCD objects.
+#ifdef MOT_DISPLAY_PRIVATE_WIFI_OTA
+        BaseType_t started = xTaskCreateWithCaps(
+            connectWorker, "mot-ble-connect", 8192, nullptr, 1, nullptr,
+            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#else
+        BaseType_t started = xTaskCreate(
+            connectWorker, "mot-ble-connect", 8192, nullptr, 1, nullptr);
+#endif
         if (started != pdPASS) {
             connectWorkerRunning = false;
             connectPending = false;
@@ -542,6 +1559,80 @@ void motBleClientLoop()
             Serial.println("BLE: connection worker could not start");
         }
         return;
+    }
+    if (connected && !connectWorkerRunning && !otaRunning) {
+        const uint32_t now = millis();
+#ifdef MOT_DISPLAY_PRIVATE_WIFI_OTA
+        (void)now;
+        if (!pollWorkerRunning) {
+            pollWorkerRunning = true;
+            if (xTaskCreateWithCaps(pollWorker, "mot-ble-poll", 4096, nullptr, 1, nullptr,
+                                    MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+                pollWorkerRunning = false;
+                Serial.println("BLE: background polling worker could not start");
+            }
+        }
+#else
+        if (extendedTelemetryCharacteristic && now - lastExtendedPollMs >= 750U) {
+            lastExtendedPollMs = now;
+            const auto value = extendedTelemetryCharacteristic->readValue();
+            acceptExtended(reinterpret_cast<const uint8_t *>(value.c_str()), value.length());
+        }
+        if (now - lastOptionalPollMs >= 450U) {
+            lastOptionalPollMs = now;
+            switch (optionalPollIndex++ % 7U) {
+                case 0:
+                    if (presentationConfigCharacteristic) {
+                        const auto value = presentationConfigCharacteristic->readValue();
+                        acceptPresentationConfig(
+                            reinterpret_cast<const uint8_t *>(value.c_str()), value.length());
+                    }
+                    break;
+                case 1:
+                    if (chargeSummaryCharacteristic) {
+                        const auto value = chargeSummaryCharacteristic->readValue();
+                        acceptChargeSummary(reinterpret_cast<const uint8_t *>(value.c_str()),
+                                            value.length());
+                    }
+                    break;
+                case 2:
+                    if (journeyAltitudeCharacteristic) {
+                        const auto value = journeyAltitudeCharacteristic->readValue();
+                        acceptJourneyAltitude(reinterpret_cast<const uint8_t *>(value.c_str()),
+                                              value.length());
+                    }
+                    break;
+                case 3:
+                    if (locationCharacteristic) {
+                        const auto value = locationCharacteristic->readValue();
+                        acceptLocation(reinterpret_cast<const uint8_t *>(value.c_str()),
+                                       value.length());
+                    }
+                    break;
+                case 4:
+                    if (vehicleBoardNetworkCharacteristic) {
+                        const auto value = vehicleBoardNetworkCharacteristic->readValue();
+                        acceptVehicleBoardNetwork(
+                            reinterpret_cast<const uint8_t *>(value.c_str()), value.length());
+                    }
+                    break;
+                case 5:
+                    if (softwareVersionsCharacteristic) {
+                        const auto value = softwareVersionsCharacteristic->readValue();
+                        acceptSoftwareVersions(reinterpret_cast<const uint8_t *>(value.c_str()),
+                                               value.length());
+                    }
+                    break;
+                default:
+                    if (rangeEstimateCharacteristic) {
+                        const auto value = rangeEstimateCharacteristic->readValue();
+                        acceptRangeEstimate(reinterpret_cast<const uint8_t *>(value.c_str()),
+                                            value.length());
+                    }
+                    break;
+            }
+        }
+#endif
     }
     if (!connected && !connectWorkerRunning && !scanRunning &&
         millis() - lastScanMs >= kScanRetryMs) startScan();
@@ -621,6 +1712,19 @@ bool motBleClientLatestJourneyAltitude(MotDisplayBle::JourneyAltitudeV1 &packet,
     return receivedAgeMs <= 3500U && MotDisplayBle::valid(packet);
 }
 
+bool motBleClientLatestLocation(MotDisplayBle::LocationV1 &packet,
+                                uint32_t &receivedAgeMs)
+{
+    uint32_t receivedMs = 0;
+    portENTER_CRITICAL(&packetMux);
+    packet = latestLocation;
+    receivedMs = latestLocationMs;
+    portEXIT_CRITICAL(&packetMux);
+    if (!receivedMs) return false;
+    receivedAgeMs = millis() - receivedMs;
+    return receivedAgeMs <= 3500U && MotDisplayBle::valid(packet);
+}
+
 bool motBleClientLatestPresentationConfig(MotDisplayBle::PresentationConfigV1 &packet,
                                           uint32_t &receivedAgeMs)
 {
@@ -661,6 +1765,20 @@ bool motBleClientLatestSoftwareVersions(MotDisplayBle::SoftwareVersionsV1 &packe
     return receivedAgeMs <= 3500U && MotDisplayBle::valid(packet);
 }
 
+bool motBleClientLatestRangeEstimate(MotDisplayBle::RangeEstimateV1 &packet,
+                                     uint32_t &receivedAgeMs)
+{
+    uint32_t receivedMs = 0;
+    portENTER_CRITICAL(&packetMux);
+    packet = latestRangeEstimate;
+    receivedMs = latestRangeEstimateMs;
+    portEXIT_CRITICAL(&packetMux);
+    if (!receivedMs) return false;
+    receivedAgeMs = millis() - receivedMs;
+    return receivedAgeMs <= 3500U && MotDisplayBle::valid(packet) &&
+        packet.targetSocPercent <= 50 && packet.confidencePercent <= 100;
+}
+
 bool motBleClientWritePresentationConfig(uint8_t language, uint8_t unitSystem)
 {
     if (!connected || !presentationConfigCharacteristic || language > 3 || unitSystem > 1)
@@ -676,6 +1794,62 @@ bool motBleClientWritePresentationConfig(uint8_t language, uint8_t unitSystem)
     return true;
 }
 
+bool motBleClientOtaAvailable(const char *target, const char *currentVersion,
+                              String *offeredVersion)
+{
+    if (otaRunning || !target || !currentVersion || !otaControlCharacteristic ||
+        !otaDataCharacteristic) return false;
+    MotDisplayBle::DisplayOtaManifestV1 manifest{};
+    bool manifestValid = false;
+    portENTER_CRITICAL(&packetMux);
+    manifest = latestOtaManifest;
+    manifestValid = latestOtaManifestValid;
+    portEXIT_CRITICAL(&packetMux);
+    if (!manifestValid || MotDisplayBle::displayTargetHash(target) != manifest.targetHash ||
+        MotDisplayBle::displayTargetHash(currentVersion) == manifest.firmwareVersionHash)
+        return false;
+    if (offeredVersion) {
+        char version[MotDisplayBle::kOtaVersionBytes]{};
+        portENTER_CRITICAL(&packetMux);
+        strlcpy(version, latestOtaOfferedVersion, sizeof(version));
+        portEXIT_CRITICAL(&packetMux);
+        *offeredVersion = version[0] ? version : "UPDATE";
+    }
+    return true;
+}
+
+bool motBleClientStartOta(const char *target, const char *currentVersion)
+{
+    if (!motBleClientOtaAvailable(target, currentVersion) || otaRunning) return false;
+    otaRequestedTarget = target;
+    otaCurrentVersion = currentVersion;
+    otaProgress = 0;
+    otaStatusText = "UPDATE STARTET";
+    otaRunning = true;
+#ifdef MOT_DISPLAY_PRIVATE_WIFI_OTA
+    const uint32_t pollWaitStartedMs = millis();
+    while (pollIoActive && millis() - pollWaitStartedMs < 2000U) delay(10);
+    if (pollIoActive) {
+        otaRunning = false;
+        otaStatusText = "BLE POLLING AKTIV";
+        return false;
+    }
+#endif
+    // The worker's largest local records are the bounded BLE chunks and the
+    // compact signed manifest. 8 KiB leaves sufficient room for mbedTLS while
+    // avoiding a start failure when the discovered GATT database is resident.
+    if (xTaskCreate(otaWorker, "mot-display-ota", 8192, nullptr, 1, nullptr) != pdPASS) {
+        otaRunning = false;
+        otaStatusText = "UPDATE TASK FEHLER";
+        return false;
+    }
+    return true;
+}
+
+bool motBleClientOtaRunning() { return otaRunning; }
+uint8_t motBleClientOtaProgress() { return otaProgress; }
+const char *motBleClientOtaStatus() { return otaStatusText; }
+
 const char *motBleClientStatus()
 {
     return statusText;
@@ -688,13 +1862,11 @@ bool motBleClientIsBound()
 
 void motBleClientForgetPairing()
 {
+    if (forgetPairingPending) return;
+    forgetPairingPending = true;
+    statusText = "KOPPLUNG WIRD GELOESCHT";
+    // Disconnect first and clear the controller bond only from the normal loop
+    // after the asynchronous disconnect callback has released all GATT state.
+    // Clearing both concurrently can destabilize Bluedroid on the S3.
     if (client && client->isConnected()) client->disconnect();
-    clearStoredBonds();
-    preferences.remove(kPeerAddressKey);
-    boundPeerAddress = "";
-    pairingMode = true;
-    pairingDeadlineMs = millis() + kInitialPairingWindowMs;
-    lastScanMs = millis() - kScanRetryMs;
-    statusText = "KOPPELBEREIT";
-    Serial.println("BLE: fixed MOT assignment cleared; pairing window opened");
 }

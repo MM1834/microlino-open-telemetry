@@ -14,8 +14,17 @@ constexpr char kDrivingStatusUuid[] = "6f6572db-4ee8-4e8b-91cb-356e86f97d3a";
 constexpr char kPresentationConfigUuid[] = "39a4f29d-9605-4c6d-889f-2093de91ab45";
 constexpr char kChargeSummaryUuid[] = "8c8e019a-62cb-4df0-a58f-1f978ee52bd4";
 constexpr char kJourneyAltitudeUuid[] = "45fac8dc-71be-489b-810b-e6f7fbfe6047";
+constexpr char kLocationUuid[] = "a55c1d2c-344e-426b-b3fc-1caa926806a6";
 constexpr char kVehicleBoardNetworkUuid[] = "6dc72e5f-33f2-4b28-9415-49a24972380e";
 constexpr char kSoftwareVersionsUuid[] = "35a63ac8-914e-4c12-b9ba-bef1507a98d4";
+constexpr char kRangeEstimateUuid[] = "14be2682-45b7-4c25-ae90-0df76a3ab9b1";
+constexpr char kOtaManifestUuid[] = "123d3a83-9d7d-49ee-9de8-35e0a30f9781";
+constexpr char kOtaControlUuid[] = "7fc33f40-9f34-4da6-bbf8-c7ec67a6112a";
+constexpr char kOtaDataUuid[] = "e8927a22-a207-4ba2-b7c8-96f711345cf2";
+constexpr char kOtaDataV2Uuid[] = "4f8d1c58-92a7-4c53-b86c-b4bf06fcf20a";
+constexpr char kOtaSignedManifestV2Uuid[] = "927b8178-3ac4-49d1-a53d-3a668dd42af4";
+constexpr char kOtaPrivateWifiV1Uuid[] = "df65e891-b1d7-49a7-97c9-522f5f2abc45";
+constexpr char kDisplayIdentityUuid[] = "b611d9d4-f2a7-4c48-9cc8-bcb89f79e125";
 constexpr uint16_t kMagic = 0x4D54;  // "MT" on the wire, little endian.
 constexpr uint8_t kProtocolVersion = 1;
 constexpr uint8_t kCapabilitiesVersion = 1;
@@ -37,6 +46,55 @@ enum FeatureFlags : uint16_t {
     kJourneyAltitudeV1Feature = 1U << 7,
     kVehicleBoardNetworkV1Feature = 1U << 8,
     kSoftwareVersionsV1Feature = 1U << 9,
+    kDisplayOtaV1Feature = 1U << 10,
+    kDisplayIdentityV1Feature = 1U << 11,
+    kDisplayOtaV2Feature = 1U << 12,
+    kLocationV1Feature = 1U << 13,
+    kRangeEstimateV1Feature = 1U << 14,
+    kDisplayOtaSignedManifestV2Feature = 1U << 15,
+};
+
+enum RangeEstimateFlags : uint8_t {
+    kRangeEstimateValid = 1U << 0,
+    kRangeEstimateCloudProfile = 1U << 1,
+};
+
+constexpr size_t kOtaTargetBytes = 40;
+constexpr size_t kOtaVersionBytes = 48;
+constexpr size_t kOtaManifestVersionBytes = 40;
+constexpr size_t kDisplayIdentityTargetBytes = 48;
+constexpr size_t kOtaSha256Bytes = 32;
+constexpr size_t kOtaSigningKeyIdBytes = 32;
+constexpr size_t kOtaSignatureBytes = 80;
+constexpr size_t kOtaWifiSsidBytes = 33;
+constexpr size_t kOtaWifiPasswordBytes = 33;
+constexpr size_t kOtaWifiTokenBytes = 33;
+// The S3 display uses the Bluedroid client whose characteristic read helper
+// does not assemble long reads. Keep the complete record within the negotiated
+// 128-byte MTU (124-byte value) instead of relying on stack-specific behavior.
+constexpr size_t kOtaChunkBytes = 112;
+// OTA-v2 remains a pull/read protocol but uses one complete long GATT value
+// inside the negotiated 517-byte MTU. This preserves per-record CRC and exact
+// offset checking while removing roughly three quarters of the round trips.
+// Keep the complete encrypted record below the physical 247-byte PDU boundary.
+// Larger 412/492-byte reads negotiated MTU 517 successfully but their payload
+// was corrupted during S3 Bluedroid <-> C6 NimBLE fragmentation.
+constexpr size_t kOtaV2ChunkBytes = 224;
+
+enum OtaControlCommand : uint8_t {
+    kOtaReadChunk = 1,
+    kOtaAbort = 2,
+    kOtaReadChunkV2 = 3,
+    kOtaReadPrivateWifiGrant = 4,
+};
+
+enum OtaManifestFlags : uint8_t {
+    kOtaManifestAvailable = 1U << 0,
+    kOtaExplicitDisplayStartRequired = 1U << 1,
+};
+
+enum OtaChunkFlags : uint8_t {
+    kOtaChunkLast = 1U << 0,
 };
 
 enum VehicleBoardNetworkFlags : uint16_t {
@@ -51,6 +109,11 @@ enum VehicleBoardNetworkFlags : uint16_t {
     kBoardVoltageLowAlarm = 1U << 8,
     kBoardVoltageHighWarning = 1U << 9,
     kBoardVoltageHighAlarm = 1U << 10,
+    kTyreFrontLeftStale = 1U << 11,
+    kTyreFrontRightStale = 1U << 12,
+    kTyreRearLeftStale = 1U << 13,
+    kTyreRearRightStale = 1U << 14,
+    kBoardVoltageStale = 1U << 15,
 };
 
 constexpr uint16_t kGelLowAlarmCentiV = 1180;
@@ -58,19 +121,23 @@ constexpr uint16_t kGelLowWarningCentiV = 1220;
 constexpr uint16_t kGelHighWarningCentiV = 1420;
 constexpr uint16_t kGelHighAlarmCentiV = 1440;
 
-// Temporary simulated tyre profile. Pressure is transported as whole kPa.
-// Boundary ownership is deliberate: 150 kPa is amber, 180 kPa is normal,
-// 200 kPa is high-warning and 250 kPa is still high-warning.
-constexpr uint16_t kTyreLowAlarmKpa = 150;
-constexpr uint16_t kTyreLowWarningKpa = 180;
+// Qualified display thresholds. Pressure is transported as whole gauge kPa.
+// 170 kPa is red; 200 kPa remains normal; values above 200 kPa are amber.
+constexpr uint16_t kTyreLowAlarmKpa = 170;
+constexpr uint16_t kTyreLowWarningKpa = 170;
 constexpr uint16_t kTyreHighWarningKpa = 200;
-constexpr uint16_t kTyreHighAlarmKpa = 250;
+constexpr uint16_t kTyreHighAlarmKpa = UINT16_MAX;
 
 constexpr size_t kBoardVoltageHistorySamples = 12;
 
 enum JourneyAltitudeFlags : uint8_t {
     kJourneyAltitudeValid = 1U << 0,
     kJourneyElevationGainValid = 1U << 1,
+};
+
+enum LocationFlags : uint8_t {
+    kLocationFixValid = 1U << 0,
+    kLocationAltitudeValid = 1U << 1,
 };
 
 enum ChargeSummaryFlags : uint8_t {
@@ -292,6 +359,20 @@ struct JourneyAltitudeV1 {
     uint16_t crc16;
 };
 
+// Additive low-rate GNSS snapshot. Coordinates use signed microdegrees to avoid
+// floating-point wire formats and preserve approximately 0.11 m resolution.
+struct LocationV1 {
+    uint16_t magic;
+    uint8_t version;
+    uint8_t flags;
+    uint16_t sequence;
+    int32_t latitudeMicrodegrees;
+    int32_t longitudeMicrodegrees;
+    int16_t altitudeMeters;
+    uint16_t sourceAgeMs;
+    uint16_t crc16;
+};
+
 // Optional board-network snapshot. Tyre pressure is canonical whole kPa and
 // voltage is canonical centivolts. History is oldest to newest and deliberately
 // bounded for display use; unused entries are zero.
@@ -335,20 +416,136 @@ struct SoftwareVersionsV1 {
     uint8_t bduPatch;
     uint16_t crc16;
 };
+
+// Optional adapter-owned range estimate. The display never persists this
+// telemetry. A fresh cloud profile is combined with the adapter's current SOC;
+// absence of this record leaves TelemetryV1's local fixed-range fallback intact.
+struct RangeEstimateV1 {
+    uint16_t magic;
+    uint8_t version;
+    uint8_t flags;
+    uint16_t sequence;
+    uint16_t rangeToTargetKm;
+    uint8_t targetSocPercent;
+    uint8_t confidencePercent;
+    uint32_t profileAgeSeconds;
+    uint16_t crc16;
+};
+
+// Display-owned identity, written to the bonded adapter after every encrypted
+// connection. This reports the application that is actually running, not the
+// image merely offered by the adapter's OTA manifest.
+struct DisplayIdentityV1 {
+    uint16_t magic;
+    uint8_t version;
+    uint8_t reserved;
+    char target[kDisplayIdentityTargetBytes];
+    char firmwareVersion[kOtaVersionBytes];
+    uint16_t crc16;
+};
+
+// Display-owned OTA contract. The adapter only exposes one immutable image and
+// serves bytes after an encrypted, bonded display explicitly requests them.
+// The display writes only its inactive OTA partition and verifies SHA-256 before
+// selecting it for the next boot.
+struct DisplayOtaManifestV1 {
+    uint16_t magic;
+    uint8_t version;
+    uint8_t flags;
+    uint32_t targetHash;
+    uint32_t firmwareVersionHash;
+    uint32_t imageSize;
+    uint16_t chunkSize;
+    uint16_t crc16;
+};
+
+// Release-authenticity record for remotely sourced display images. The display
+// reconstructs MOT-REMOTE-OTA-V2 from these fields plus its compiled hardware
+// profile and verifies the ECDSA signature before opening its inactive slot.
+struct DisplayOtaSignedManifestV2 {
+    uint16_t magic;
+    uint8_t version;
+    uint8_t signatureLength;
+    char predecessor[kOtaVersionBytes];
+    char firmwareVersion[kOtaVersionBytes];
+    uint32_t imageSize;
+    uint8_t sha256[kOtaSha256Bytes];
+    uint32_t signingKeyIdHash;
+    uint8_t signature[kOtaSignatureBytes];
+    uint16_t crc16;
+};
+
+// Ephemeral adapter-to-display data channel. This record is readable only on
+// the encrypted bonded BLE link. It grants access to one already signed and
+// verified local artifact; it never contains home-WiFi or portal credentials.
+struct DisplayOtaPrivateWifiV1 {
+    uint16_t magic;
+    uint8_t version;
+    uint8_t flags;
+    char ssid[kOtaWifiSsidBytes];
+    char password[kOtaWifiPasswordBytes];
+    char token[kOtaWifiTokenBytes];
+    uint8_t host[4];
+    uint16_t port;
+    uint32_t imageSize;
+    uint32_t expiresInSeconds;
+    uint16_t crc16;
+};
+
+struct DisplayOtaControlV1 {
+    uint16_t magic;
+    uint8_t version;
+    uint8_t command;
+    uint32_t offset;
+    uint16_t requestedLength;
+    uint16_t crc16;
+};
+
+struct DisplayOtaChunkV1 {
+    uint16_t magic;
+    uint8_t version;
+    uint8_t flags;
+    uint32_t offset;
+    uint16_t length;
+    uint8_t data[kOtaChunkBytes];
+    uint16_t crc16;
+};
+
+struct DisplayOtaChunkV2 {
+    uint16_t magic;
+    uint8_t version;
+    uint8_t flags;
+    uint32_t offset;
+    uint16_t length;
+    uint16_t crc16;
+    uint8_t data[kOtaV2ChunkBytes];
+};
 #pragma pack(pop)
 
 static_assert(sizeof(TelemetryV1) == 16, "BLE display packet must remain 16 bytes");
 static_assert(sizeof(StatusV1) == 60, "BLE display status packet must remain 60 bytes");
+static_assert(sizeof(DisplayOtaControlV1) == 12, "BLE OTA control packet size changed");
+static_assert(sizeof(DisplayOtaChunkV1) == 124, "BLE OTA chunk packet size changed");
+static_assert(sizeof(DisplayOtaChunkV2) == 236, "BLE OTA-v2 chunk must fit one BLE PDU");
+static_assert(sizeof(DisplayOtaSignedManifestV2) <= 236,
+              "Signed OTA manifest must stay below the qualified BLE PDU boundary");
+static_assert(sizeof(DisplayOtaPrivateWifiV1) <= 124,
+              "Private-WiFi grant must fit the encrypted 128-byte ATT value");
 static_assert(sizeof(CapabilitiesV1) == 10, "BLE capability packet must remain 10 bytes");
 static_assert(sizeof(ExtendedTelemetryV1) == 32, "BLE extended packet must remain 32 bytes");
 static_assert(sizeof(DrivingStatusV1) == 14, "BLE driving packet must be 14 bytes");
 static_assert(sizeof(PresentationConfigV1) == 10, "BLE presentation config must be 10 bytes");
 static_assert(sizeof(ChargeSummaryV1) == 16, "BLE charge summary must be 16 bytes");
 static_assert(sizeof(JourneyAltitudeV1) == 16, "BLE journey altitude must be 16 bytes");
+static_assert(sizeof(LocationV1) == 20, "BLE location packet must remain 20 bytes");
+static_assert(sizeof(RangeEstimateV1) == 16,
+              "BLE range-estimate packet must remain 16 bytes");
 static_assert(sizeof(VehicleBoardNetworkV1) == 51,
               "BLE vehicle/board-network packet must remain 51 bytes");
 static_assert(sizeof(SoftwareVersionsV1) == 18,
               "BLE software-version packet must remain 18 bytes");
+static_assert(sizeof(DisplayIdentityV1) == 102,
+              "BLE display-identity packet must remain within the 128-byte MTU");
 
 inline uint16_t crc16Ccitt(const uint8_t *data, size_t length)
 {
@@ -457,6 +654,77 @@ inline bool valid(const SoftwareVersionsV1 &packet)
                                   offsetof(SoftwareVersionsV1, crc16));
 }
 
+inline void seal(DisplayIdentityV1 &packet)
+{
+    packet.crc16 = crc16Ccitt(reinterpret_cast<const uint8_t *>(&packet),
+                             offsetof(DisplayIdentityV1, crc16));
+}
+
+inline bool valid(const DisplayIdentityV1 &packet)
+{
+    return packet.magic == kMagic && packet.version == kProtocolVersion &&
+        packet.reserved == 0 && packet.target[0] != '\0' &&
+        packet.firmwareVersion[0] != '\0' &&
+        packet.target[kDisplayIdentityTargetBytes - 1] == '\0' &&
+        packet.firmwareVersion[kOtaVersionBytes - 1] == '\0' &&
+        packet.crc16 == crc16Ccitt(reinterpret_cast<const uint8_t *>(&packet),
+                                  offsetof(DisplayIdentityV1, crc16));
+}
+
+inline void seal(DisplayOtaSignedManifestV2 &packet)
+{
+    packet.crc16 = crc16Ccitt(reinterpret_cast<const uint8_t *>(&packet),
+                             offsetof(DisplayOtaSignedManifestV2, crc16));
+}
+
+inline bool valid(const DisplayOtaSignedManifestV2 &packet)
+{
+    return packet.magic == kMagic && packet.version == 2 &&
+        packet.signatureLength >= 64 &&
+        packet.signatureLength <= kOtaSignatureBytes &&
+        packet.predecessor[0] != '\0' &&
+        packet.firmwareVersion[0] != '\0' && packet.imageSize > 0 &&
+        packet.predecessor[kOtaVersionBytes - 1] == '\0' &&
+        packet.firmwareVersion[kOtaVersionBytes - 1] == '\0' &&
+        packet.signingKeyIdHash != 0 &&
+        packet.crc16 == crc16Ccitt(reinterpret_cast<const uint8_t *>(&packet),
+                                  offsetof(DisplayOtaSignedManifestV2, crc16));
+}
+
+inline void seal(DisplayOtaPrivateWifiV1 &packet)
+{
+    packet.crc16 = crc16Ccitt(reinterpret_cast<const uint8_t *>(&packet),
+                             offsetof(DisplayOtaPrivateWifiV1, crc16));
+}
+
+inline bool valid(const DisplayOtaPrivateWifiV1 &packet)
+{
+    return packet.magic == kMagic && packet.version == 1 &&
+        (packet.flags & 0x01U) != 0 && packet.ssid[0] != '\0' &&
+        packet.password[0] != '\0' && packet.token[0] != '\0' &&
+        packet.ssid[kOtaWifiSsidBytes - 1] == '\0' &&
+        packet.password[kOtaWifiPasswordBytes - 1] == '\0' &&
+        packet.token[kOtaWifiTokenBytes - 1] == '\0' &&
+        packet.host[0] != 0 && packet.port != 0 && packet.imageSize > 0 &&
+        packet.expiresInSeconds > 0 &&
+        packet.crc16 == crc16Ccitt(reinterpret_cast<const uint8_t *>(&packet),
+                                  offsetof(DisplayOtaPrivateWifiV1, crc16));
+}
+
+static_assert(sizeof(DisplayOtaManifestV1) == 20,
+              "OTA manifest must fit the default encrypted ATT payload");
+
+inline uint32_t displayTargetHash(const char *target)
+{
+    uint32_t hash = 2166136261U;
+    if (!target) return 0;
+    while (*target) {
+        hash ^= static_cast<uint8_t>(*target++);
+        hash *= 16777619U;
+    }
+    return hash;
+}
+
 inline void seal(ChargeSummaryV1 &packet)
 {
     packet.crc16 = crc16Ccitt(reinterpret_cast<const uint8_t *>(&packet),
@@ -485,6 +753,38 @@ inline bool valid(const JourneyAltitudeV1 &packet)
                                   offsetof(JourneyAltitudeV1, crc16));
 }
 
+inline void seal(LocationV1 &packet)
+{
+    packet.crc16 = crc16Ccitt(reinterpret_cast<const uint8_t *>(&packet),
+                             offsetof(LocationV1, crc16));
+}
+
+inline bool valid(const LocationV1 &packet)
+{
+    return packet.magic == kMagic && packet.version == kProtocolVersion &&
+        (!(packet.flags & kLocationFixValid) ||
+         (packet.latitudeMicrodegrees >= -90000000 &&
+          packet.latitudeMicrodegrees <= 90000000 &&
+          packet.longitudeMicrodegrees >= -180000000 &&
+          packet.longitudeMicrodegrees <= 180000000)) &&
+        packet.crc16 == crc16Ccitt(reinterpret_cast<const uint8_t *>(&packet),
+                                  offsetof(LocationV1, crc16));
+}
+
+inline void seal(RangeEstimateV1 &packet)
+{
+    packet.crc16 = crc16Ccitt(reinterpret_cast<const uint8_t *>(&packet),
+                             offsetof(RangeEstimateV1, crc16));
+}
+
+inline bool valid(const RangeEstimateV1 &packet)
+{
+    return packet.magic == kMagic && packet.version == kProtocolVersion &&
+        packet.targetSocPercent <= 50 && packet.confidencePercent <= 100 &&
+        packet.crc16 == crc16Ccitt(reinterpret_cast<const uint8_t *>(&packet),
+                                  offsetof(RangeEstimateV1, crc16));
+}
+
 inline void seal(VehicleBoardNetworkV1 &packet)
 {
     packet.crc16 = crc16Ccitt(reinterpret_cast<const uint8_t *>(&packet),
@@ -497,6 +797,73 @@ inline bool valid(const VehicleBoardNetworkV1 &packet)
         packet.historyCount <= kBoardVoltageHistorySamples &&
         packet.crc16 == crc16Ccitt(reinterpret_cast<const uint8_t *>(&packet),
                                   offsetof(VehicleBoardNetworkV1, crc16));
+}
+
+inline void seal(DisplayOtaManifestV1 &packet)
+{
+    packet.crc16 = crc16Ccitt(reinterpret_cast<const uint8_t *>(&packet),
+                             offsetof(DisplayOtaManifestV1, crc16));
+}
+
+inline bool valid(const DisplayOtaManifestV1 &packet)
+{
+    return packet.magic == kMagic && packet.version == kProtocolVersion &&
+        packet.targetHash != 0 &&
+        packet.firmwareVersionHash != 0 &&
+        packet.chunkSize > 0 && packet.chunkSize <= kOtaChunkBytes &&
+        packet.crc16 == crc16Ccitt(reinterpret_cast<const uint8_t *>(&packet),
+                                  offsetof(DisplayOtaManifestV1, crc16));
+}
+
+inline void seal(DisplayOtaControlV1 &packet)
+{
+    packet.crc16 = crc16Ccitt(reinterpret_cast<const uint8_t *>(&packet),
+                             offsetof(DisplayOtaControlV1, crc16));
+}
+
+inline bool valid(const DisplayOtaControlV1 &packet)
+{
+    const uint16_t maximumLength = packet.command == kOtaReadChunkV2
+        ? kOtaV2ChunkBytes
+        : packet.command == kOtaReadPrivateWifiGrant
+            ? sizeof(DisplayOtaPrivateWifiV1)
+            : kOtaChunkBytes;
+    return packet.magic == kMagic && packet.version == kProtocolVersion &&
+        packet.requestedLength <= maximumLength &&
+        packet.crc16 == crc16Ccitt(reinterpret_cast<const uint8_t *>(&packet),
+                                  offsetof(DisplayOtaControlV1, crc16));
+}
+
+inline void seal(DisplayOtaChunkV1 &packet)
+{
+    packet.crc16 = crc16Ccitt(reinterpret_cast<const uint8_t *>(&packet),
+                             offsetof(DisplayOtaChunkV1, crc16));
+}
+
+inline bool valid(const DisplayOtaChunkV1 &packet)
+{
+    return packet.magic == kMagic && packet.version == kProtocolVersion &&
+        packet.length <= kOtaChunkBytes &&
+        packet.crc16 == crc16Ccitt(reinterpret_cast<const uint8_t *>(&packet),
+                                  offsetof(DisplayOtaChunkV1, crc16));
+}
+
+inline void seal(DisplayOtaChunkV2 &packet)
+{
+    packet.crc16 = 0;
+    packet.crc16 = crc16Ccitt(reinterpret_cast<const uint8_t *>(&packet),
+                             sizeof(DisplayOtaChunkV2));
+}
+
+inline bool valid(const DisplayOtaChunkV2 &packet)
+{
+    DisplayOtaChunkV2 copy = packet;
+    const uint16_t receivedCrc = copy.crc16;
+    copy.crc16 = 0;
+    return packet.magic == kMagic && packet.version == kProtocolVersion &&
+        packet.length <= kOtaV2ChunkBytes &&
+        receivedCrc == crc16Ccitt(reinterpret_cast<const uint8_t *>(&copy),
+                                 sizeof(DisplayOtaChunkV2));
 }
 
 }  // namespace MotDisplayBle

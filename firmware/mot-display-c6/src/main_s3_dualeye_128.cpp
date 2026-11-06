@@ -9,14 +9,20 @@
 
 namespace {
 
-constexpr char kFirmwareVersion[] = "MOT-DISPLAY-DUALEYE-1.28-0.1-PRE9";
+constexpr char kFirmwareVersion[] = "MOT-DISPLAY-DUALEYE-1.28-0.1-PRE16";
+constexpr char kFirmwareTarget[] = "waveshare-esp32-s3-dualeye-touch-lcd-128";
 constexpr int kSize = 240;
 constexpr int kCenter = 120;
 constexpr uint32_t kFrameMs = 250;
 constexpr uint32_t kInputDebounceMs = 250;
 constexpr uint32_t kButtonDebounceMs = 35;
 constexpr uint32_t kPairingResetHoldMs = 3000;
+constexpr uint32_t kOrientationChangeHoldMs = 3000;
 constexpr uint32_t kTouchReleaseMs = 350;
+constexpr uint32_t kStartupSplashMs = 2000;
+constexpr uint32_t kChargingDimMs = 120000;
+constexpr uint8_t kNormalBacklightDuty = 255;
+constexpr uint8_t kDimBacklightDuty = 20;
 
 constexpr int kLcdSck = 41;
 constexpr int kLcdMosi = 42;
@@ -59,10 +65,14 @@ Arduino_DataBus *rightBus = new Arduino_HWSPI(
     kLcdDc, kRightCs, kLcdSck, kLcdMosi, kLcdMiso, &displaySpi, true);
 Arduino_GFX *leftPanel = new Arduino_GC9A01(leftBus, kLeftReset, 1, true);
 Arduino_GFX *rightPanel = new Arduino_GC9A01(rightBus, kRightReset, 3, true);
-Arduino_Canvas *leftCanvas = new Arduino_Canvas(kSize, kSize, leftPanel);
-Arduino_Canvas *rightCanvas = new Arduino_Canvas(kSize, kSize, rightPanel);
+Arduino_Canvas *physicalLeftCanvas = new Arduino_Canvas(kSize, kSize, leftPanel);
+Arduino_Canvas *physicalRightCanvas = new Arduino_Canvas(kSize, kSize, rightPanel);
+// Rendering keeps these semantic roles: the driving/charging home stays on the
+// physical left or upper eye, while the selectable page stays right or lower.
+Arduino_Canvas *leftCanvas = physicalLeftCanvas;
+Arduino_Canvas *rightCanvas = physicalRightCanvas;
 enum class RightPage : uint8_t {
-  Journey, Battery, Charging, VehicleBoard, SoftwareVersions, Status, SpeedControl, Fun
+  Journey, Position, Battery, Charging, VehicleBoard, SoftwareVersions, Status, SpeedControl, Fun
 };
 RightPage rightPage = RightPage::Journey;
 uint32_t lastFrameMs = 0;
@@ -79,16 +89,66 @@ bool buttonWasPressed = false;
 uint32_t buttonChangedMs = 0;
 uint32_t buttonPressedMs = 0;
 uint32_t pairingResetMessageUntilMs = 0;
+uint32_t orientationMessageUntilMs = 0;
+uint32_t startupSplashUntilMs = 0;
+bool startupSplashActive = false;
+uint8_t physicalOrientation = 0;
 bool buttonLongActionHandled = false;
 bool touchContactActive = false;
 bool touchLongActionHandled = false;
 bool touchStartedOnRight = false;
+bool backlightDimmed = false;
+bool chargingBacklightActive = false;
+uint32_t chargingAwakeSinceMs = 0;
 uint16_t touchStartX = 0;
 uint16_t touchStartY = 0;
 uint32_t touchContactStartedMs = 0;
 uint32_t touchContactLastSeenMs = 0;
 RightPage touchStartPage = RightPage::Journey;
 Preferences uiPreferences;
+
+void setDualBacklight(uint8_t duty) {
+  ledcWrite(kLeftBacklight, duty);
+  ledcWrite(kRightBacklight, duty);
+}
+
+void applyOrientation(uint8_t orientation, bool persist) {
+  physicalOrientation = orientation & 0x03U;
+  const uint8_t canvasRotation = (4U - physicalOrientation) & 0x03U;
+  physicalLeftCanvas->setRotation(canvasRotation);
+  physicalRightCanvas->setRotation(canvasRotation);
+  const bool swapRoles = physicalOrientation >= 2U;
+  leftCanvas = swapRoles ? physicalRightCanvas : physicalLeftCanvas;
+  rightCanvas = swapRoles ? physicalLeftCanvas : physicalRightCanvas;
+  if (persist) uiPreferences.putUChar("orientation", physicalOrientation);
+  lastFrameMs = 0;
+  Serial.printf("DualEye: orientation=%u degrees, home=%s/%s\n",
+                static_cast<unsigned>(physicalOrientation) * 90U,
+                physicalOrientation % 2U ? "top" : "left",
+                swapRoles ? "physical-right" : "physical-left");
+}
+
+void advanceOrientation(uint32_t now) {
+  applyOrientation((physicalOrientation + 1U) & 0x03U, true);
+  orientationMessageUntilMs = now + 1800U;
+  funScreenUntilMs = now + kFunScreenMs;
+}
+
+void rotateTouchToLogical(uint16_t &x, uint16_t &y) {
+  const uint16_t originalX = x;
+  const uint16_t originalY = y;
+  const uint8_t canvasRotation = (4U - physicalOrientation) & 0x03U;
+  if (canvasRotation == 1U) {
+    x = originalY;
+    y = 239U - originalX;
+  } else if (canvasRotation == 2U) {
+    x = 239U - originalX;
+    y = 239U - originalY;
+  } else if (canvasRotation == 3U) {
+    x = 239U - originalY;
+    y = originalX;
+  }
+}
 
 void printCentered(Arduino_GFX *gfx, const String &text, int16_t y, uint8_t size,
                    uint16_t color) {
@@ -181,9 +241,21 @@ bool latestExtended(MotDisplayBle::ExtendedTelemetryV1 &packet) {
 }
 
 void renderLeft() {
+  if (startupSplashActive) {
+    leftCanvas->draw16bitRGBBitmap(0, 0,
+        const_cast<uint16_t *>(kDualEyeMicrolinoPhoto), kSize, kSize);
+    leftCanvas->flush();
+    return;
+  }
   if (rightPage == RightPage::Fun) {
     leftCanvas->draw16bitRGBBitmap(0, 0,
         const_cast<uint16_t *>(kDualEyeMicrolinoPhoto), kSize, kSize);
+    if (static_cast<int32_t>(orientationMessageUntilMs - millis()) > 0) {
+      leftCanvas->fillRoundRect(45, 98, 150, 44, 8, kBackground);
+      printCentered(leftCanvas, "AUSRICHTUNG", 104, 1, kForeground);
+      printCentered(leftCanvas, String(physicalOrientation * 90U) + " GRAD", 121, 1,
+                    kRegen);
+    }
     leftCanvas->flush();
     return;
   }
@@ -294,6 +366,32 @@ void renderJourney() {
   printCentered(rightCanvas, altitudeText, 174, 1, kMuted);
 }
 
+void renderPosition() {
+  MotDisplayBle::LocationV1 location{};
+  MotDisplayBle::JourneyAltitudeV1 journey{};
+  uint32_t locationAge = 0;
+  uint32_t journeyAge = 0;
+  const bool haveLocation = motBleClientLatestLocation(location, locationAge);
+  const bool fix = haveLocation && (location.flags & MotDisplayBle::kLocationFixValid);
+  const bool altitude = haveLocation && (location.flags & MotDisplayBle::kLocationAltitudeValid);
+  const bool elevation = motBleClientLatestJourneyAltitude(journey, journeyAge) &&
+      (journey.flags & MotDisplayBle::kJourneyElevationGainValid);
+  printCentered(rightCanvas, "POSITION", 27, 2, kForeground);
+  printCentered(rightCanvas, altitude ? "HOEHE " + String(location.altitudeMeters) + " m" :
+                "HOEHE -- m", 61, 2, altitude ? kForeground : kMuted);
+  printCentered(rightCanvas, elevation ? "+" + String(journey.ascentMeters) + " / -" +
+                String(journey.descentMeters) + " m" : "+-- / --- m", 91, 1,
+                elevation ? kRegen : kMuted);
+  printCentered(rightCanvas, fix ? "LAT " +
+                String(location.latitudeMicrodegrees / 1000000.0, 5) : "LAT --", 126, 1,
+                fix ? kForeground : kMuted);
+  printCentered(rightCanvas, fix ? "LON " +
+                String(location.longitudeMicrodegrees / 1000000.0, 5) : "LON --", 149, 1,
+                fix ? kForeground : kMuted);
+  printCentered(rightCanvas, fix ? "GPS FIX" : "GPS --", 181, 2,
+                fix ? kRegen : kMuted);
+}
+
 void renderBattery() {
   MotDisplayBle::ExtendedTelemetryV1 packet{};
   const bool valid = latestExtended(packet);
@@ -348,17 +446,20 @@ void renderCharging() {
 String tyrePressure(const MotDisplayBle::VehicleBoardNetworkV1 &packet,
                     uint16_t flag, uint8_t index) {
   if (!(packet.flags & flag)) return "--";
-  return String(packet.tyrePressureKpa[index] / 100.0f, 2);
+  static constexpr uint16_t staleFlags[] = {
+      MotDisplayBle::kTyreFrontLeftStale, MotDisplayBle::kTyreFrontRightStale,
+      MotDisplayBle::kTyreRearLeftStale, MotDisplayBle::kTyreRearRightStale,
+  };
+  return String(packet.tyrePressureKpa[index] / 100.0f, 2) +
+      ((packet.flags & staleFlags[index]) ? "*" : "");
 }
 
 uint16_t tyrePressureColor(const MotDisplayBle::VehicleBoardNetworkV1 &packet,
                            uint16_t flag, uint8_t index) {
   if (!(packet.flags & flag)) return kMuted;
   const uint16_t value = packet.tyrePressureKpa[index];
-  if (value < MotDisplayBle::kTyreLowAlarmKpa || value > MotDisplayBle::kTyreHighAlarmKpa)
-    return kAlarm;
-  if (value < MotDisplayBle::kTyreLowWarningKpa || value >= MotDisplayBle::kTyreHighWarningKpa)
-    return kWarning;
+  if (value <= MotDisplayBle::kTyreLowAlarmKpa) return kAlarm;
+  if (value > MotDisplayBle::kTyreHighWarningKpa) return kWarning;
   return kRegen;
 }
 
@@ -383,18 +484,24 @@ void renderVehicleBoard() {
       packet, MotDisplayBle::kTyreRearLeftValid, 2) : kMuted);
   printCenteredInHalf(rightCanvas, rearRight, true, 66, 1, fresh ? tyrePressureColor(
       packet, MotDisplayBle::kTyreRearRightValid, 3) : kMuted);
-  printCentered(rightCanvas, "REIFENDRUCK bar", 84, 1, kMuted);
+  const bool anyStale = fresh && (packet.flags &
+      (MotDisplayBle::kTyreFrontLeftStale | MotDisplayBle::kTyreFrontRightStale |
+       MotDisplayBle::kTyreRearLeftStale | MotDisplayBle::kTyreRearRightStale));
+  printCentered(rightCanvas, anyStale ? "REIFENDRUCK bar  * alt" : "REIFENDRUCK bar",
+                84, 1, kMuted);
 
   const bool voltage = fresh && (packet.flags & MotDisplayBle::kBoardVoltageValid);
+  const bool voltageStale = voltage && (packet.flags & MotDisplayBle::kBoardVoltageStale);
   const bool bounds = fresh && (packet.flags & MotDisplayBle::kBoardVoltageBoundsValid);
-  const bool alarm = voltage && (packet.flags &
+  const bool alarm = voltage && !voltageStale && (packet.flags &
       (MotDisplayBle::kBoardVoltageLowAlarm | MotDisplayBle::kBoardVoltageHighAlarm));
-  const bool warning = voltage && (packet.flags &
+  const bool warning = voltage && !voltageStale && (packet.flags &
       (MotDisplayBle::kBoardVoltageLowWarning | MotDisplayBle::kBoardVoltageHighWarning));
   const uint16_t voltageColor = alarm ? kAlarm : warning ? kWarning : voltage ? kRegen : kMuted;
   printCentered(rightCanvas, voltage ? String(packet.voltageCentiV / 100.0f, 2) + " V" : "-- V",
                 105, 3, voltageColor);
-  const String state = alarm ? "ALARM" : warning ? "GEL PRUEFEN" : voltage ? "GEL OK" : "STATUS --";
+  const String state = alarm ? "ALARM" : warning ? "GEL PRUEFEN"
+      : voltageStale ? "LETZTER WERT" : voltage ? "GEL OK" : "STATUS --";
   printCentered(rightCanvas, state, 133, 1, voltageColor);
   printCentered(rightCanvas, bounds ? "MIN " + String(packet.minimumCentiV / 100.0f, 2) +
       "  MAX " + String(packet.maximumCentiV / 100.0f, 2) : "MIN --  MAX --",
@@ -504,15 +611,24 @@ void renderSpeedControl() {
 }
 
 void renderRight() {
+  if (startupSplashActive) {
+    rightCanvas->draw16bitRGBBitmap(0, 0,
+        const_cast<uint16_t *>(kDualEyeMotVector), kSize, kSize);
+    rightCanvas->flush();
+    return;
+  }
   if (rightPage == RightPage::Fun) {
     rightCanvas->draw16bitRGBBitmap(0, 0,
         const_cast<uint16_t *>(kDualEyeMotVector), kSize, kSize);
+    rightCanvas->fillRoundRect(40, 213, 160, 17, 5, kBackground);
+    printCentered(rightCanvas, "3S TOUCH/TASTE: DREHEN", 218, 1, kMuted);
     rightCanvas->flush();
     return;
   }
   rightCanvas->fillScreen(kBackground);
   switch (rightPage) {
     case RightPage::Journey: renderJourney(); break;
+    case RightPage::Position: renderPosition(); break;
     case RightPage::Battery: renderBattery(); break;
     case RightPage::Charging: renderCharging(); break;
     case RightPage::VehicleBoard: renderVehicleBoard(); break;
@@ -522,7 +638,7 @@ void renderRight() {
     case RightPage::Fun: break;
   }
   const uint8_t pageNumber = static_cast<uint8_t>(rightPage) + 1U;
-  printCentered(rightCanvas, "TOUCH  " + String(pageNumber) + "/8", 217, 1, kMuted);
+  printCentered(rightCanvas, "TOUCH  " + String(pageNumber) + "/9", 217, 1, kMuted);
   rightCanvas->flush();
 }
 
@@ -632,22 +748,24 @@ void dismissFunScreen(uint32_t now) {
 void advancePage(uint32_t now);
 
 void beginOrContinueTouch(bool rightValid, uint16_t rightX, uint16_t rightY,
-                          bool leftValid, uint32_t now) {
+                          bool leftValid, uint16_t leftX, uint16_t leftY,
+                          uint32_t now) {
   if (!rightValid && !leftValid) return;
   if (!touchContactActive) {
     touchContactActive = true;
     touchLongActionHandled = false;
     touchStartedOnRight = rightValid;
-    touchStartX = rightX;
-    touchStartY = rightY;
+    touchStartX = rightValid ? rightX : leftX;
+    touchStartY = rightValid ? rightY : leftY;
     touchContactStartedMs = now;
     touchStartPage = rightPage;
   }
   touchContactLastSeenMs = now;
 
   if (touchStartPage == RightPage::Fun && !touchLongActionHandled &&
-      static_cast<int32_t>(now - funScreenTouchEnabledMs) >= 0) {
-    dismissFunScreen(now);
+      static_cast<int32_t>(now - funScreenTouchEnabledMs) >= 0 &&
+      now - touchContactStartedMs >= kOrientationChangeHoldMs) {
+    advanceOrientation(now);
     touchLongActionHandled = true;
   } else if (touchStartPage == RightPage::Status && !touchLongActionHandled &&
              now - touchContactStartedMs >= kPairingResetHoldMs) {
@@ -662,10 +780,16 @@ void beginOrContinueTouch(bool rightValid, uint16_t rightX, uint16_t rightY,
 void finishReleasedTouch(uint32_t now) {
   if (!touchContactActive || now - touchContactLastSeenMs < kTouchReleaseMs) return;
   if (!touchLongActionHandled) {
-    if (touchStartPage == RightPage::SpeedControl && touchStartedOnRight)
+    const bool pageIsPhysicalRight = rightCanvas == physicalRightCanvas;
+    if (touchStartPage == RightPage::SpeedControl &&
+        touchStartedOnRight == pageIsPhysicalRight) {
+      rotateTouchToLogical(touchStartX, touchStartY);
       handleSpeedControlTouch(touchStartX, touchStartY);
-    else
+    } else if (touchStartPage == RightPage::Fun) {
+      dismissFunScreen(now);
+    } else {
       advancePage(now);
+    }
   }
   touchContactActive = false;
   touchLongActionHandled = false;
@@ -677,7 +801,7 @@ void advancePage(uint32_t now) {
   // Fun is a regular final page in the right-hand page cycle. It retains the
   // bounded 11-second presentation and can still be dismissed immediately by
   // either touch surface or the GPIO0 page key.
-  rightPage = static_cast<RightPage>((static_cast<uint8_t>(rightPage) + 1U) % 8U);
+  rightPage = static_cast<RightPage>((static_cast<uint8_t>(rightPage) + 1U) % 9U);
   if (rightPage == RightPage::Fun) {
     funScreenUntilMs = now + kFunScreenMs;
     funScreenTouchEnabledMs = now + 600U;
@@ -712,6 +836,11 @@ void pollPageButton(uint32_t now) {
     motBleClientForgetPairing();
     lastFrameMs = 0;
     Serial.println("DualEye: GPIO0 status hold cleared MOT pairing");
+  } else if (pressed && !buttonLongActionHandled && rightPage == RightPage::Fun &&
+             buttonPressedMs && now - buttonPressedMs >= kOrientationChangeHoldMs) {
+    buttonLongActionHandled = true;
+    advanceOrientation(now);
+    Serial.println("DualEye: GPIO0 fun-screen hold changed orientation");
   }
 }
 
@@ -746,13 +875,13 @@ void setup() {
   delay(200);
   Serial.printf("%s boot\n", kFirmwareVersion);
   uiPreferences.begin("dualeye-ui", false);
+  applyOrientation(uiPreferences.getUChar("orientation", 0), false);
   speedLimitValue = uiPreferences.getUChar("speedLimit", 0);
   if (speedLimitValue != 0 && speedLimitValue != 30 && speedLimitValue != 50 &&
       speedLimitValue != 60 && speedLimitValue != 80) speedLimitValue = 0;
-  pinMode(kLeftBacklight, OUTPUT);
-  pinMode(kRightBacklight, OUTPUT);
-  digitalWrite(kLeftBacklight, LOW);
-  digitalWrite(kRightBacklight, LOW);
+  ledcAttach(kLeftBacklight, 5000, 8);
+  ledcAttach(kRightBacklight, 5000, 8);
+  setDualBacklight(0);
   if (!leftCanvas->begin(80000000L) || !rightCanvas->begin(80000000L)) {
     Serial.println("DualEye: LCD or framebuffer initialization failed");
     return;
@@ -761,21 +890,44 @@ void setup() {
   rightCanvas->fillScreen(kBackground);
   leftCanvas->flush();
   rightCanvas->flush();
-  digitalWrite(kLeftBacklight, HIGH);
-  digitalWrite(kRightBacklight, HIGH);
+  setDualBacklight(kNormalBacklightDuty);
   setupTouch();
-  printCentered(leftCanvas, "MOT DISPLAY", 92, 2, kForeground);
-  printCentered(leftCanvas, "SUCHE MOT", 123, 2, kMuted);
-  printCentered(rightCanvas, "AKTUELLE FAHRT", 92, 2, kForeground);
-  printCentered(rightCanvas, "TOUCH = SEITE", 125, 1, kMuted);
-  leftCanvas->flush();
-  rightCanvas->flush();
+  startupSplashActive = true;
+  renderLeft();
+  renderRight();
+  motBleClientSetIdentity(kFirmwareTarget, kFirmwareVersion);
   motBleClientSetup();
+  startupSplashUntilMs = millis() + kStartupSplashMs;
 }
 
 void loop() {
   motBleClientLoop();
   const uint32_t now = millis();
+  MotDisplayBle::TelemetryV1 backlightTelemetry{};
+  uint32_t backlightTelemetryAgeMs = 0;
+  const bool chargingNow = motBleClientLatest(backlightTelemetry, backlightTelemetryAgeMs) &&
+      (backlightTelemetry.flags & MotDisplayBle::kCharging);
+  if (chargingNow != chargingBacklightActive) {
+    chargingBacklightActive = chargingNow;
+    chargingAwakeSinceMs = now;
+    if (!chargingNow && backlightDimmed) {
+      setDualBacklight(kNormalBacklightDuty);
+      backlightDimmed = false;
+    }
+  }
+  if (chargingNow && !backlightDimmed &&
+      now - chargingAwakeSinceMs >= kChargingDimMs) {
+    setDualBacklight(kDimBacklightDuty);
+    backlightDimmed = true;
+  }
+  if (startupSplashActive) {
+    if (static_cast<int32_t>(now - startupSplashUntilMs) < 0) {
+      delay(5);
+      return;
+    }
+    startupSplashActive = false;
+    lastFrameMs = 0;
+  }
   pollPageButton(now);
   bool touched = false;
   bool leftTouched = false;
@@ -789,6 +941,15 @@ void loop() {
     leftTouched = true;
   }
   interrupts();
+  const bool wakeOnlyTouch = backlightDimmed && (touched || leftTouched);
+  if (wakeOnlyTouch) {
+    setDualBacklight(kNormalBacklightDuty);
+    backlightDimmed = false;
+    chargingAwakeSinceMs = now;
+    touchContactActive = false;
+    touchLongActionHandled = false;
+    lastTouchMs = now;
+  }
   uint16_t rightX = 0, rightY = 0;
   uint16_t leftX = 0, leftY = 0;
   const bool rightTouchValid = touched &&
@@ -797,8 +958,11 @@ void loop() {
       readTouchPosition(kLeftTouchBus, leftX, leftY);
   if (touched && !rightTouchValid) Serial.println("DualEye: right touch read failed");
   if (leftTouched && !leftTouchValid) Serial.println("DualEye: left touch read failed");
-  beginOrContinueTouch(rightTouchValid, rightX, rightY, leftTouchValid, now);
-  finishReleasedTouch(now);
+  if (!wakeOnlyTouch) {
+    beginOrContinueTouch(rightTouchValid, rightX, rightY,
+                         leftTouchValid, leftX, leftY, now);
+    finishReleasedTouch(now);
+  }
   if (rightPage == RightPage::Fun &&
       static_cast<int32_t>(now - funScreenUntilMs) >= 0) {
     dismissFunScreen(now);

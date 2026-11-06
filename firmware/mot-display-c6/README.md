@@ -5,11 +5,61 @@ Supported release-1 local instrument display for the Waveshare
 vehicle adapter firmware and is installed or updated through its dedicated
 controlled WebFlasher targets.
 
+## 3.4-inch LILYGO Long product
+
+The independent `lilygo-t-display-s3-long` environment targets the LILYGO
+T-Display-S3 Long with its 180 x 640 AXS15231B touch panel. Production identity
+`MOT-DISPLAY-S3-LONG-1.0.0` is the remote-OTA-capable production identity. REV01 was
+installed as a complete USB image and cold-started successfully on all three
+available hardware samples, including a fresh sample that had previously shown
+only its factory image gallery.
+
+The wide UI retains the encrypted MOT BLE contract and provides a Microlino-style
+sliding menu, driving/charging home, journey, vehicle, status, settings, manual
+speed warning and MOT presentation. A five-second hold on the left part of the
+driving home enables or exits the persistent emergency view. While charging,
+the backlight dims after two minutes; the first touch only wakes it, and return
+to driving restores normal brightness. The SY6970 STAT output remains disabled
+after its default register-watchdog interval.
+
+The accepted REV01 application is 1,642,256 bytes with SHA-256
+`98e509243a43ba46b06c0ec638fbfef37412404e81efdf55abc644fc5b3b621e`.
+Physical TPMS and 12-V battery-monitor end-to-end values, WebFlash installation
+and adapter-to-display BLE OTA are intentionally outside this release acceptance
+and require separate qualification.
+
+REV02 adds locally persisted `MENU FIX`, `AUTO` and `FAHRT FIX` home modes. Its
+extended driving panel shows range to zero percent, valid altitude, trip
+distance and duration, average consumption and peak recuperation. Charging
+continues to select its state-specific presentation. The canonical application
+is 1,650,672 bytes with SHA-256
+`bfdf17bd3e6647c2b225c28d1c949b4b2272ab2ad997ee0568c9a045d34ea321` and was
+written hash-verified to Display 1 and Display 2. Live vehicle values remain
+scheduled for drive validation. A target-specific WebFlash entry and
+adapter-bundled BLE OTA are intentionally deferred to the separate portal OTA
+work package rather than being implemented as parallel REV02 update paths.
+
+The current Long PRE5 candidate adds an optional `RangeEstimateV1` BLE record.
+The record contains the adapter-computed range to a target SOC, source flag,
+confidence and bounded profile age. It is held only in display RAM and expires
+with the normal optional-record freshness window. When absent, the unchanged
+`TelemetryV1` range is used. A cloud-profile target is rendered in green; the
+local fixed-range fallback stays neutral. Fixed BLE records are unchanged, so
+older displays ignore this additive characteristic.
+
 ## 1.85-inch touch prototype
 
 The independent PlatformIO environment
 `waveshare-esp32-s3-touch-lcd-185c-v2` targets the Waveshare
 ESP32-S3-Touch-LCD-1.85C V2 (360 x 360, 16 MB flash, 8 MB PSRAM).
+
+`MOT-DISPLAY-1.85-0.5.0` is the promoted remote-OTA-capable 1.85C product image.
+The historical `0.4.1` and PRE profiles remain as audit-stable build identities.
+The preceding exact 1,545,888-byte PRE42 image was
+installed from PRE41 through the bonded adapter with OTA-v2, passed record CRC
+and complete ESP-image SHA-256 validation, rebooted from the inactive slot and
+restored normal telemetry. The stable image changes only the immutable firmware
+identity and is offered by REV61 as the strictly newer production successor.
 It reuses the versioned MOT BLE contract and combines the normal power view
 with speed, indicators, gear, parking brake, light/mode candidates and local
 warning states. Prototype PRE7 adds a display-local manual speed warning and
@@ -32,6 +82,9 @@ does not change the adapter, BLE records or canonical telemetry.
   `LOCAL` ignores adapter changes. This path works without WiFi or AWS and leaves
   a stable adapter-owned seam for later portal synchronization.
 - Hold the status screen for three seconds to clear the fixed MOT pairing.
+- When the bonded adapter offers a strictly newer compatible image, hold the
+  status screen for ten seconds to start the encrypted local update. V2 carries
+  224 data bytes per record and retains the 112-byte v1 fallback.
 - The target is intentionally separate from the released 1.28-inch C6 build.
 
 The normal page order is driving, speed control, current journey, traction
@@ -84,9 +137,52 @@ IPC and BDU. Missing values render as `--`; no CAN request is involved. The
 target builds at 953,890 bytes flash (72.8% of its application partition) and
 21,396 bytes RAM (6.5%), leaving sufficient reserve for the screen.
 
+The 1.28-inch `1.2.0-RC10` candidate restores the last persisted display
+orientation immediately at boot. Once the first screen is visible, it samples
+the onboard QMI8658 for one second and changes to the nearest 0/90/180/270-degree
+orientation only when the module is upright, stationary and clearly aligned.
+
+The 1.28-inch `1.2.0-RC12` candidate adds the compact encrypted
+`vehicle-board-network-v1` page already present on the larger display variants.
+It shows four assigned tyre pressures plus current/minimum/maximum 12-V values
+without a history graph. Each tyre is red at or below `1.70 bar`, normal through
+`2.00 bar` and amber above `2.00 bar`; missing or stale values remain `--`.
+DualEye PRE12 and 1.85-inch PRE19 use the same thresholds.
+A flat, moving or diagonal module retains the previous orientation. Detection
+runs only during startup, so vehicle movement cannot rotate the UI later. The
+calibrated reference is USB down = 0 degrees, followed clockwise by USB left,
+USB up and USB right. All four positions, flat-start persistence and navigation
+direction were physically accepted on the C6 1.28-B sample.
+
+`1.2.0-RC11` retains that accepted orientation behavior and adds the same
+startup presentation as the 1.85-inch target: the Microlino photo and MOT vector
+are shown sequentially for 0.5 seconds each before the normal home page. The
+target builds at 1,072,336 bytes flash and 21,492 bytes RAM and was flashed
+successfully to the C6 1.28-B sample. WebFlash remains on RC8 pending explicit
+catalog promotion.
+
 DualEye `0.1-PRE9` and the 1.85-inch `0.4.1-PRE15` add the same page to their
 touch cycles. Their builds use respectively 15.3%/9.4% and 21.5%/31.0% of the
 reported flash/RAM budgets, so the page is retained on all three display targets.
+
+DualEye `0.1-PRE10` adds a persistent manual 0/90/180/270-degree orientation
+because the DualEye board has no onboard motion sensor. A three-second touch or
+GPIO0 hold on the final MOT image advances the orientation. Both canvases are
+counter-rotated; at 180 and 270 degrees their content roles swap so the fixed
+driving/charging home remains physically left or top. Speed-control touch
+coordinates follow the selected orientation. All positions and the swapped-eye
+navigation were physically accepted. PRE11 keeps that behavior and replaces the
+old text boot page with the Microlino photo and MOT vector shown concurrently
+for one second. The target builds at 1,002,411 bytes flash and 30,828 bytes RAM.
+
+The 1.85-inch `0.4.1-PRE18` adds the same persistent manual orientation control:
+a three-second touch or side-key hold on the final MOT image advances through
+0/90/180/270 degrees. LVGL output and the custom speed/settings hit coordinates
+rotate together. Startup shows the Microlino photo followed by the MOT vector
+for 0.5 seconds each. The target builds at 1,529,234 bytes flash and 101,524
+bytes RAM. It was flashed successfully to the 1.85-inch sample; physical
+startup presentation, rotation and touch/key operation were subsequently
+accepted on the sample.
 
 ## DualEye 1.28-inch touch prototype
 
@@ -308,6 +404,26 @@ road testing still rejected the gesture input: vehicle vibration caused false
 page changes and could eventually reach the status page and trigger pairing
 reset. Gesture navigation is therefore not release-ready even with status-only
 pairing authorization.
+
+## Display-initiated remote update
+
+The common BLE client contains a pull-based OTA receiver. First installation
+still uses USB/WebFlash. A receiver-capable display may read one exact successor
+manifest from its bonded adapter, request bounded chunks over encrypted GATT,
+write the inactive application partition and activate it only after CRC and
+whole-image SHA-256 verification.
+
+The qualified production targets are the 1.85C V2 and LILYGO S3 Long. On their
+`MOT STATUS` page, a ten-second touch or side-key hold starts an available
+update; the existing three-second action remains re-pairing. The N16 adapter
+downloads the exact signed display artifact at update time and serves it over a
+temporary private WiFi channel controlled through bonded encrypted BLE. It does
+not embed the display application and gives the display no portal or AWS
+credentials. BLE-v2 remains the fallback transport. DualEye compiles with the
+receiver and has adequate A/B space, but its transport qualification is
+deliberately deferred.
+The 1.28-inch non-touch layout does not currently provide a maintained A/B OTA
+slot and remains WebFlash-only.
 
 ## Build and upload
 

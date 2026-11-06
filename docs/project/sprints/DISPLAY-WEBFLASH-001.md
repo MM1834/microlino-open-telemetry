@@ -1,6 +1,6 @@
 # DISPLAY-WEBFLASH-001 — Portal installation for MOT Display
 
-> **Status:** Complete; Display 1.2.0-RC6 factory and application-update catalogs active
+> **Status:** Complete; Display 1.2.0-RC8, stable 1.85C and N16 REV61 catalogs active
 >
 > **Created:** 2026-10-10
 >
@@ -76,6 +76,63 @@ successful update status and current error logs are empty. The independently
 promoted N16 catalog remains REV44, XIAO remains REV36 and no grants were
 migrated. The established factory/update safety split is therefore complete;
 later display releases use this operating path.
+
+## Display 1.2.0-RC8 activation — 2026-10-20
+
+Both controlled 1.28-inch C6 display paths now serve
+`MOT-DISPLAY-1.2.0-RC8`. The marker-gated application artifact is 988,592
+bytes with SHA-256
+`1a07e4f735517803b1fb8197a32301bf1472f7f49aff5a30543d408539701d88`;
+the marker-bearing factory artifact is 1,054,128 bytes with SHA-256
+`703e1f20ec9d40a2e0d95bde103c6f5266c8708501bd668693a6fb11619f6e42`.
+Private S3 read-back reproduced both hashes and confirms AES256 encryption plus
+object versions `UIKmKTwDUZXoCX6HU2fMIQi40jqSwEvS` (update) and
+`8C18UL7v5ixKHUKkv_cTd3SjeXT3MQCI` (factory).
+
+Replacement-free Change Set `display-webflash-1-2-0-rc8-20261020` activated
+both paths atomically and reached `UPDATE_COMPLETE`. The N16 catalog remains
+exactly `C6-001-REV46-AWS`, XIAO remains REV36 and no grant was created or
+migrated. Lambda is active/successful, current error logs are empty and
+anonymous access remains HTTP 401. The separate 1.85-inch S3 and DualEye
+prototype images were not published through this C6-only catalog at that time.
+
+## Display 1.85 PRE18 pilot activation — 2026-10-28
+
+The controlled catalog now has a fifth, isolated factory-install target,
+`waveshare-esp32-s3-touch-lcd-185c-v2`, for
+`MOT-DISPLAY-1.85-0.4.1-PRE18`. The merged ESP32-S3 image is 1,595,168 bytes,
+writes at offset `0x0`, and has SHA-256
+`21bd3d0c323ee7de5f129f7156112e009ad0a9154e88e5869855fd7c8af7d326`.
+The private S3 object is versioned and AES256 encrypted.
+
+Replacement-free Change Set `display-webflash-185-pre18-20261028` reached
+`UPDATE_COMPLETE`. It modified only the existing Lambda, its exact-object IAM
+policy and the dynamic API integration; no resource was replaced or deleted.
+All four earlier release slots retained their versions and hashes. The portal
+uses the normal ESP32-S3 esptool path and keeps the ESP32-C6 ROM workaround
+scoped to C6 targets. A 48-hour exact-release pilot grant was issued for
+`ml3mot`; no other grant was migrated.
+
+## Display 1.85 stable release and N16 REV61 — 2026-10-30
+
+The 1.85C target now serves stable `MOT-DISPLAY-1.85-0.4.1`. Its full
+factory-install image is 1,611,408 bytes with SHA-256
+`9c818458d58da6e6f07144debb8177a539cd646776fadfaec4990a2c017ee883`.
+The N16 catalog simultaneously advanced to `C6-001-REV61-AWS`; its application
+is 3,563,424 bytes with SHA-256
+`10978248fe37b1acb521322721243e2a4e4d2dd2a74f7af05fc6b7c8ad24ddfa`
+and embeds the byte-identical 1,545,872-byte display application with SHA-256
+`f6036094c48d321feb49950c46ab0d77c25e36cb18bb7c9ba571a87591f920b0`.
+
+Replacement-free Change Set
+`webflash-rev61-display-185-0-4-1-20261030` reached `UPDATE_COMPLETE`. The two
+immutable artifacts are versioned and AES256 encrypted in the private bucket;
+read-back reproduced both hashes. Lambda is active/successful and recent error
+logs are empty. XIAO and both 1.28-inch release slots remained unchanged.
+Exact-release grants were not migrated, so a new N16 grant is required before
+adapter WebFlash. The normal display upgrade for an installed PRE42 unit is the
+REV61 embedded local BLE OTA; the factory catalog remains its recovery and
+first-install path.
 
 ## Repository implementation 2026-10-10
 
@@ -350,6 +407,8 @@ Use the second, still factory-state display for the first end-to-end acceptance:
 
 - support for other round displays, generic ESP32-C6 boards or touch variants;
 - browser-based arbitrary firmware upload, flash erase or address editing;
-- OTA to the display over BLE or WiFi;
+- automatic/cloud-initiated OTA or display updates over WiFi. The later,
+  explicitly local and display-initiated BLE candidate is governed separately by
+  [DISPLAY-BLE-OTA-001](DISPLAY-BLE-OTA-001.md);
 - changes to the current BLE packet protocol, pairing policy or display screens;
 - public unauthenticated firmware distribution.

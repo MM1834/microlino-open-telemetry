@@ -61,6 +61,8 @@ int16_t previousX = 0;
 int16_t previousY = 0;
 int16_t previousZ = 0;
 uint32_t lastSampleMs = 0;
+MotGravitySample latestGravity{};
+bool gravityAvailable = false;
 uint32_t firstKnockMs = 0;
 uint32_t lastKnockMs = 0;
 uint32_t lastSwitchMs = 0;
@@ -312,6 +314,11 @@ MotGestureEvent motGesturePoll(bool serviceHoldMode)
     const int16_t x = littleEndian(&raw[0]);
     const int16_t y = littleEndian(&raw[2]);
     const int16_t z = littleEndian(&raw[4]);
+    latestGravity.x = x;
+    latestGravity.y = y;
+    latestGravity.z = z;
+    ++latestGravity.sequence;
+    gravityAvailable = true;
     if (!rawInitialized) {
         previousX = x;
         previousY = y;
@@ -341,4 +348,11 @@ MotGestureEvent motGesturePoll(bool serviceHoldMode)
 bool motGestureAvailable()
 {
     return available;
+}
+
+bool motGestureLatestGravity(MotGravitySample &sample)
+{
+    if (!gravityAvailable) return false;
+    sample = latestGravity;
+    return true;
 }

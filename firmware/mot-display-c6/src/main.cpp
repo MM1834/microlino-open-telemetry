@@ -1,8 +1,10 @@
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
+#include <Preferences.h>
 #include <cmath>
 
 #include "mot_data_source.h"
+#include "mot_ble_client.h"
 #include "mot_gesture.h"
 #include "telemetry/telemetry.h"
 #include "dualeye_fun_assets.h"
@@ -15,7 +17,8 @@ constexpr int kLcdSck = 11;
 constexpr int kLcdMosi = 21;
 constexpr int kLcdReset = 20;
 constexpr int kLcdBacklight = 7;
-constexpr char kFirmwareVersion[] = "MOT-DISPLAY-1.2.0-RC9";
+constexpr char kFirmwareVersion[] = "MOT-DISPLAY-1.2.0-RC16";
+constexpr char kFirmwareTarget[] = "waveshare-esp32-c6-lcd-128";
 
 constexpr int kScreenSize = 240;
 constexpr int kCenter = kScreenSize / 2;
@@ -24,6 +27,13 @@ constexpr uint32_t kPairingResetNoticeMs = 2000;
 constexpr uint32_t kPairingConfirmationWindowMs = 10000;
 constexpr uint32_t kPageReturnMs = 15000;
 constexpr uint32_t kStatusPageReturnMs = 30000;
+constexpr uint32_t kOrientationSampleDelayMs = 600;
+constexpr uint32_t kOrientationSampleDurationMs = 1000;
+constexpr uint32_t kStartupImageMs = 1000;
+constexpr int32_t kOrientationMinimumPlanarRaw = 2800;
+constexpr int32_t kOrientationMaximumFaceRaw = 2200;
+constexpr float kOrientationMinimumDominance = 1.35F;
+constexpr float kOrientationMaximumStdDevRaw = 260.0F;
 
 constexpr uint16_t kBackground = RGB565_BLACK;
 constexpr uint16_t kForeground = RGB565_WHITE;
@@ -39,6 +49,23 @@ Arduino_DataBus *bus = new Arduino_HWSPI(kLcdDc, kLcdCs, kLcdSck, kLcdMosi);
 Arduino_GFX *panel = new Arduino_GC9A01(bus, kLcdReset, 0, true);
 Arduino_Canvas *canvas = new Arduino_Canvas(kScreenSize, kScreenSize, panel);
 Arduino_GFX *graphics = canvas;
+Preferences uiPreferences;
+
+struct StartupOrientationState {
+  uint32_t startedMs = 0;
+  uint32_t lastSequence = 0;
+  uint16_t samples = 0;
+  int64_t sumX = 0;
+  int64_t sumY = 0;
+  int64_t sumZ = 0;
+  int64_t sumX2 = 0;
+  int64_t sumY2 = 0;
+  int64_t sumZ2 = 0;
+  bool complete = false;
+};
+
+StartupOrientationState startupOrientation;
+uint8_t displayRotation = 0;
 
 enum class FlowState : uint8_t {
   Ready,
@@ -58,7 +85,10 @@ struct MotDisplaySample {
   bool rangeValid;
 };
 
-enum class DisplayPage : uint8_t { Power, Battery, Journey, Charging, SoftwareVersions, AdapterStatus, MotImage };
+enum class DisplayPage : uint8_t {
+  Power, Battery, Journey, Position, Charging, VehicleBoard, SoftwareVersions,
+  AdapterStatus, MotImage
+};
 DisplayPage activePage = DisplayPage::Power;
 bool chargingHome = false;
 uint32_t lastPageSelectionMs = 0;
@@ -66,6 +96,100 @@ uint32_t pairingResetNoticeUntilMs = 0;
 bool pairingConfirmationPending = false;
 uint32_t pairingConfirmationUntilMs = 0;
 MotGestureEvent pairingConfirmationDirection = MotGestureEvent::None;
+uint32_t startupSplashStartedMs = 0;
+uint8_t startupSplashPhase = 0;
+bool startupSplashActive = true;
+
+float sampleStdDev(int64_t sum, int64_t sumSquares, uint16_t count) {
+  if (count < 2) return INFINITY;
+  const float mean = static_cast<float>(sum) / count;
+  const float variance = max(0.0F,
+      static_cast<float>(sumSquares) / count - mean * mean);
+  return sqrtf(variance);
+}
+
+void applyDisplayRotation(uint8_t rotation, bool persist) {
+  rotation &= 0x03U;
+  if (rotation == displayRotation && !persist) return;
+  displayRotation = rotation;
+  canvas->setRotation(displayRotation);
+  graphics->fillScreen(kBackground);
+  canvas->flush();
+  if (persist) uiPreferences.putUChar("rotation", displayRotation);
+  Serial.printf("Display orientation: %u degrees%s\n",
+                static_cast<unsigned>(displayRotation) * 90U,
+                persist ? " (saved)" : " (restored)");
+}
+
+void sampleStartupOrientation(uint32_t nowMs) {
+  if (startupOrientation.complete || !motGestureAvailable()) return;
+  const uint32_t ageMs = nowMs - startupOrientation.startedMs;
+  if (ageMs < kOrientationSampleDelayMs) return;
+
+  MotGravitySample gravity{};
+  if (motGestureLatestGravity(gravity) &&
+      gravity.sequence != startupOrientation.lastSequence) {
+    startupOrientation.lastSequence = gravity.sequence;
+    ++startupOrientation.samples;
+    startupOrientation.sumX += gravity.x;
+    startupOrientation.sumY += gravity.y;
+    startupOrientation.sumZ += gravity.z;
+    startupOrientation.sumX2 += static_cast<int32_t>(gravity.x) * gravity.x;
+    startupOrientation.sumY2 += static_cast<int32_t>(gravity.y) * gravity.y;
+    startupOrientation.sumZ2 += static_cast<int32_t>(gravity.z) * gravity.z;
+  }
+
+  if (ageMs < kOrientationSampleDelayMs + kOrientationSampleDurationMs) return;
+  startupOrientation.complete = true;
+  if (startupOrientation.samples < 25) {
+    Serial.printf("Display orientation: retained, only %u IMU samples\n",
+                  startupOrientation.samples);
+    return;
+  }
+
+  const float meanX = static_cast<float>(startupOrientation.sumX) /
+      startupOrientation.samples;
+  const float meanY = static_cast<float>(startupOrientation.sumY) /
+      startupOrientation.samples;
+  const float meanZ = static_cast<float>(startupOrientation.sumZ) /
+      startupOrientation.samples;
+  const float absX = fabsf(meanX);
+  const float absY = fabsf(meanY);
+  const float planar = sqrtf(meanX * meanX + meanY * meanY);
+  const float stdX = sampleStdDev(startupOrientation.sumX,
+      startupOrientation.sumX2, startupOrientation.samples);
+  const float stdY = sampleStdDev(startupOrientation.sumY,
+      startupOrientation.sumY2, startupOrientation.samples);
+  const float stdZ = sampleStdDev(startupOrientation.sumZ,
+      startupOrientation.sumZ2, startupOrientation.samples);
+  const float dominant = max(absX, absY);
+  const float secondary = min(absX, absY);
+  const bool upright = planar >= kOrientationMinimumPlanarRaw &&
+      fabsf(meanZ) <= kOrientationMaximumFaceRaw;
+  const bool cardinal = secondary < 1.0F ||
+      dominant / secondary >= kOrientationMinimumDominance;
+  const bool stable = max(max(stdX, stdY), stdZ) <=
+      kOrientationMaximumStdDevRaw;
+
+  Serial.printf("Display orientation sample: n=%u xyz=%.0f/%.0f/%.0f "
+                "std=%.0f/%.0f/%.0f\n",
+                startupOrientation.samples, meanX, meanY, meanZ,
+                stdX, stdY, stdZ);
+  if (!upright || !cardinal || !stable) {
+    Serial.printf("Display orientation: retained (%s%s%s)\n",
+                  upright ? "" : "flat ", cardinal ? "" : "diagonal ",
+                  stable ? "" : "moving");
+    return;
+  }
+
+  // Calibrated on the Waveshare C6 1.28-B: USB down is +X, a clockwise
+  // quarter-turn (USB left) is -Y. Canvas rotation is the counter-rotation
+  // required to keep the UI upright in that physical mounting orientation.
+  uint8_t detectedRotation = 0;
+  if (absX >= absY) detectedRotation = meanX >= 0.0F ? 0 : 2;
+  else detectedRotation = meanY >= 0.0F ? 1 : 3;
+  applyDisplayRotation(detectedRotation, detectedRotation != displayRotation);
+}
 
 void printCentered(const String &text, int16_t y, uint8_t size, uint16_t color) {
   graphics->setTextSize(size);
@@ -76,6 +200,20 @@ void printCentered(const String &text, int16_t y, uint8_t size, uint16_t color) 
   uint16_t height = 0;
   graphics->getTextBounds(text, 0, y, &x1, &y1, &width, &height);
   graphics->setCursor((kScreenSize - static_cast<int>(width)) / 2, y);
+  graphics->print(text);
+}
+
+void printCenteredInHalf(const String &text, bool rightHalf, int16_t y,
+                         uint8_t size, uint16_t color) {
+  graphics->setTextSize(size);
+  graphics->setTextColor(color, kBackground);
+  int16_t x1 = 0;
+  int16_t y1 = 0;
+  uint16_t width = 0;
+  uint16_t height = 0;
+  graphics->getTextBounds(text, 0, y, &x1, &y1, &width, &height);
+  const int16_t center = rightHalf ? 180 : 60;
+  graphics->setCursor(center - static_cast<int16_t>(width) / 2, y);
   graphics->print(text);
 }
 
@@ -389,6 +527,34 @@ void renderJourney() {
   canvas->flush();
 }
 
+void renderPosition() {
+  MotDisplayBle::LocationV1 location{};
+  MotDisplayBle::JourneyAltitudeV1 journey{};
+  uint32_t locationAge = 0;
+  uint32_t journeyAge = 0;
+  const bool haveLocation = motBleClientLatestLocation(location, locationAge);
+  const bool fix = haveLocation && (location.flags & MotDisplayBle::kLocationFixValid);
+  const bool altitude = haveLocation && (location.flags & MotDisplayBle::kLocationAltitudeValid);
+  const bool elevation = motBleClientLatestJourneyAltitude(journey, journeyAge) &&
+      (journey.flags & MotDisplayBle::kJourneyElevationGainValid);
+  graphics->fillScreen(kBackground);
+  graphics->drawCircle(kCenter, kCenter, 113, fix ? kCharging : kTrack);
+  graphics->drawCircle(kCenter, kCenter, 112, fix ? kCharging : kTrack);
+  printCentered("POSITION", 27, 2, kForeground);
+  printCentered(altitude ? "HOEHE " + String(location.altitudeMeters) + " m" : "HOEHE -- m",
+                61, 2, altitude ? kForeground : kMuted);
+  printCentered(elevation ? "+" + String(journey.ascentMeters) + " / -" +
+                String(journey.descentMeters) + " m" : "+-- / --- m", 91, 1,
+                elevation ? kRegen : kMuted);
+  printCentered(fix ? "LAT " + String(location.latitudeMicrodegrees / 1000000.0, 5) : "LAT --",
+                126, 1, fix ? kForeground : kMuted);
+  printCentered(fix ? "LON " + String(location.longitudeMicrodegrees / 1000000.0, 5) : "LON --",
+                149, 1, fix ? kForeground : kMuted);
+  printCentered(fix ? "GPS FIX" : "GPS --", 181, 2, fix ? kRegen : kMuted);
+  printCentered("DREHEN = SEITE", 211, 1, kMuted);
+  canvas->flush();
+}
+
 void renderCharging(const MotDisplaySample &sample) {
   if (motDataSourceStandalone()) {
     graphics->fillScreen(kBackground);
@@ -430,9 +596,97 @@ void renderCharging(const MotDisplaySample &sample) {
   canvas->flush();
 }
 
+uint16_t tyrePressureColor(const MotDisplayBle::VehicleBoardNetworkV1 &packet,
+                           uint16_t flag, uint8_t index) {
+  if (!(packet.flags & flag)) return kMuted;
+  const uint16_t value = packet.tyrePressureKpa[index];
+  if (value <= MotDisplayBle::kTyreLowAlarmKpa) return kAlarm;
+  if (value > MotDisplayBle::kTyreHighWarningKpa) return kWarning;
+  return kRegen;
+}
+
+void renderVehicleBoard() {
+  MotDisplayBle::VehicleBoardNetworkV1 packet{};
+  uint32_t ageMs = 0;
+  const bool fresh = motDataSourceLatestVehicleBoardNetwork(packet, ageMs);
+  auto pressure = [&](uint16_t flag, uint8_t index) -> String {
+    static constexpr uint16_t staleFlags[] = {
+        MotDisplayBle::kTyreFrontLeftStale, MotDisplayBle::kTyreFrontRightStale,
+        MotDisplayBle::kTyreRearLeftStale, MotDisplayBle::kTyreRearRightStale,
+    };
+    if (!fresh || !(packet.flags & flag)) return String("--");
+    return String(packet.tyrePressureKpa[index] / 100.0f, 2) +
+        ((packet.flags & staleFlags[index]) ? "*" : "");
+  };
+  auto pressureColor = [&](uint16_t flag, uint8_t index) -> uint16_t {
+    return fresh ? tyrePressureColor(packet, flag, index) : kMuted;
+  };
+
+  bool anyTyre = false;
+  bool tyreAlarm = false;
+  bool tyreWarning = false;
+  static constexpr uint16_t tyreFlags[] = {
+      MotDisplayBle::kTyreFrontLeftValid, MotDisplayBle::kTyreFrontRightValid,
+      MotDisplayBle::kTyreRearLeftValid, MotDisplayBle::kTyreRearRightValid,
+  };
+  for (uint8_t index = 0; index < 4; ++index) {
+    if (!fresh || !(packet.flags & tyreFlags[index])) continue;
+    anyTyre = true;
+    tyreAlarm |= packet.tyrePressureKpa[index] <= MotDisplayBle::kTyreLowAlarmKpa;
+    tyreWarning |= packet.tyrePressureKpa[index] > MotDisplayBle::kTyreHighWarningKpa;
+  }
+
+  const bool voltage = fresh && (packet.flags & MotDisplayBle::kBoardVoltageValid);
+  const bool voltageStale = voltage && (packet.flags & MotDisplayBle::kBoardVoltageStale);
+  const bool bounds = fresh && (packet.flags & MotDisplayBle::kBoardVoltageBoundsValid);
+  const bool voltageAlarm = voltage && !voltageStale && (packet.flags &
+      (MotDisplayBle::kBoardVoltageLowAlarm | MotDisplayBle::kBoardVoltageHighAlarm));
+  const bool voltageWarning = voltage && !voltageStale && (packet.flags &
+      (MotDisplayBle::kBoardVoltageLowWarning | MotDisplayBle::kBoardVoltageHighWarning));
+  const uint16_t ringColor = (tyreAlarm || voltageAlarm) ? kAlarm
+      : (tyreWarning || voltageWarning) ? kWarning
+      : (anyTyre || voltage) ? kRegen : kTrack;
+
+  graphics->fillScreen(kBackground);
+  graphics->drawCircle(kCenter, kCenter, 113, ringColor);
+  graphics->drawCircle(kCenter, kCenter, 112, ringColor);
+  printCentered("REIFENDRUCK & 12 V", 25, 1, kForeground);
+  printCenteredInHalf("VL " + pressure(tyreFlags[0], 0), false, 51, 1,
+                      pressureColor(tyreFlags[0], 0));
+  printCenteredInHalf("VR " + pressure(tyreFlags[1], 1), true, 51, 1,
+                      pressureColor(tyreFlags[1], 1));
+  printCenteredInHalf("HL " + pressure(tyreFlags[2], 2), false, 71, 1,
+                      pressureColor(tyreFlags[2], 2));
+  printCenteredInHalf("HR " + pressure(tyreFlags[3], 3), true, 71, 1,
+                      pressureColor(tyreFlags[3], 3));
+  const bool anyStale = fresh && (packet.flags &
+      (MotDisplayBle::kTyreFrontLeftStale | MotDisplayBle::kTyreFrontRightStale |
+       MotDisplayBle::kTyreRearLeftStale | MotDisplayBle::kTyreRearRightStale));
+  printCentered(anyStale ? "bar  * letzter Wert" : "bar", 91, 1, kMuted);
+
+  const uint16_t voltageColor = voltageAlarm ? kAlarm
+      : voltageWarning ? kWarning : voltage ? kRegen : kMuted;
+  printCentered(voltage ? String(packet.voltageCentiV / 100.0f, 2) + " V" : "-- V",
+                113, 3, voltageColor);
+  const String voltageState = voltageAlarm ? "12 V ALARM"
+      : voltageWarning ? "12 V PRUEFEN" : voltage ? "12 V OK" : "12 V --";
+  printCentered(voltageState, 145, 1, voltageColor);
+  printCentered(bounds ? "MIN " + String(packet.minimumCentiV / 100.0f, 2) +
+      "  MAX " + String(packet.maximumCentiV / 100.0f, 2) : "MIN --  MAX --",
+      164, 1, bounds ? kForeground : kMuted);
+  printCentered("DREHEN = SEITE", 211, 1, kMuted);
+  canvas->flush();
+}
+
 void renderMotImage() {
   graphics->draw16bitRGBBitmap(0, 0,
       const_cast<uint16_t *>(kDualEyeMotVector), kScreenSize, kScreenSize);
+  canvas->flush();
+}
+
+void renderStartupImage(const uint16_t *pixels) {
+  graphics->draw16bitRGBBitmap(0, 0, const_cast<uint16_t *>(pixels),
+                               kScreenSize, kScreenSize);
   canvas->flush();
 }
 
@@ -473,7 +727,9 @@ DisplayPage nextPage(DisplayPage page) {
     switch (page) {
       case DisplayPage::Charging: return DisplayPage::Battery;
       case DisplayPage::Battery: return DisplayPage::Journey;
-      case DisplayPage::Journey: return DisplayPage::SoftwareVersions;
+      case DisplayPage::Journey: return DisplayPage::Position;
+      case DisplayPage::Position: return DisplayPage::VehicleBoard;
+      case DisplayPage::VehicleBoard: return DisplayPage::SoftwareVersions;
       case DisplayPage::SoftwareVersions: return DisplayPage::AdapterStatus;
       case DisplayPage::AdapterStatus: return DisplayPage::MotImage;
       case DisplayPage::MotImage: return DisplayPage::Power;
@@ -482,9 +738,11 @@ DisplayPage nextPage(DisplayPage page) {
   } else {
     switch (page) {
       case DisplayPage::Power: return DisplayPage::Journey;
-      case DisplayPage::Journey: return DisplayPage::Battery;
+      case DisplayPage::Journey: return DisplayPage::Position;
+      case DisplayPage::Position: return DisplayPage::Battery;
       case DisplayPage::Battery: return DisplayPage::Charging;
-      case DisplayPage::Charging: return DisplayPage::SoftwareVersions;
+      case DisplayPage::Charging: return DisplayPage::VehicleBoard;
+      case DisplayPage::VehicleBoard: return DisplayPage::SoftwareVersions;
       case DisplayPage::SoftwareVersions: return DisplayPage::AdapterStatus;
       case DisplayPage::AdapterStatus: return DisplayPage::MotImage;
       case DisplayPage::MotImage: return DisplayPage::Power;
@@ -498,7 +756,9 @@ const char *pageName(DisplayPage page) {
     case DisplayPage::Power: return "power";
     case DisplayPage::Battery: return "battery";
     case DisplayPage::Journey: return "journey";
+    case DisplayPage::Position: return "position";
     case DisplayPage::Charging: return "charging";
+    case DisplayPage::VehicleBoard: return "vehicle-board";
     case DisplayPage::SoftwareVersions: return "software-versions";
     case DisplayPage::AdapterStatus: return "status";
     case DisplayPage::MotImage: return "mot-image";
@@ -567,6 +827,10 @@ void setup() {
   pinMode(kLcdBacklight, OUTPUT);
   digitalWrite(kLcdBacklight, LOW);
 
+  uiPreferences.begin("mot-ui-128", false);
+  displayRotation = uiPreferences.getUChar("rotation", 0) & 0x03U;
+  canvas->setRotation(displayRotation);
+
   if (!canvas->begin(80000000UL)) {
     Serial.println("ERROR: GC9A01 initialization failed");
     return;
@@ -575,10 +839,15 @@ void setup() {
   graphics->fillScreen(kBackground);
   canvas->flush();
   digitalWrite(kLcdBacklight, HIGH);
+  Serial.printf("Display orientation: %u degrees (restored)\n",
+                static_cast<unsigned>(displayRotation) * 90U);
   Serial.printf("Display ready: %dx%d, free heap: %u bytes\n",
                 graphics->width(), graphics->height(), ESP.getFreeHeap());
+  motBleClientSetIdentity(kFirmwareTarget, kFirmwareVersion);
   motDataSourceSetup();
   motGestureSetup();
+  startupOrientation.startedMs = millis();
+  startupSplashStartedMs = millis();
   Serial.printf("Data source ready: %s, free heap: %u bytes\n",
                 motDataSourceStandalone() ? "standalone-can" : "ble",
                 ESP.getFreeHeap());
@@ -587,6 +856,21 @@ void setup() {
 void loop() {
   motDataSourceLoop();
   const uint32_t nowMs = millis();
+  if (startupSplashActive) {
+    motGesturePoll(false);
+    sampleStartupOrientation(nowMs);
+    const uint32_t splashAgeMs = nowMs - startupSplashStartedMs;
+    const uint8_t phase = splashAgeMs < kStartupImageMs ? 1U : 2U;
+    if (phase != startupSplashPhase) {
+      startupSplashPhase = phase;
+      renderStartupImage(phase == 1U ? kDualEyeMicrolinoPhoto : kDualEyeMotVector);
+    }
+    if (splashAgeMs < 2U * kStartupImageMs) {
+      delay(5);
+      return;
+    }
+    startupSplashActive = false;
+  }
   const MotDisplaySample currentSample = liveSample();
   if (currentSample.powerValid) {
     const bool nowCharging = currentSample.state == FlowState::Charging;
@@ -606,6 +890,7 @@ void loop() {
   const bool pairingGestureContext = !motDataSourceStandalone() &&
       activePage == DisplayPage::AdapterStatus;
   const MotGestureEvent gesture = motGesturePoll(pairingGestureContext);
+  sampleStartupOrientation(nowMs);
   const bool serviceGesture = gesture == MotGestureEvent::ServiceTiltLeft ||
       gesture == MotGestureEvent::ServiceTiltRight;
   const MotGestureEvent serviceDirection = gesture == MotGestureEvent::ServiceTiltRight
@@ -630,8 +915,8 @@ void loop() {
   } else if (gesture == MotGestureEvent::TiltLeft) {
     pairingConfirmationPending = false;
     pairingConfirmationDirection = MotGestureEvent::None;
-    // The order is cyclic; six forward steps are one backward step.
-    for (uint8_t step = 0; step < 6; ++step) activePage = nextPage(activePage);
+    // The order is cyclic; seven forward steps are one backward step.
+    for (uint8_t step = 0; step < 7; ++step) activePage = nextPage(activePage);
     lastPageSelectionMs = nowMs;
   }
 
@@ -655,7 +940,9 @@ void loop() {
   } else if (activePage == DisplayPage::Power) render(currentSample);
   else if (activePage == DisplayPage::Battery) renderBattery();
   else if (activePage == DisplayPage::Journey) renderJourney();
+  else if (activePage == DisplayPage::Position) renderPosition();
   else if (activePage == DisplayPage::Charging) renderCharging(currentSample);
+  else if (activePage == DisplayPage::VehicleBoard) renderVehicleBoard();
   else if (activePage == DisplayPage::SoftwareVersions) renderSoftwareVersions();
   else if (activePage == DisplayPage::AdapterStatus) renderAdapterStatus();
   else renderMotImage();

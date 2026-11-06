@@ -1,6 +1,6 @@
 # DISPLAY-VEHICLE-12V-001 — Tyre pressure and 12-V board-network pages
 
-> **Status:** Repository foundation candidate; physical acceptance open
+> **Status:** Controlled B.025 end-to-end pilot; broader physical acceptance open
 >
 > **Reserved:** 2026-10-20
 >
@@ -18,6 +18,18 @@ packet, existing display page or older display behaviour:
 
 The paired adapter remains the authoritative acquisition and normalization
 source. The local display function must not require AWS, WiFi or the portal.
+
+## Current controlled-pilot disposition — 2026-10-28
+
+The original foundation gates below are retained as implementation history, but
+are no longer the current product state. B.025 now discovers and persistently
+assigns one 12-V monitor and four real TPMS sensors to explicit wheel positions.
+Fresh assigned values traverse the encrypted Display record, AWS and local MQTT;
+the portal exposes live state, History, settings and a bounded daily email alarm.
+The remaining gates are fresh mounted-wheel presentation, drive acceptance,
+physical completion/interruption acceptance for 1.85-inch BLE OTA and broader
+sensor/vehicle qualification. This remains a controlled pilot, not a general
+TPMS release.
 
 ## Repository increment 2026-10-20
 
@@ -115,6 +127,23 @@ production acceptance. B.025 and DualEye were rebuilt, flashed and hash-verified
 on 2026-10-20; the post-flash adapter log confirmed an active encrypted display
 connection. The 1.85C target builds but remains unflashed as requested.
 
+## Daily tyre-pressure email increment 2026-10-28
+
+The deployed Notification Lambda now records at most one fresh red-pressure
+observation per user, vehicle and `Europe/Zurich` calendar day. The existing
+hourly day-end scheduler sends the idempotent email after midnight; it does not
+use the SMS dispatcher. The shared active threshold is `<= 1.70 bar`. Pressures
+above `2.00 bar` remain a subtle amber presentation warning and do not generate
+this alarm. The `ml-pilot-025` preference has confirmed email delivery with the
+daily tyre-pressure option enabled and tyre-pressure SMS explicitly disabled.
+
+The CloudFormation code-only Change Set `tpms-daily-email-20261028` reached
+`UPDATE_COMPLETE`. The Lambda is `Active/Successful`, its deployed SHA-256
+matches the tested package, the complete Notification suite passes 160 tests and
+the pre-change rollback ZIP is retained encrypted in the private artifact
+bucket. Immediately after deployment B.025 had not yet observed fresh wheel
+packets following its restart, so no synthetic or stale alarm event was created.
+
 ## GEL 12-V threshold profile
 
 The candidate profile is intentionally explicit and temperature-agnostic until
@@ -154,6 +183,36 @@ remain distinguishable in State, History and the portal. AWS stores only the
 bounded five-minute live series and its source label; the monitor's detailed
 two-minute history remains adapter/display-local and is not bulk-uploaded.
 
+REV51 replaces that final limitation for assigned BM2 pilots. After a completed
+encrypted history read, the adapter reconstructs two-minute UTC buckets, queues
+only buckets newer than a persistent cursor and reuses the acknowledged
+`history/backfill/v1` journal. Mixed SOC/speed/voltage batches are sorted by
+timestamp before publication. AWS accepts only plausible `6–18 V` values,
+deduplicates by the existing History key and labels recovered points
+`bm2-history-backfill-v1`; the Vehicle API exposes
+`supplySource=bm2_ble_history`. This is gap recovery, not an authoritative
+monitor timestamp: BM2 supplies cadence and order but no absolute UTC per sample.
+
+The shared release candidate extends the same bounded recovery path to the
+physically qualified BM6 window. BM6 samples keep their 30-minute cadence, use a
+separate persistent cursor and are stored as `bm6-history-backfill-v1`; the
+Vehicle API exposes `supplySource=bm6_ble_history`. OWNER and VIEWER may read the
+History of an actively assigned vehicle. This is a common product capability,
+not cross-vehicle sharing; ingestion remains controlled by the existing
+vehicle-side History rollout allowlist.
+
+On 2026-10-23 the Backfill and Vehicle API Lambdas were updated in place and
+reached `Active/Successful`. A write-free `24.0 V` smoke request for
+`ml-pilot-025` was rejected as `invalid_sample_value`. That check also exposed
+and corrected the missing `ml-pilot-025` Lambda allowlist entry. Encrypted
+pre-change ZIPs are stored under
+`s3://mot-dev-artifacts-002581114110-eu-north-1/rollback/20261023/`.
+The subsequent REV51 installation on `pioneer` produced acknowledged batches in
+the operational History table. Read-back shows ordered two-minute
+`supplyVoltage` points with `bm2-history-backfill-v1`, including `12.49–13.75 V`
+in the inspected window. The firmware/AWS gap-recovery path is physically
+accepted; only publication of the updated static portal source label remains.
+
 On 2026-10-20 B.025 was rebuilt and flashed with the BM2 feature explicitly
 enabled in its target profile. It reconnected to the assigned monitor
 `9C:1D:58:12:74:6E`, read `12.14 V`, retrieved 46 two-minute records spanning
@@ -189,6 +248,15 @@ the start gates or count as implementation.
   shown as unavailable and is never estimated.
 - The adapter sends only bounded display-ready samples and summary values, not
   the monitor's complete raw history.
+- If the BM2 reports more history than the adapter's 8-KiB buffer can hold, the
+  firmware candidate requests at most 2,048 four-byte samples. It exposes both
+  the reported total and requested count for diagnosis and never clears or
+  configures the monitor. Whether BM2 returns the newest N samples for this
+  bounded request remains a required physical test.
+- B.001 physical qualification with a 10,124-sample BM2 store confirms that a
+  bounded E3 request returns all requested 2,048 samples newest first. The
+  firmware normalizes complete four-byte records to oldest-to-newest before
+  summary, display and AWS reconstruction; this remains a read-only operation.
 - The 12-V values always refer to the separate board-network battery; traction-
   pack voltage must never be substituted.
 
@@ -215,10 +283,22 @@ Display page.
 ## Acceptance outline
 
 - [ ] Tyre-pressure source and all four wheel assignments are physically
-  qualified (temporary fixed-value transport/rendering test is active).
+  qualified. Two external BLE formats and four first-family loose-wheel sensors
+  are decoded on the MacBook; the passive B.025 diagnostic image decoded all
+  four live with 56 accepted and zero rejected frames. Observed pressures were
+  `195–201 kPa` at `17 C`, including the expected removed/refitted transition
+  for `5BF838`. Second-family sensor `TPMS1_010433` also passes adapter-side
+  identity, factory-position and repeated pressure/temperature decoding. Its
+  initially incorrect 100 kPa atmospheric subtraction was removed and the
+  corrected B.025 image was digest-verified in flash. The next B.025 candidate
+  adds authenticated, same-origin-protected scan/bind/unbind routes and UI for
+  the four persistent wheel slots, including duplicate-identity rejection.
+  Browser persistence acceptance and product data paths remain open.
 - [ ] BM2/BM6 current and bounded history decoding are physically qualified
   (AEG/BM2 live voltage and one-sample history pass; multi-point BM2 history and
-  BM6 remain open).
+  BM6 remain open). B.001 confirms the large-history candidate receives the
+  newest 2,048 samples in newest-first wire order; the candidate now normalizes
+  them to chronological order before use.
 - [x] BM2 live-voltage coexistence with the encrypted display link passes on
   B.025; broader CAN/WiFi/AWS/GNSS coexistence remains part of release testing.
 - [x] 1.28-inch non-touch and DualEye firmware flash/write verification pass.
