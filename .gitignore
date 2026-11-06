@@ -74,3 +74,14 @@ build/dashboard/packages/
 
 # Local analysis and exported working files
 /outputs/
+firmware/esp32-c6/data/mot_display_185c_ota.bin
+firmware/esp32-c6/src/generated/mot_display_ota_bundle.h
+
+# Generated Codex previews, charts and local release packages
+/.codex-build/
+/.codex-finalizer/
+/.chart-data-*/
+/build/audit/
+/build/firmware/
+/build/display-webflash-*/
+/build/webflash-*/
