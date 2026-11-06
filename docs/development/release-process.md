@@ -52,6 +52,40 @@ Firmware upload, device credential mutation, cloud deployment and public portal
 promotion remain separately approved operations. A Git merge alone authorizes
 none of them.
 
+## Firmware production dependency gate
+
+A firmware build must not be labelled or promoted as `PROD` until its complete
+delivery chain has been reviewed. For every new adapter or display production
+version, the release record must mark each item below as updated, unchanged and
+verified, or not applicable with a reason:
+
+1. **Application artifact:** exact target, version, flash/partition contract,
+   size and SHA-256 are immutable and reproducible.
+2. **First installation and recovery:** a target-specific factory/provisioning
+   image contains the exact released application plus the accepted bootloader
+   and partition table. The canonical WebFlash first-install pointer must not
+   remain on an incompatible predecessor.
+3. **MOT OTA:** release catalog, predecessor/successor binding, downloaded
+   artifact, signature, rollback and device-reported running version agree with
+   the production application.
+4. **WebFlash and portal:** manifests, catalog entries, cache/version markers,
+   administrator grants and user-facing version text resolve to the same
+   immutable artifact. Existing grants are never migrated implicitly.
+5. **Adapter/display compatibility:** BLE protocol, supported target identity,
+   pairing, telemetry and recovery behaviour are regression-tested against the
+   oldest supported counterpart.
+6. **Cloud permissions:** every required AWS IoT topic, IoT Job action, exact S3
+   object permission, Lambda/IAM policy and KMS/signing permission is reviewed.
+   Policy extensions remain least-privilege and target-specific; an application
+   release is not complete while its required policy is absent.
+7. **Operations and rollback:** deployment order, rollback artifact, monitoring,
+   audit record and owner are recorded before promotion.
+
+This is a dependency-closure gate, not a requirement to change every component
+for every release. An unchanged dependency still requires explicit compatibility
+evidence. A newer OTA application without a matching first-install path is a
+candidate, not a complete production release.
+
 ## Current release candidate
 
 The active release definition is
