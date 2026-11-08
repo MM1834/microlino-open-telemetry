@@ -47,6 +47,15 @@ with the normal optional-record freshness window. When absent, the unchanged
 local fixed-range fallback stays neutral. Fixed BLE records are unchanged, so
 older displays ignore this additive characteristic.
 
+The `MOT-DISPLAY-S3-LONG-1.0.4` production release makes the existing
+three-second status-page re-pairing action independent of the AXS15231B touch
+release report. If no compatible OTA is offered, the fixed adapter assignment
+and BLE bond are cleared as soon as the hold threshold is reached. The
+ten-second OTA action remains unchanged when an update is offered. The exact
+2,109,568-byte private OTA artifact has SHA-256
+`38a9b11a64676a9251d685ed5219bef226f5b7f9fa84cc62045f4429d4011458`
+and is initially READY only for `ml-pilot-025` from predecessor `1.0.3`.
+
 ## 1.85-inch touch prototype
 
 The independent PlatformIO environment

@@ -70,11 +70,13 @@ public:
     bool begin(const MotAwsCredentials& credentials, Client& transportClient);
     void loop(const MotAwsRuntime& runtime, bool networkOnline);
     void disconnect();
+    void resetNetworkSession();
     void setMinimalBirth(bool minimal);
     bool resolveEndpointOnLoopTask();
     bool endpointResolutionReady() const;
 
     bool connected();
+    bool serviceMessages();
     bool enabled() const;
     String topic(const char* suffix) const;
 
@@ -102,6 +104,12 @@ public:
     bool publishLastSeenUtc();
     void setMessageCallback(MotAwsMessageCallback callback);
     bool subscribe(const char* suffix, uint8_t qos = 1);
+    bool publishAbsolute(
+        const String& absoluteTopic,
+        const String& payload,
+        bool retained = false
+    );
+    bool subscribeAbsolute(const String& absoluteTopic, uint8_t qos = 1);
 
     const MotAwsCredentials& credentials() const;
     const MotAwsStatus& status() const;

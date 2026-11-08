@@ -4,6 +4,9 @@
 
 struct C6BoardNetworkDisplaySnapshot {
     bool voltageValid;
+    bool voltageStale;
+    bool temperatureValid;
+    bool temperatureStale;
     bool boundsValid;
     bool historyValid;
     bool lowAlarmQualified;
@@ -12,6 +15,7 @@ struct C6BoardNetworkDisplaySnapshot {
     uint16_t minimumCentiV;
     uint16_t maximumCentiV;
     uint16_t sourceAgeSeconds;
+    int16_t temperatureDeciC;
     uint8_t historyCount;
     uint8_t historyCadenceMinutes;
     uint16_t historyCentiV[12];
@@ -19,12 +23,13 @@ struct C6BoardNetworkDisplaySnapshot {
 
 void c6Bm2DiagSetup();
 void c6Bm2DiagLoop();
-bool c6Bm2DiagStartScan();
+bool c6Bm2DiagStartScan(uint32_t durationSeconds = 0);
 void c6Bm2DiagStopScan();
 bool c6Bm2DiagConnect();
 bool c6Bm6DiagConnect();
 void c6Bm2DiagDisconnect();
 bool c6Bm2DiagRequestHistory();
+bool c6Bm6DiagRequestHistory();
 void c6Bm2DiagDumpHistory();
 String c6Bm2DiagStatusJson();
 String c6Bm2PairingJson();

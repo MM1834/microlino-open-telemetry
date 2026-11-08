@@ -77,6 +77,7 @@ String c6GpsMessage()
 
 double c6GpsLatitude() { return gps.latitude(); }
 double c6GpsLongitude() { return gps.longitude(); }
+uint32_t c6GpsLocationAgeMs() { return gps.locationAgeMs(); }
 double c6GpsSpeedKmph() { return gps.speedKmph(); }
 bool c6GpsAltitudeValid() { return gps.altitudeValid(); }
 bool c6GpsAltitudePublishable(bool moving) { return gps.altitudePublishable(moving); }

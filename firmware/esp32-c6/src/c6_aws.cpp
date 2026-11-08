@@ -5,13 +5,16 @@
 #include <time.h>
 
 #include "c6_config.h"
+#include "c6_display_ble.h"
 #include "c6_charge_journal.h"
 #include "c6_bm2_diag.h"
-#include "c6_tyre_pressure_test.h"
+#include "c6_tpms.h"
 #include "c6_gps.h"
 #include "c6_journey_energy.h"
 #include "c6_network.h"
 #include "c6_offline_cache.h"
+#include "c6_range_profile.h"
+#include "c6_remote_ota.h"
 #include "c6_telemetry_cadence.h"
 #include "system/device_id.h"
 #include "system/version.h"
@@ -28,6 +31,7 @@ bool freshLivePublished = false;
 bool successfulPublishSeen = false;
 volatile bool endpointPrepared = false;
 String preparedNetworkIp;
+String activeAwsNetworkIp;
 uint32_t lastSuccessfulPublishMs = 0;
 uint32_t telemetrySequence = 0;
 uint32_t lastCadenceEventGeneration = 0;
@@ -40,11 +44,16 @@ constexpr float ALTITUDE_MIN_MOVING_SPEED_KMH = 1.0f;
 constexpr uint32_t BOARD_NETWORK_CLOUD_INTERVAL_MS = 5UL * 60UL * 1000UL;
 constexpr uint32_t VEHICLE_MODE_DISPLAY_FRESH_MS = 3000;
 constexpr uint32_t VEHICLE_MODE_BMS_FRESH_MS = 10000;
+constexpr uint32_t SOFTWARE_VERSION_PUBLISH_INTERVAL_MS = 24UL * 60UL * 60UL * 1000UL;
 enum class BoardNetworkMode : uint8_t { Unknown, Off, Driving, Charging };
 uint32_t lastBoardNetworkPublishMs = 0;
 BoardNetworkMode lastBoardNetworkMode = BoardNetworkMode::Unknown;
 bool boardNetworkPublished = false;
-#ifdef MOT_DISPLAY_BLE
+uint32_t lastSoftwareVersionPublishMs = 0;
+String lastSoftwareVersionFingerprint;
+uint32_t lastDisplayIdentityPublishMs = 0;
+String lastDisplayIdentityFingerprint;
+#if defined(MOT_DISPLAY_BLE) || defined(MOT_REMOTE_OTA_ENABLED)
 portMUX_TYPE statusSnapshotMux = portMUX_INITIALIZER_UNLOCKED;
 char statusSnapshot[1024] = "starting";
 volatile bool connectedSnapshot = false;
@@ -108,8 +117,25 @@ bool boardNetworkCloudDue()
             BOARD_NETWORK_CLOUD_INTERVAL_MS;
 }
 
+String softwareVersionFingerprint()
+{
+    String value;
+    if (telemetry.vehicleSoftware.vcuValid)
+        value += "vcu=" + String(telemetry.vehicleSoftware.vcuMajor) + "." +
+            String(telemetry.vehicleSoftware.vcuMinor) + "." + String(telemetry.vehicleSoftware.vcuBuild);
+    if (telemetry.vehicleSoftware.ipcValid)
+        value += "|ipc=" + String(telemetry.vehicleSoftware.ipcMajor) + "." +
+            String(telemetry.vehicleSoftware.ipcMinor) + "." + String(telemetry.vehicleSoftware.ipcPatch);
+    if (telemetry.vehicleSoftware.bduValid)
+        value += "|bdu=" + String(telemetry.vehicleSoftware.bduMajor) + "." +
+            String(telemetry.vehicleSoftware.bduMinor) + "." + String(telemetry.vehicleSoftware.bduPatch);
+    return value;
+}
+
 void handleAwsMessage(char *topic, uint8_t *payload, unsigned int length)
 {
+    if (c6RangeProfileHandleAwsMessage(topic, payload, length)) return;
+    if (c6RemoteOtaHandleAwsMessage(client, topic, payload, length)) return;
     c6OfflineCacheHandleAwsMessage(topic, payload, length);
     c6JourneyBackfillHandleAwsMessage(topic, payload, length);
     c6ChargeBackfillHandleAwsMessage(topic, payload, length);
@@ -135,6 +161,22 @@ MotAwsRuntime runtime()
 bool publishTelemetry()
 {
     if (!client.connected()) return false;
+    const C6DisplayIdentitySnapshot displayIdentity = c6DisplayBleIdentitySnapshot();
+    const String currentDisplayIdentityFingerprint = displayIdentity.valid
+        ? String(displayIdentity.target) + "|" + displayIdentity.firmwareVersion
+        : String();
+    const bool displayIdentityDue = displayIdentity.valid &&
+        (lastDisplayIdentityPublishMs == 0 ||
+         currentDisplayIdentityFingerprint != lastDisplayIdentityFingerprint ||
+         static_cast<uint32_t>(millis() - lastDisplayIdentityPublishMs) >=
+            SOFTWARE_VERSION_PUBLISH_INTERVAL_MS);
+    if (displayIdentityDue &&
+        client.publish("system/display_target", displayIdentity.target, true) &&
+        client.publish("system/display_firmware_version",
+                       displayIdentity.firmwareVersion, true)) {
+        lastDisplayIdentityPublishMs = millis();
+        lastDisplayIdentityFingerprint = currentDisplayIdentityFingerprint;
+    }
     JsonDocument document;
     document["version"] = 1;
     document["vehicleId"] = credentials.vehicleId;
@@ -142,13 +184,40 @@ bool publishTelemetry()
     document["sequence"] = ++telemetrySequence;
     document["sampledAt"] = static_cast<uint64_t>(time(nullptr)) * 1000ULL;
     JsonObject values = document["values"].to<JsonObject>();
-#ifdef MOT_TYRE_PRESSURE_SIMULATION
-    values["vehicle/tyre_pressure_front_left"] = C6TyrePressureTest::kPressureKpa[0] / 100.0F;
-    values["vehicle/tyre_pressure_front_right"] = C6TyrePressureTest::kPressureKpa[1] / 100.0F;
-    values["vehicle/tyre_pressure_rear_left"] = C6TyrePressureTest::kPressureKpa[2] / 100.0F;
-    values["vehicle/tyre_pressure_rear_right"] = C6TyrePressureTest::kPressureKpa[3] / 100.0F;
-    values["vehicle/tyre_pressure_alarm"] = C6TyrePressureTest::alarm();
-#endif
+    const String currentSoftwareFingerprint = softwareVersionFingerprint();
+    const bool softwareVersionsIncluded = !currentSoftwareFingerprint.isEmpty() &&
+        (lastSoftwareVersionPublishMs == 0 ||
+         currentSoftwareFingerprint != lastSoftwareVersionFingerprint ||
+         static_cast<uint32_t>(millis() - lastSoftwareVersionPublishMs) >=
+            SOFTWARE_VERSION_PUBLISH_INTERVAL_MS);
+    const C6TpmsSnapshot tyreSource = c6TpmsSnapshot();
+    static constexpr const char *tyreTopics[] = {
+        "vehicle/tyre_pressure_front_left", "vehicle/tyre_pressure_front_right",
+        "vehicle/tyre_pressure_rear_left", "vehicle/tyre_pressure_rear_right",
+    };
+    static constexpr const char *tyreAgeTopics[] = {
+        "vehicle/tyre_pressure_front_left_age_s", "vehicle/tyre_pressure_front_right_age_s",
+        "vehicle/tyre_pressure_rear_left_age_s", "vehicle/tyre_pressure_rear_right_age_s",
+    };
+    static constexpr const char *tyreStaleTopics[] = {
+        "vehicle/tyre_pressure_front_left_stale", "vehicle/tyre_pressure_front_right_stale",
+        "vehicle/tyre_pressure_rear_left_stale", "vehicle/tyre_pressure_rear_right_stale",
+    };
+    static constexpr const char *tyreValidTopics[] = {
+        "vehicle/tyre_pressure_front_left_valid", "vehicle/tyre_pressure_front_right_valid",
+        "vehicle/tyre_pressure_rear_left_valid", "vehicle/tyre_pressure_rear_right_valid",
+    };
+    bool tyreValueIncluded = false;
+    for (size_t index = 0; index < 4; ++index) {
+        values[tyreValidTopics[index]] = tyreSource.wheels[index].valid;
+        if (!tyreSource.wheels[index].valid) continue;
+        values[tyreTopics[index]] = tyreSource.wheels[index].pressureKpa / 100.0F;
+        values[tyreAgeTopics[index]] = tyreSource.wheels[index].sourceAgeSeconds;
+        values[tyreStaleTopics[index]] = tyreSource.wheels[index].stale;
+        tyreValueIncluded = true;
+    }
+    values["vehicle/tyre_pressure_alarm"] =
+        tyreValueIncluded && tyreSource.lowPressureAlarm;
     const C6BoardNetworkDisplaySnapshot boardNetwork = c6Bm2DiagDisplaySnapshot();
     const BoardNetworkMode currentBoardNetworkMode = boardNetworkMode();
     const bool boardNetworkDue = !boardNetworkPublished ||
@@ -156,13 +225,25 @@ bool publishTelemetry()
         static_cast<uint32_t>(millis() - lastBoardNetworkPublishMs) >=
             BOARD_NETWORK_CLOUD_INTERVAL_MS;
     const bool boardNetworkIncluded = boardNetworkDue && boardNetwork.voltageValid &&
-        boardNetwork.sourceAgeSeconds <= 300U;
+        boardNetwork.sourceAgeSeconds <= 3600U;
+    values["system/supply_voltage_valid"] = boardNetwork.voltageValid;
+    values["system/supply_temperature_valid"] = boardNetwork.temperatureValid;
     if (boardNetworkIncluded) {
         values["system/supply_voltage"] = boardNetwork.voltageCentiV / 100.0f;
         values["system/supply_voltage_source"] = "bm2_ble";
         values["system/supply_voltage_source_age_s"] = boardNetwork.sourceAgeSeconds;
-        values["system/supply_undervoltage"] = boardNetwork.lowAlarmQualified;
-        values["system/supply_overvoltage"] = boardNetwork.highAlarmQualified;
+        values["system/supply_voltage_stale"] = boardNetwork.voltageStale;
+        values["system/supply_undervoltage"] =
+            !boardNetwork.voltageStale && boardNetwork.lowAlarmQualified;
+        values["system/supply_overvoltage"] =
+            !boardNetwork.voltageStale && boardNetwork.highAlarmQualified;
+    }
+    if (boardNetworkDue && boardNetwork.temperatureValid &&
+        boardNetwork.sourceAgeSeconds <= 3600U) {
+        values["system/supply_temperature_c"] = boardNetwork.temperatureDeciC / 10.0f;
+        values["system/supply_temperature_source"] = "bm6_ble";
+        values["system/supply_temperature_source_age_s"] = boardNetwork.sourceAgeSeconds;
+        values["system/supply_temperature_stale"] = boardNetwork.temperatureStale;
     }
     const bool freshBmsCurrent = telemetry.bms.packCurrentValid &&
         millis() - telemetry.bms.packCurrentLastUpdateMs <= 10000;
@@ -181,6 +262,8 @@ bool publishTelemetry()
     if (telemetry.access.doorOpenValid)
         values["access/door_open"] = telemetry.access.doorOpen;
     const bool journeyIncluded = c6JourneyEnergyAddToEnvelope(values);
+    if (telemetry.display.valid && isfinite(telemetry.display.tripKm))
+        values["display/trip_km"] = roundf(telemetry.display.tripKm * 10.0f) / 10.0f;
     if (freshBmsCurrent && freshBmsStatus) {
         values["charging/is_charging"] = telemetryIsCharging();
         values["charging/plugged"] = telemetry.bms.plugged;
@@ -214,13 +297,13 @@ bool publishTelemetry()
         values["bms/cell_max_mv"] = telemetry.bms.maxCellVoltageMv;
         values["bms/cell_delta_mv"] = telemetry.bms.cellVoltageDeltaMv;
     }
-    if (telemetry.vehicleSoftware.vcuValid)
+    if (softwareVersionsIncluded && telemetry.vehicleSoftware.vcuValid)
         values["vehicle/vcu_software_version"] = String(telemetry.vehicleSoftware.vcuMajor) + "." +
             String(telemetry.vehicleSoftware.vcuMinor) + "." + String(telemetry.vehicleSoftware.vcuBuild);
-    if (telemetry.vehicleSoftware.ipcValid)
+    if (softwareVersionsIncluded && telemetry.vehicleSoftware.ipcValid)
         values["vehicle/ipc_software_version"] = String(telemetry.vehicleSoftware.ipcMajor) + "." +
             String(telemetry.vehicleSoftware.ipcMinor) + "." + String(telemetry.vehicleSoftware.ipcPatch);
-    if (telemetry.vehicleSoftware.bduValid)
+    if (softwareVersionsIncluded && telemetry.vehicleSoftware.bduValid)
         values["vehicle/bdu_software_version"] = String(telemetry.vehicleSoftware.bduMajor) + "." +
             String(telemetry.vehicleSoftware.bduMinor) + "." + String(telemetry.vehicleSoftware.bduPatch);
     if (c6GpsValid()) {
@@ -245,6 +328,10 @@ bool publishTelemetry()
             boardNetworkPublished = true;
             lastBoardNetworkPublishMs = millis();
             lastBoardNetworkMode = currentBoardNetworkMode;
+        }
+        if (softwareVersionsIncluded) {
+            lastSoftwareVersionPublishMs = millis();
+            lastSoftwareVersionFingerprint = currentSoftwareFingerprint;
         }
     }
     return published;
@@ -275,7 +362,7 @@ String buildAwsStatus()
 
 void refreshStatusSnapshot()
 {
-#ifdef MOT_DISPLAY_BLE
+#if defined(MOT_DISPLAY_BLE) || defined(MOT_REMOTE_OTA_ENABLED)
     const String value = buildAwsStatus();
     const bool connected = client.connected();
     const bool recentlyHealthy = successfulPublishSeen &&
@@ -322,12 +409,15 @@ void c6AwsSetup()
         return;
     }
     client.begin(credentials);
-#ifdef MOT_DISPLAY_BLE
+#if defined(MOT_DISPLAY_BLE) || defined(MOT_REMOTE_OTA_ENABLED)
     // Keep the first connection's retained identity set compact as well. The
-    // local display must remain responsive even on a marginal hotspot.
+    // local display and remote-OTA status path must remain responsive even on
+    // a marginal hotspot.
     client.setMinimalBirth(true);
 #endif
     client.setMessageCallback(handleAwsMessage);
+    c6RangeProfileSetup(credentials.vehicleId, client.topic("range/profile/v1"));
+    c6RemoteOtaSetup(credentials.thingName);
     Serial.printf("AWS IoT: configured thing=%s vehicle=%s\n",
                   credentials.thingName.c_str(), credentials.vehicleId.c_str());
     refreshStatusSnapshot();
@@ -340,7 +430,25 @@ void c6AwsLoop()
         refreshStatusSnapshot();
         return;
     }
-    client.loop(runtime(), c6NetworkTransportReady() && endpointPrepared);
+    const bool networkReady = c6NetworkTransportReady() && endpointPrepared;
+    const String networkIp = networkReady ? c6NetworkIp() : String();
+    if (networkReady && !networkIp.isEmpty() && networkIp != activeAwsNetworkIp) {
+        const String previousIp = activeAwsNetworkIp;
+        client.resetNetworkSession();
+        activeAwsNetworkIp = networkIp;
+        connectedObservedSinceMs = 0;
+        freshLivePublished = false;
+        Serial.printf(
+            "AWS IoT: network path changed %s -> %s; TLS and retry reset\n",
+            previousIp.isEmpty() ? "none" : previousIp.c_str(), networkIp.c_str());
+    }
+    client.loop(runtime(), networkReady);
+    const bool otaPriorityBefore = c6RemoteOtaPriorityPending();
+    c6RemoteOtaLoop(client, client.connected());
+    if (otaPriorityBefore || c6RemoteOtaPriorityPending()) {
+        refreshStatusSnapshot();
+        return;
+    }
     if (client.connected()) {
         if (!connectedObservedSinceMs) connectedObservedSinceMs = millis();
         const String activeIp = c6NetworkIp();
@@ -373,6 +481,7 @@ void c6AwsLoop()
     c6OfflineCacheLoop(client, client.connected(), freshLivePublished);
     c6JourneyBackfillLoop(client, client.connected(), freshLivePublished);
     c6ChargeBackfillLoop(client, client.connected(), freshLivePublished);
+    c6RangeProfileLoop(client, client.connected());
     refreshStatusSnapshot();
 }
 
@@ -397,7 +506,7 @@ void c6AwsDisconnect() { client.disconnect(); refreshStatusSnapshot(); }
 
 String c6AwsStatus()
 {
-#ifdef MOT_DISPLAY_BLE
+#if defined(MOT_DISPLAY_BLE) || defined(MOT_REMOTE_OTA_ENABLED)
     char value[sizeof(statusSnapshot)] = {};
     portENTER_CRITICAL(&statusSnapshotMux);
     strlcpy(value, statusSnapshot, sizeof(value));
@@ -409,7 +518,7 @@ String c6AwsStatus()
 }
 bool c6AwsConnected()
 {
-#ifdef MOT_DISPLAY_BLE
+#if defined(MOT_DISPLAY_BLE) || defined(MOT_REMOTE_OTA_ENABLED)
     return connectedSnapshot;
 #else
     return client.connected();
@@ -417,7 +526,7 @@ bool c6AwsConnected()
 }
 bool c6AwsRecentlyHealthy()
 {
-#ifdef MOT_DISPLAY_BLE
+#if defined(MOT_DISPLAY_BLE) || defined(MOT_REMOTE_OTA_ENABLED)
     return recentlyHealthySnapshot;
 #else
     return successfulPublishSeen &&
@@ -426,7 +535,7 @@ bool c6AwsRecentlyHealthy()
 }
 bool c6AwsAllowsAbrp()
 {
-#ifdef MOT_DISPLAY_BLE
+#if defined(MOT_DISPLAY_BLE) || defined(MOT_REMOTE_OTA_ENABLED)
     return allowsAbrpSnapshot;
 #else
     return !c6Config.motCloudEnabled || !client.enabled() || client.connected();
@@ -434,7 +543,7 @@ bool c6AwsAllowsAbrp()
 }
 bool c6AwsReadyForTlsPause()
 {
-#ifdef MOT_DISPLAY_BLE
+#if defined(MOT_DISPLAY_BLE) || defined(MOT_REMOTE_OTA_ENABLED)
     return readyForTlsPauseSnapshot;
 #else
     if (!c6Config.motCloudEnabled || !client.enabled()) return true;

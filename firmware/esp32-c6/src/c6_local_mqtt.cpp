@@ -16,7 +16,7 @@
 #include "c6_config.h"
 #include "c6_aws.h"
 #include "c6_bm2_diag.h"
-#include "c6_tyre_pressure_test.h"
+#include "c6_tpms.h"
 #include "c6_gps.h"
 #include "c6_network.h"
 #include "c6_telemetry_cadence.h"
@@ -37,6 +37,9 @@ constexpr uint32_t MAX_RECONNECT_MS = 300000;
 constexpr uint32_t EXCLUSIVE_TLS_HANDOFF_MS = 1000;
 constexpr uint32_t ALTITUDE_DISPLAY_MAX_AGE_MS = 3000;
 constexpr float ALTITUDE_MIN_MOVING_SPEED_KMH = 1.0f;
+constexpr uint32_t SOFTWARE_VERSION_PUBLISH_INTERVAL_MS = 24UL * 60UL * 60UL * 1000UL;
+uint32_t lastSoftwareVersionPublishMs = 0;
+String lastSoftwareVersionFingerprint;
 #ifdef MOT_DATA_ANALYSIS_BUILD
 constexpr char COUNTER_PREFERENCES_NAMESPACE[] = "mot-mqttstat";
 constexpr char COUNTER_SNAPSHOT_KEY[] = "counters";
@@ -60,6 +63,21 @@ bool altitudePublishable()
     const bool moving = displayFresh && isfinite(telemetry.display.speedKmh) &&
         telemetry.display.speedKmh > ALTITUDE_MIN_MOVING_SPEED_KMH;
     return c6GpsAltitudePublishable(moving);
+}
+
+String softwareVersionFingerprint()
+{
+    String value;
+    if (telemetry.vehicleSoftware.vcuValid)
+        value += "vcu=" + String(telemetry.vehicleSoftware.vcuMajor) + "." +
+            String(telemetry.vehicleSoftware.vcuMinor) + "." + String(telemetry.vehicleSoftware.vcuBuild);
+    if (telemetry.vehicleSoftware.ipcValid)
+        value += "|ipc=" + String(telemetry.vehicleSoftware.ipcMajor) + "." +
+            String(telemetry.vehicleSoftware.ipcMinor) + "." + String(telemetry.vehicleSoftware.ipcPatch);
+    if (telemetry.vehicleSoftware.bduValid)
+        value += "|bdu=" + String(telemetry.vehicleSoftware.bduMajor) + "." +
+            String(telemetry.vehicleSoftware.bduMinor) + "." + String(telemetry.vehicleSoftware.bduPatch);
+    return value;
 }
 
 ResolvedNetworkClientSecure secureClient;
@@ -353,7 +371,7 @@ bool clearLegacyRetainedTelemetry()
 {
     static const char *suffixes[] = {
         "display/soc", "display/speed_kmh", "display/odometer_km",
-        "display/estimated_range_km", "access/central_lock_valid",
+        "display/estimated_range_km", "display/trip_km", "access/central_lock_valid",
         "access/central_locked", "access/door_open", "charging/is_charging",
         "charging/plugged", "charging/power_display", "charging/power_signed",
         "bms/pack_voltage", "bms/status_byte", "bms/soc_internal",
@@ -397,26 +415,66 @@ bool publishTelemetry()
     document["sequence"] = ++telemetrySequence;
     document["sampledAt"] = static_cast<uint64_t>(time(nullptr)) * 1000ULL;
     JsonObject values = document["values"].to<JsonObject>();
-#ifdef MOT_TYRE_PRESSURE_SIMULATION
-    values["vehicle/tyre_pressure_front_left"] = C6TyrePressureTest::kPressureKpa[0] / 100.0F;
-    values["vehicle/tyre_pressure_front_right"] = C6TyrePressureTest::kPressureKpa[1] / 100.0F;
-    values["vehicle/tyre_pressure_rear_left"] = C6TyrePressureTest::kPressureKpa[2] / 100.0F;
-    values["vehicle/tyre_pressure_rear_right"] = C6TyrePressureTest::kPressureKpa[3] / 100.0F;
-    values["vehicle/tyre_pressure_alarm"] = C6TyrePressureTest::alarm();
-#endif
+    const String currentSoftwareFingerprint = softwareVersionFingerprint();
+    const bool softwareVersionsIncluded = !currentSoftwareFingerprint.isEmpty() &&
+        (lastSoftwareVersionPublishMs == 0 ||
+         currentSoftwareFingerprint != lastSoftwareVersionFingerprint ||
+         static_cast<uint32_t>(millis() - lastSoftwareVersionPublishMs) >=
+            SOFTWARE_VERSION_PUBLISH_INTERVAL_MS);
+    const C6TpmsSnapshot tyreSource = c6TpmsSnapshot();
+    static constexpr const char *tyreTopics[] = {
+        "vehicle/tyre_pressure_front_left", "vehicle/tyre_pressure_front_right",
+        "vehicle/tyre_pressure_rear_left", "vehicle/tyre_pressure_rear_right",
+    };
+    static constexpr const char *tyreAgeTopics[] = {
+        "vehicle/tyre_pressure_front_left_age_s", "vehicle/tyre_pressure_front_right_age_s",
+        "vehicle/tyre_pressure_rear_left_age_s", "vehicle/tyre_pressure_rear_right_age_s",
+    };
+    static constexpr const char *tyreStaleTopics[] = {
+        "vehicle/tyre_pressure_front_left_stale", "vehicle/tyre_pressure_front_right_stale",
+        "vehicle/tyre_pressure_rear_left_stale", "vehicle/tyre_pressure_rear_right_stale",
+    };
+    static constexpr const char *tyreValidTopics[] = {
+        "vehicle/tyre_pressure_front_left_valid", "vehicle/tyre_pressure_front_right_valid",
+        "vehicle/tyre_pressure_rear_left_valid", "vehicle/tyre_pressure_rear_right_valid",
+    };
+    bool tyreValueIncluded = false;
+    for (size_t index = 0; index < 4; ++index) {
+        values[tyreValidTopics[index]] = tyreSource.wheels[index].valid;
+        if (!tyreSource.wheels[index].valid) continue;
+        values[tyreTopics[index]] = tyreSource.wheels[index].pressureKpa / 100.0F;
+        values[tyreAgeTopics[index]] = tyreSource.wheels[index].sourceAgeSeconds;
+        values[tyreStaleTopics[index]] = tyreSource.wheels[index].stale;
+        tyreValueIncluded = true;
+    }
+    values["vehicle/tyre_pressure_alarm"] =
+        tyreValueIncluded && tyreSource.lowPressureAlarm;
     const C6BoardNetworkDisplaySnapshot boardNetwork = c6Bm2DiagDisplaySnapshot();
-    if (boardNetwork.voltageValid && boardNetwork.sourceAgeSeconds <= 300U) {
+    values["system/supply_voltage_valid"] = boardNetwork.voltageValid;
+    values["system/supply_temperature_valid"] = boardNetwork.temperatureValid;
+    if (boardNetwork.voltageValid && boardNetwork.sourceAgeSeconds <= 3600U) {
         values["system/supply_voltage"] = boardNetwork.voltageCentiV / 100.0f;
-        values["system/supply_undervoltage"] = boardNetwork.lowAlarmQualified;
-        values["system/supply_overvoltage"] = boardNetwork.highAlarmQualified;
+        values["system/supply_voltage_stale"] = boardNetwork.voltageStale;
+        values["system/supply_undervoltage"] =
+            !boardNetwork.voltageStale && boardNetwork.lowAlarmQualified;
+        values["system/supply_overvoltage"] =
+            !boardNetwork.voltageStale && boardNetwork.highAlarmQualified;
         values["system/supply_voltage_source"] = "bm2_ble";
         values["system/supply_voltage_source_age_s"] = boardNetwork.sourceAgeSeconds;
+    }
+    if (boardNetwork.temperatureValid && boardNetwork.sourceAgeSeconds <= 3600U) {
+        values["system/supply_temperature_c"] = boardNetwork.temperatureDeciC / 10.0f;
+        values["system/supply_temperature_source"] = "bm6_ble";
+        values["system/supply_temperature_source_age_s"] = boardNetwork.sourceAgeSeconds;
+        values["system/supply_temperature_stale"] = boardNetwork.temperatureStale;
     }
     if (telemetry.display.valid) {
         values["display/soc"] = roundf(telemetry.display.soc * 10.0f) / 10.0f;
         values["display/speed_kmh"] = roundf(telemetry.display.speedKmh * 10.0f) / 10.0f;
         values["display/odometer_km"] = roundf(telemetry.display.odometerKm * 10.0f) / 10.0f;
         values["display/estimated_range_km"] = telemetry.display.estimatedRangeKm;
+        if (isfinite(telemetry.display.tripKm))
+            values["display/trip_km"] = roundf(telemetry.display.tripKm * 10.0f) / 10.0f;
     }
     values["access/central_lock_valid"] = telemetry.access.centralLockValid;
     if (telemetry.access.centralLockValid)
@@ -462,13 +520,13 @@ bool publishTelemetry()
         values["bms/cell_max_mv"] = telemetry.bms.maxCellVoltageMv;
         values["bms/cell_delta_mv"] = telemetry.bms.cellVoltageDeltaMv;
     }
-    if (telemetry.vehicleSoftware.vcuValid)
+    if (softwareVersionsIncluded && telemetry.vehicleSoftware.vcuValid)
         values["vehicle/vcu_software_version"] = String(telemetry.vehicleSoftware.vcuMajor) + "." +
             String(telemetry.vehicleSoftware.vcuMinor) + "." + String(telemetry.vehicleSoftware.vcuBuild);
-    if (telemetry.vehicleSoftware.ipcValid)
+    if (softwareVersionsIncluded && telemetry.vehicleSoftware.ipcValid)
         values["vehicle/ipc_software_version"] = String(telemetry.vehicleSoftware.ipcMajor) + "." +
             String(telemetry.vehicleSoftware.ipcMinor) + "." + String(telemetry.vehicleSoftware.ipcPatch);
-    if (telemetry.vehicleSoftware.bduValid)
+    if (softwareVersionsIncluded && telemetry.vehicleSoftware.bduValid)
         values["vehicle/bdu_software_version"] = String(telemetry.vehicleSoftware.bduMajor) + "." +
             String(telemetry.vehicleSoftware.bduMinor) + "." + String(telemetry.vehicleSoftware.bduPatch);
     if (c6Config.localMqttLocationEnabled && c6GpsValid()) {
@@ -489,7 +547,12 @@ bool publishTelemetry()
     payload.reserve(2048);
     serializeJson(document, payload);
     if (payload.length() > 4096) return false;
-    return publish("telemetry/state/v1", payload);
+    const bool published = publish("telemetry/state/v1", payload);
+    if (published && softwareVersionsIncluded) {
+        lastSoftwareVersionPublishMs = millis();
+        lastSoftwareVersionFingerprint = currentSoftwareFingerprint;
+    }
+    return published;
 }
 
 void connect()

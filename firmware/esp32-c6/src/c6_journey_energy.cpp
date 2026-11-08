@@ -79,6 +79,8 @@ struct JourneyEnergyState {
     uint16_t regenPeakW = 0;
     int64_t startedAtMs = 0;
     uint32_t startedAtUptimeMs = 0;
+    uint32_t lastMovingAtUptimeMs = 0;
+    uint32_t resumedDurationSeconds = 0;
     int64_t lastMovingAtMs = 0;
     float startOdometerKm = NAN;
     float endOdometerKm = NAN;
@@ -156,6 +158,15 @@ bool currentUtcMs(int64_t &value)
     return true;
 }
 
+uint32_t currentJourneyDurationSeconds(bool finalized)
+{
+    if (state.startedAtUptimeMs == 0) return state.resumedDurationSeconds;
+    const uint32_t endpoint = finalized && state.lastMovingAtUptimeMs != 0
+        ? state.lastMovingAtUptimeMs : millis();
+    return state.resumedDurationSeconds +
+        static_cast<uint32_t>(endpoint - state.startedAtUptimeMs) / 1000U;
+}
+
 JourneyRecord snapshot(bool finalized, uint8_t reason = 0)
 {
     JourneyRecord record{};
@@ -175,8 +186,7 @@ JourneyRecord snapshot(bool finalized, uint8_t reason = 0)
     record.endOdometerKm = state.endOdometerKm;
     record.startSoc = state.startSoc;
     record.endSoc = state.endSoc;
-    record.durationSeconds = finalized && record.endedAtMs >= state.startedAtMs
-        ? static_cast<uint32_t>((record.endedAtMs - state.startedAtMs) / 1000) : 0;
+    record.durationSeconds = currentJourneyDurationSeconds(finalized);
     record.energyDrawnWh = max(0L, drawnWh());
     record.energyRegenWh = max(0L, regenWh());
     record.regenPeakW = state.regenPeakW;
@@ -287,6 +297,8 @@ void startJourney(uint32_t nowMs)
     state.lastCheckpointMs = 0;
     currentUtcMs(state.startedAtMs);
     state.startedAtUptimeMs = nowMs;
+    state.lastMovingAtUptimeMs = nowMs;
+    state.resumedDurationSeconds = 0;
     state.lastMovingAtMs = state.startedAtMs;
     state.startOdometerKm = telemetry.display.odometerKm;
     state.endOdometerKm = telemetry.display.odometerKm;
@@ -345,6 +357,10 @@ void c6JourneyEnergySetup()
             state.active = true;
             state.hadConnectivityGap = true;
             state.startedAtMs = record.startedAtMs;
+            state.startedAtUptimeMs = millis();
+            if (state.startedAtUptimeMs == 0) state.startedAtUptimeMs = 1;
+            state.lastMovingAtUptimeMs = state.startedAtUptimeMs;
+            state.resumedDurationSeconds = record.durationSeconds;
             state.lastMovingAtMs = record.lastMovingAtMs;
             state.startOdometerKm = record.startOdometerKm;
             state.endOdometerKm = record.endOdometerKm;
@@ -390,6 +406,7 @@ void c6JourneyEnergyLoop()
     if (state.active && movingNow) {
         int64_t movingAtMs = 0;
         if (currentUtcMs(movingAtMs)) state.lastMovingAtMs = movingAtMs;
+        state.lastMovingAtUptimeMs = nowMs;
     }
 
     if (state.active && !state.sealed && movingNow &&
@@ -653,7 +670,7 @@ C6JourneyDisplaySnapshot c6JourneyDisplaySnapshot()
         }
     }
     if (state.startedAtUptimeMs != 0)
-        out.durationSeconds = static_cast<uint32_t>((millis() - state.startedAtUptimeMs) / 1000U);
+        out.durationSeconds = currentJourneyDurationSeconds(false);
     else {
         int64_t nowMs = 0;
         if (currentUtcMs(nowMs) && state.startedAtMs > 0 && nowMs >= state.startedAtMs)

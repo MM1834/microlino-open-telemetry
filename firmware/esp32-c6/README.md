@@ -16,6 +16,8 @@ Current implemented slice:
 - shared optional-GPS detection and NMEA fix-state handling;
 - bounded in-memory drive capture with on-demand summaries for known CAN IDs;
 - WiFi station configuration and optional runtime per-device AWS IoT publication;
+- optional vehicle-scoped learned-range profile received from AWS, validated and
+  persisted adapter-side, then exposed to MOT Display as an additive BLE record;
 - N16-only journey-energy accumulator with 60-second durable checkpoints and a
   separate acknowledged completed-journey replay journal under the existing
   offline-cache setting;
@@ -40,7 +42,10 @@ pio run -e xiao-esp32c6
 ```
 
 The canonical `nanoesp32c6-n16` production environment includes the bounded
-local-display BLE GATT service. It
+local-display BLE GATT service and the passive, assignment-gated TPMS receiver
+for the qualified `0x00AC` and `0x0100` BLE advertisement families. No sensor is
+selected automatically: an unprovisioned adapter performs no normal TPMS
+acquisition and publishes no tyre value. It
 publishes one versioned, CRC-protected 16-byte notification at no more than 5 Hz
 and exposes no write characteristic. BLE remains disabled on XIAO. The former
 `nanoesp32c6-n16-display-ble` environment remains as a configuration compatibility
@@ -50,6 +55,24 @@ firmware identity. Build the release artifact only with the canonical name:
 ```sh
 pio run -e nanoesp32c6-n16
 ```
+
+The same canonical N16 environment includes the assignment-gated BM2/BM6
+board-battery receiver. BM6 uses its captured read-only FFF3/FFF4 protocol,
+reports voltage, temperature and charge percentage, and exposes a bounded
+1,438-record history at a 30-minute cadence (approximately 30 days). Runtime
+history is normalized to oldest-to-newest order and enters the existing generic
+board-network snapshot with its protocol and cadence retained in local status.
+The stable cloud/local-MQTT compatibility source remains `bm2_ble`, meaning an
+assigned external BM2/BM6-family BLE monitor; BM2 two-minute AWS backfill is a
+separate capability and is not inferred for BM6.
+
+The learned-range candidate subscribes only to
+`mot/<vehicleId>/range/profile/v1`. It rejects another vehicle, unsupported
+version, stale revision, invalid bounds or expiry and keeps only the last valid
+profile in the `mot-range` NVS namespace. Current range is always recomputed on
+the adapter from live SOC. Displays receive a short-lived result and do not own
+or persist the profile. If no valid profile exists, the established local range
+field remains the compatibility fallback.
 
 Both canonical environments always include AWS IoT and LittleFS. MOT Cloud is
 enabled by default but can be disabled independently in the authenticated local

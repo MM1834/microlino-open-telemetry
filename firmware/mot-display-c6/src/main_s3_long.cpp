@@ -88,6 +88,7 @@ lv_obj_t *funPhotoImage = nullptr;
 lv_obj_t *speedWarningFrame = nullptr;
 lv_obj_t *menuScroller = nullptr;
 lv_obj_t *homeDrivePanel = nullptr;
+lv_obj_t *homeSpeedPanel = nullptr;
 lv_obj_t *homeDriveRangeValue = nullptr;
 lv_obj_t *homeDriveRangeTarget = nullptr;
 lv_obj_t *homeDriveAltitude = nullptr;
@@ -96,6 +97,7 @@ lv_obj_t *homeDriveEfficiency = nullptr;
 lv_obj_t *homeDriveHint = nullptr;
 lv_obj_t *menuCaptionLabels[8]{};
 lv_obj_t *speedChoices[6]{};
+lv_obj_t *homeSpeedChoices[6]{};
 lv_obj_t *settingValues[4]{};
 lv_image_dsc_t motVectorDescriptor{};
 lv_image_dsc_t microlinoPhotoDescriptor{};
@@ -108,6 +110,8 @@ bool homeMenuVisible = true;
 uint8_t detailSubpage = 0;
 uint8_t speedLimitValue = 0;
 bool speedWarningMuted = false;
+bool speedWarningActive = false;
+bool speedWarningCycleMuted = false;
 uint8_t presentationLanguage = MotDisplayBle::kLanguageGerman;
 uint8_t presentationUnits = MotDisplayBle::kUnitsMetric;
 bool presentationConfigDirty = false;
@@ -125,10 +129,12 @@ bool rawTouchMoved = false;
 uint16_t rawTouchStartX = 0;
 uint16_t rawTouchStartY = 0;
 uint32_t pressedAt = 0;
+uint32_t gestureStartedAt = 0;
 uint16_t pressedX = 0;
 uint16_t pressedY = 0;
 bool wasPressed = false;
 bool statusHoldHandled = false;
+bool statusPairingHoldEvaluated = false;
 bool touchPressed = false;
 uint16_t touchX = 0;
 uint16_t touchY = 0;
@@ -310,6 +316,17 @@ const char *pageName(Page page) {
 void showHomeMenu(bool visible) {
   homeMenuVisible = visible;
   if (!menuScroller || !homeDrivePanel) return;
+  if (homeSpeedPanel) {
+    if (speedWarningActive && currentPage == Page::Home)
+      lv_obj_remove_flag(homeSpeedPanel, LV_OBJ_FLAG_HIDDEN);
+    else
+      lv_obj_add_flag(homeSpeedPanel, LV_OBJ_FLAG_HIDDEN);
+  }
+  if (speedWarningActive && currentPage == Page::Home) {
+    lv_obj_add_flag(menuScroller, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(homeDrivePanel, LV_OBJ_FLAG_HIDDEN);
+    return;
+  }
   if (visible) {
     lv_obj_remove_flag(menuScroller, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(homeDrivePanel, LV_OBJ_FLAG_HIDDEN);
@@ -318,6 +335,13 @@ void showHomeMenu(bool visible) {
     lv_obj_add_flag(menuScroller, LV_OBJ_FLAG_HIDDEN);
     lv_obj_remove_flag(homeDrivePanel, LV_OBJ_FLAG_HIDDEN);
   }
+}
+
+void setSpeedWarningActive(bool active) {
+  if (speedWarningActive == active) return;
+  speedWarningActive = active;
+  if (!active) speedWarningCycleMuted = false;
+  if (currentPage == Page::Home) showHomeMenu(homeMenuVisible);
 }
 
 void showEmergencyWidgets(bool visible) {
@@ -407,7 +431,15 @@ void speedChoiceEvent(lv_event_t *event) {
   preferences.putUChar("speedLimit", speedLimitValue);
   preferences.putBool("speedMute", speedWarningMuted);
   overspeedSinceMs = 0;
+  speedWarningActive = false;
+  speedWarningCycleMuted = false;
   showPage(Page::Home);
+}
+
+void liveSpeedWarningEvent(lv_event_t *) {
+  if (!speedWarningActive || millis() - gestureStartedAt >= 1000U) return;
+  speedWarningCycleMuted = true;
+  lastInteractionMs = millis();
 }
 
 void updateLocalizedUi();
@@ -499,6 +531,8 @@ void buildUi() {
   lv_obj_set_style_bg_opa(live, LV_OPA_COVER, 0);
   lv_obj_set_style_border_width(live, 0, 0);
   lv_obj_clear_flag(live, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_add_flag(live, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(live, liveSpeedWarningEvent, LV_EVENT_CLICKED, nullptr);
   speedWarningFrame = lv_obj_create(live);
   lv_obj_remove_style_all(speedWarningFrame);
   lv_obj_set_pos(speedWarningFrame, 2, 2);
@@ -584,6 +618,33 @@ void buildUi() {
         textFor("Tippen: MENU", "Tap: menu", "Toucher: menu", "Tocca: menu"),
         &lv_font_montserrat_14, kMuted, LV_ALIGN_BOTTOM_RIGHT, -16, -10);
   lv_obj_add_flag(homeDrivePanel, LV_OBJ_FLAG_HIDDEN);
+
+  homeSpeedPanel = lv_obj_create(home);
+  lv_obj_remove_style_all(homeSpeedPanel);
+  lv_obj_set_pos(homeSpeedPanel, 278, 0);
+  lv_obj_set_size(homeSpeedPanel, 362, 180);
+  lv_obj_set_style_bg_color(homeSpeedPanel, lv_color_hex(kBackground), 0);
+  lv_obj_set_style_bg_opa(homeSpeedPanel, LV_OPA_COVER, 0);
+  label(homeSpeedPanel, "TEMPOLIMIT", &lv_font_montserrat_16, kOrange,
+        LV_ALIGN_TOP_MID, 0, 4);
+  const uint8_t homeSpeedValues[] = {30, 50, 60, 80, 0, 255};
+  const char *homeSpeedTexts[] = {"30", "50", "60", "80", "AUS", "MUTE"};
+  for (uint8_t i = 0; i < 6; ++i) {
+    lv_obj_t *choice = lv_button_create(homeSpeedPanel);
+    homeSpeedChoices[i] = choice;
+    lv_obj_set_pos(choice, 8 + (i % 3) * 118, 26 + (i / 3) * 74);
+    lv_obj_set_size(choice, 108, 64);
+    lv_obj_set_style_radius(choice, 12, 0);
+    lv_obj_set_style_bg_color(choice, lv_color_hex(kPanel), 0);
+    lv_obj_set_style_border_color(choice, lv_color_hex(kMuted), 0);
+    lv_obj_set_style_border_width(choice, 1, 0);
+    lv_obj_add_event_cb(choice, speedChoiceEvent, LV_EVENT_CLICKED,
+                        reinterpret_cast<void *>(
+                            static_cast<uintptr_t>(homeSpeedValues[i])));
+    label(choice, homeSpeedTexts[i], &lv_font_montserrat_20, kText,
+          LV_ALIGN_CENTER, 0, 0);
+  }
+  lv_obj_add_flag(homeSpeedPanel, LV_OBJ_FLAG_HIDDEN);
 
   detail = lv_obj_create(nullptr);
   styleScreen(detail);
@@ -776,6 +837,7 @@ void updateHome() {
     lv_label_set_text(speedUnitLabel, "%");
     lv_obj_add_flag(speedWarningFrame, LV_OBJ_FLAG_HIDDEN);
     overspeedSinceMs = 0;
+    setSpeedWarningActive(false);
     lv_bar_set_mode(efficiencyBar, LV_BAR_MODE_NORMAL);
     lv_bar_set_range(efficiencyBar, 0, 100);
     lv_bar_set_value(efficiencyBar, socValid ? telemetry.socPercent : 0, LV_ANIM_ON);
@@ -809,15 +871,20 @@ void updateHome() {
     const float tolerance = speedLimitValue == 30 ? 2.0F : 3.0F;
     if (speedLimitValue && speed > speedLimitValue + tolerance) {
       if (!overspeedSinceMs) overspeedSinceMs = millis();
-      if (millis() - overspeedSinceMs >= 1500U && ((millis() / 350U) & 1U) == 0)
+      const bool active = millis() - overspeedSinceMs >= 1500U;
+      setSpeedWarningActive(active);
+      if (active && ((millis() / 350U) & 1U) == 0)
         lv_obj_remove_flag(speedWarningFrame, LV_OBJ_FLAG_HIDDEN);
-      else lv_obj_add_flag(speedWarningFrame, LV_OBJ_FLAG_HIDDEN);
+      else
+        lv_obj_add_flag(speedWarningFrame, LV_OBJ_FLAG_HIDDEN);
     } else {
       overspeedSinceMs = 0;
+      setSpeedWarningActive(false);
       lv_obj_add_flag(speedWarningFrame, LV_OBJ_FLAG_HIDDEN);
     }
   } else if (!charging) {
     lv_label_set_text(speedLabel, "--");
+    setSpeedWarningActive(false);
     lv_obj_add_flag(speedWarningFrame, LV_OBJ_FLAG_HIDDEN);
   }
   if (hasTelemetry && (telemetry.flags & MotDisplayBle::kDataValid)) {
@@ -914,6 +981,12 @@ void updateDetail() {
   const bool hasStatus = motBleClientLatestStatus(status, age);
   MotDisplayBle::VehicleBoardNetworkV1 board{};
   const bool hasBoard = motBleClientLatestVehicleBoardNetwork(board, age);
+  MotDisplayBle::VehicleBoardTemperatureV1 boardTemperature{};
+  uint32_t boardTemperatureAge = 0;
+  const bool hasBoardTemperature = motBleClientLatestVehicleBoardTemperature(
+      boardTemperature, boardTemperatureAge) &&
+      (boardTemperature.flags & MotDisplayBle::kBoardTemperatureValid) &&
+      !(boardTemperature.flags & MotDisplayBle::kBoardTemperatureStale);
   MotDisplayBle::JourneyAltitudeV1 altitude{};
   const bool hasAltitude = motBleClientLatestJourneyAltitude(altitude, age);
   MotDisplayBle::LocationV1 location{};
@@ -959,6 +1032,17 @@ void updateDetail() {
       lv_obj_set_style_border_color(speedChoices[i],
           lv_color_hex(selected ? kOrange : kMuted), 0);
       lv_obj_set_style_border_width(speedChoices[i], selected ? 3 : 1, 0);
+    }
+  }
+  if (homeSpeedPanel) {
+    const uint8_t values[] = {30, 50, 60, 80, 0, 255};
+    for (uint8_t i = 0; i < 6; ++i) {
+      const bool selected = values[i] == 255
+          ? (speedWarningMuted || speedWarningCycleMuted)
+          : speedLimitValue == values[i];
+      lv_obj_set_style_border_color(homeSpeedChoices[i],
+          lv_color_hex(selected ? kOrange : kMuted), 0);
+      lv_obj_set_style_border_width(homeSpeedChoices[i], selected ? 3 : 1, 0);
     }
   }
   if (currentPage == Page::Settings) {
@@ -1009,6 +1093,10 @@ void updateDetail() {
           if (board.flags & MotDisplayBle::kBoardVoltageBoundsValid)
             body += String("\nMIN ") + String(board.minimumCentiV / 100.0F, 2) +
                 " V   MAX " + String(board.maximumCentiV / 100.0F, 2) + " V";
+          body += String("\nBM6 TEMP  ") +
+              (hasBoardTemperature
+                  ? String(boardTemperature.temperatureDeciC / 10.0F, 1) + " C"
+                  : "-- C");
         } else body = "12-V-Daten noch nicht verfuegbar";
         if ((board.flags & MotDisplayBle::kBoardVoltageHistoryValid) && board.historyCount) {
           lv_obj_remove_flag(vehicleChart, LV_OBJ_FLAG_HIDDEN);
@@ -1231,10 +1319,12 @@ void handleHold() {
   const uint32_t now = millis();
   if (pressed && !wasPressed) {
     pressedAt = now;
+    gestureStartedAt = now;
     pressedX = x;
     pressedY = y;
     lastInteractionMs = now;
     statusHoldHandled = false;
+    statusPairingHoldEvaluated = false;
   }
   if (pressed && wasPressed && now - pressedAt >= kEmergencyHoldMs &&
       ((currentPage == Page::Home && pressedX < 292) || currentPage == Page::Emergency)) {
@@ -1256,6 +1346,22 @@ void handleHold() {
         lastInteractionMs = now;
         updateDetail();
       }
+    }
+  }
+  // The AXS15231B can miss or delay touch-release reports.  Do not make the
+  // three-second re-pairing action depend on release: once the threshold is
+  // reached, clear the assignment immediately unless a compatible OTA is being
+  // offered (that deliberate action retains its ten-second threshold).
+  if (pressed && wasPressed && !statusHoldHandled && !statusPairingHoldEvaluated &&
+      currentPage == Page::Status && detailSubpage == 2 &&
+      now - pressedAt >= kPairingHoldMs) {
+    statusPairingHoldEvaluated = true;
+    String offeredVersion;
+    if (!motBleClientOtaAvailable(kTarget, kVersion, &offeredVersion)) {
+      statusHoldHandled = true;
+      motBleClientForgetPairing();
+      lv_label_set_text(detailBody, "ZUORDNUNG GELOESCHT\nSUCHE MOT ...");
+      lastInteractionMs = now;
     }
   }
   if (!pressed && wasPressed && !statusHoldHandled &&
@@ -1284,6 +1390,9 @@ void setup() {
   Serial.begin(115200);
   delay(250);
   Serial.printf("\n%s boot\n", kVersion);
+  // A private-WiFi OTA handoff must be consumed before panel, LVGL and BLE
+  // allocate memory or trigger board-specific warm-reset recovery.
+  if (motBleClientResumePrivateWifiOtaIfPending()) return;
   if (!S3LongBoard::begin()) {
     Serial.println("Display initialization failed");
     return;

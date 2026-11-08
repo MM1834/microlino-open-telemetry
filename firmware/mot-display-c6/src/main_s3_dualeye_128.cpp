@@ -81,6 +81,9 @@ volatile bool rightTouchEvent = false;
 volatile bool leftTouchEvent = false;
 uint8_t speedLimitValue = 0;
 uint32_t overspeedStartedMs = 0;
+bool speedWarningActive = false;
+bool speedWarningAutoPage = false;
+RightPage speedWarningPreviousPage = RightPage::Journey;
 uint32_t lastWarningBlinkMs = 0;
 bool warningRingVisible = false;
 uint32_t funScreenUntilMs = 0;
@@ -208,10 +211,25 @@ void drawArc(Arduino_GFX *gfx, float value, float maximum, uint16_t color) {
   }
 }
 
+void setSpeedWarningActive(bool active) {
+  if (speedWarningActive == active) return;
+  speedWarningActive = active;
+  if (active) {
+    speedWarningPreviousPage = rightPage;
+    speedWarningAutoPage = true;
+    rightPage = RightPage::SpeedControl;
+  } else if (speedWarningAutoPage) {
+    if (rightPage == RightPage::SpeedControl) rightPage = speedWarningPreviousPage;
+    speedWarningAutoPage = false;
+  }
+  lastFrameMs = 0;
+}
+
 void updateSpeedWarning(bool speedValid, const MotDisplayBle::DrivingStatusV1 &driving) {
   if (!speedValid || speedLimitValue == 0) {
     overspeedStartedMs = 0;
     warningRingVisible = false;
+    setSpeedWarningActive(false);
     return;
   }
   const float speed = driving.speedDeciKmh / 10.0f;
@@ -219,11 +237,13 @@ void updateSpeedWarning(bool speedValid, const MotDisplayBle::DrivingStatusV1 &d
   if (speed <= speedLimitValue + tolerance) {
     overspeedStartedMs = 0;
     warningRingVisible = false;
+    setSpeedWarningActive(false);
     return;
   }
   const uint32_t now = millis();
   if (!overspeedStartedMs) overspeedStartedMs = now;
   if (now - overspeedStartedMs < kOverspeedDelayMs) return;
+  setSpeedWarningActive(true);
   if (now - lastWarningBlinkMs >= kWarningBlinkMs) {
     lastWarningBlinkMs = now;
     warningRingVisible = !warningRingVisible;
@@ -734,6 +754,7 @@ void handleSpeedControlTouch(uint16_t x, uint16_t y) {
   uiPreferences.putUChar("speedLimit", speedLimitValue);
   overspeedStartedMs = 0;
   warningRingVisible = false;
+  setSpeedWarningActive(false);
   Serial.printf("DualEye: speed limit=%u\n", speedLimitValue);
 }
 

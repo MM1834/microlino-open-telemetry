@@ -1,14 +1,325 @@
 # ESP32-C6 Firmware Release Notes
 
-> **Current repository candidate:** `C6-001-REV50-AWS`
+> **Current MOT N16 production release:** `C6-001-REV74-BLE-SCAN-MEMORY-GUARD`
+
+### `C6-001-REV74-BLE-SCAN-MEMORY-GUARD` — bounded BLE discovery heap
+
+REV74 retains the physically accepted REV73 display-OTA path and closes the
+local `std::bad_alloc` reset observed on B.001. Address-to-line resolution of
+the matching ELF identified the Arduino BLE scanner copying a parsed
+`BLEAdvertisedDevice` and its service-UUID vector on the NimBLE host task after
+the retained advertiser set had grown under fragmented heap.
+
+BM2/BM6 and TPMS discovery now runs as five-second slices that clear the BLE
+result map between slices. The firmware no longer registers BLEScan's by-value
+completion callback, defers or stops discovery while adapter/display OTA owns
+the transport, and enforces both total-free-heap and largest-contiguous-block
+limits before and during scanning. Runtime diagnostics expose scan slices,
+memory deferrals/stops and OTA deferrals. The change is in the shared C6 scan
+component used by the current N16 path; it does not change CAN decoding,
+BatMon/TPMS assignments or display pairing.
+
+Physical acceptance completed on B.001: a bounded BLE discovery run completed
+without allocation deferral or reset, followed by a successful S3 Long
+`1.0.3` to `1.0.4` display OTA with stable adapter, AWS and display operation.
+Three additional preconfigured N16 adapters then booted the same generic image
+after hash-verified USB installation. The private 2,091,344-byte OTA artifact
+has SHA-256
+`f3e2206331716e8956113b0fc3e8df052b159e87dabe351ba2b3f0f966e1a905`.
+READY Portal OTA records bind it to the last observed exact predecessors of
+`ml-pilot-025`, `ml-pilot-021`, `ml-pilot-023`, `ml-pilot-026` and
+`ml-pilot-038`; the corresponding REV71 adapter offers are `SUPERSEDED`.
+Publication and OWNER-context verification created no OTA job.
+The byte-identical application is active in the controlled N16 WebFlasher
+catalog through replacement-free Change Set
+`n16-webflash-rev74-prod-20261109`. Stack parameters and effective Lambda
+environment read back the exact version, size, digest and object key. Existing
+REV71 grants remain bound to REV71 and require explicit renewal; no grant was
+silently migrated. REV71 remains the immutable application rollback artifact,
+while USB recovery retains the accepted 16 MB partition layout and can restore
+either exact application without erasing NVS or LittleFS.
+
+Production dependency closure:
+
+- **Application:** immutable 2,091,344-byte N16 image and digest agree across
+  USB, MOT OTA and WebFlasher.
+- **First install/recovery:** the private 2,156,880-byte combined factory image
+  has SHA-256
+  `2d357c3f6a2b34d73e5521f07068d08de718330166a4d005c754904594c539b6`
+  and embeds the released application; full-object S3 read-back passed.
+- **MOT OTA:** exact predecessor binding, signed manifest, inactive-slot write,
+  rollback and device-reported REV74 behavior retain the accepted REV73 path.
+- **WebFlash:** the application-only `0x10000` path is active with exact
+  metadata and preserves NVS, OTA data, LittleFS and credentials.
+- **Compatibility:** dual CAN, GPS, AWS, BLE display, BatMon/TPMS discovery and
+  the S3 Long display-OTA coexistence run passed on the production source.
+- **Permissions:** existing object-specific IAM and shared Thing-scoped Jobs
+  policy were reused; the Change Set introduced no replacement or deletion.
+- **Operations:** REV71 remains the immutable application rollback point;
+  WebFlasher grants require explicit renewal and no fleet job was started.
+
+### `C6-001-REV71-AWS-WIFI-SESSION-RESET-B035` — AWS session reset after WiFi switch
+
+REV71 retains REV70 and resets the AWS TLS socket, failure counter and retry
+backoff immediately after a successful WiFi profile/IP transition. The exact
+generic N16 application is 2,088,288 bytes with SHA-256
+`a84a122b0320d972529d292630a3f77e59ea99b45404c247bb8a014e85daae10`.
+It was activated in the controlled WebFlasher catalog through replacement-free
+Change Set `n16-webflash-rev71-wifi-session-reset-20261107`; the audited
+`ml-pilot-026` OWNER grant was renewed for this exact artifact through
+2026-11-09 19:37 CET. The same binary was prepared in the private MOT Portal
+OTA catalog for `pioneer`, `ml-pilot-025`, `ml-pilot-021`, `ml-pilot-023`,
+`ml-pilot-026`, `ml-pilot-033`, `ml-pilot-038` and `ml-pilot-034`, each bound
+to its observed predecessor. Those adapter entries are now `SUPERSEDED` after
+REV74 acceptance or direct USB installation. The `ml-pilot-026` release was
+bound specifically to its reported REV70 predecessor and Thing
+`mot-ml-b8f6da`.
+`ml-pilot-035` is also authorized for Portal OTA but already reports REV71, so
+no same-version catalog entry is exposed. OWNER-context reads returned the exact
+release where an update is applicable. No OTA job or installation was started
+during publication.
+
+### `C6-001-REV70-AWS-BATMON-TPMS-OTA-POLICY-GUARD-B001` — Jobs policy guard
+
+REV70 retains the complete accepted REV69 feature set. It adds a persistent
+Remote-OTA safety guard: after two consecutive immediate broker disconnects
+following an AWS Jobs `start-next` request, Remote OTA disables itself while
+ordinary AWS telemetry continues. The matching fleet migration attaches a
+shared, connection-Thing-bound Jobs policy to all registered C6 adapters.
+
+The exact generic N16 WebFlasher application is 2,087,792 bytes with SHA-256
+`1a9a9f7f9a22b6852348380880d657d30ff584152480f30cd92fa55ea012a2bd`.
+It is active in the private `nanoesp32c6-n16` catalog through replacement-free
+Change Set `n16-webflash-rev70-policy-guard-20261107`. Existing grants were not
+migrated. A separate audited 48-hour grant was created for the OWNER of
+`ml-pilot-026` and validated through the deployed access handler.
+
+### `C6-001-REV69-AWS-BATMON-TPMS-OTA-BM6TEMP-B001` — BM6 live temperature
+
+REV69 forwards the already qualified current BM6 temperature through local and
+AWS MQTT, cloud current state, portal and a separate additive encrypted BLE
+packet for MOT Displays. BM2 and battery-monitor history remain deliberately
+temperature-free because no corresponding frame has been qualified.
+The matching display successors are `MOT-DISPLAY-1.85-0.5.2` and
+`MOT-DISPLAY-S3-LONG-1.0.3`.
 >
-> **B.025 production candidate:** `C6-001-REV50-AWS-BATMON-B025`
+> **B.025 installed acceptance candidate:** `C6-001-REV60-AWS-TPMS`
 
 > **Separate analysis build:** `C6-001-REV36-BM2-BM6-DIAG` is an N16-only,
 > BLE battery-monitor qualification image for separate BM2 and BM6 protocols. It does not change the production REV36
 > release or its WebFlash artifacts.
 >
 > **Current field-accepted release:** `C6-001-REV29-AWS`
+
+### `C6-001-REV68-AWS-BATMON-TPMS-OTA-B001` — Remote-OTA isolation switch
+
+REV68 adds a persistent local Remote-OTA runtime switch for isolating an observed
+AWS Jobs/MQTT reconnect loop without removing the adapter claim, certificate,
+vehicle assignment or OTA policy. `remote ota disable` stops Jobs subscription
+and `start-next` polling immediately and survives reboot; `remote ota enable`
+restores it. A change is rejected while an adapter/display transfer or boot
+confirmation is pending. `remote ota status` and the support status expose the
+compiled and effective state. Remote OTA remains enabled by default.
+
+### `C6-001-REV67-AWS-BATMON-TPMS-OTA-B001` — shared BM2/BM6 cloud History candidate
+
+REV67 adds BM6's physically qualified 30-minute device History to the existing
+acknowledged offline backfill path. It preserves the common `supplyVoltage`
+series, labels recovered points `bm6-history-backfill-v1`, uses a separate
+persistent cursor and leaves the local 1.85C/S3 Long display packet unchanged.
+The Vehicle API exposes `bm6_ble_history` to ACTIVE OWNER and VIEWER assignments
+without widening vehicle authorization. The original BM2 envelope remains
+compatible. `ml-pilot-021` is the controlled physical acceptance target.
+
+The exact 2,069,344-byte application has SHA-256
+`8d7964ee416bd600058da50826cf60869003b5c5344efcca1d316b7ff922b000`.
+It is stored as an AES256-encrypted, versioned private artifact and activated in
+the controlled `nanoesp32c6-n16` OTA-MOT/Web-Flasher catalog through the
+replacement-free Change Set
+`webflash-rev67-n16-bm6-history-20261106`. The onboarding stack reached
+`UPDATE_COMPLETE`. Seven-day grants were created for the two explicitly named
+pilot accounts and read back as `authorized=true`; they expire on 2026-11-13.
+No adapter was updated by catalog activation itself.
+
+### `C6-001-REV66-AWS-BATMON-TPMS-OTA-B001` — consolidated BM2/BM6 production candidate
+
+REV66 consolidates the physically qualified BM6 live/history decoder with the
+BM2 bounded-window, wire-order, exact-binding and BLE recovery corrections. The
+canonical `nanoesp32c6-n16` environment is now the generic B.001 downloaded-OTA
+production profile and emits REV66 at the standard build path. The former
+embedded 1.85C bundle remains available only as
+`nanoesp32c6-n16-embedded-185c-legacy`; the longer B.001 production environment
+name is retained as an alias. Physical BM2 reacquisition on B.001 remains the
+release gate.
+
+### `C6-001-REV61-AWS-TPMS` — stable 1.85C product bundle
+
+REV61 retains the physically accepted REV60 OTA-v2 and assignment-gated TPMS
+behaviour, but replaces the prototype display identity with the stable product
+identity `MOT-DISPLAY-1.85-0.4.1`. The display application is 1,545,872 bytes
+with SHA-256
+`f6036094c48d321feb49950c46ab0d77c25e36cb18bb7c9ba571a87591f920b0`.
+The 3,563,424-byte adapter application has SHA-256
+`10978248fe37b1acb521322721243e2a4e4d2dd2a74f7af05fc6b7c8ad24ddfa`
+and embeds that display file byte-identically.
+
+The full ESP32-S3 factory-install image is 1,611,408 bytes with SHA-256
+`9c818458d58da6e6f07144debb8177a539cd646776fadfaec4990a2c017ee883`.
+Replacement-free Change Set
+`webflash-rev61-display-185-0-4-1-20261030` activated REV61 and the stable
+display release together in the private versioned WebFlash catalog. Both S3
+objects are AES256 encrypted and were downloaded again with matching hashes;
+the stack reached `UPDATE_COMPLETE`, Lambda is active/successful and recent
+error logs are empty. XIAO and both 1.28-inch release slots were unchanged.
+Existing exact-release grants were deliberately not migrated. Physical adapter
+WebFlash followed by PRE42-to-stable local display OTA remains the final field
+acceptance sequence.
+
+### `C6-001-REV60-AWS-TPMS` — physically accepted display OTA-v2
+
+REV60 promotes the additive display OTA-v2 transport into the canonical N16
+production profile while retaining encrypted GATT, exact target/version checks,
+inactive-slot writes, per-record CRC and complete ESP-image SHA-256 validation.
+The separate v2 read record carries 224 data bytes in 236 bytes and negotiates
+MTU 517 only after an explicit update start; older displays retain the 112-byte
+v1 path. Both qualified, assignment-gated TPMS families remain enabled.
+
+The exact 1,545,888-byte PRE42 display image has SHA-256
+`e5eb17e53a318b91760e3cba6a7ce5bbdc037ff9837af09d2efc3630f79a67bd`.
+The 3,563,456-byte REV60 adapter application has SHA-256
+`f58df8ebe4ef8edd00e46c2bca0c10fc299049b18676980b722cd0e00245a8a1`
+and embeds that byte-identical image. REV60 was written hash-verified to both
+B.025 application slots with NVS, AWS, pairing and all four TPMS assignments
+retained.
+
+The physical PRE41-to-PRE42 run selected v2, transferred the complete image in
+about five minutes without record corruption, passed the complete digest check,
+activated the inactive slot and rebooted as PRE42. The display restored its
+normal bonded telemetry link, and the maintainer confirmed PRE42 locally.
+Eleven focused OTA contracts pass. Public WebFlash catalog activation remains a
+separate release action.
+
+The accepted source state is now wired into both product build entry points:
+the default display environment selects PRE42, and canonical
+`nanoesp32c6-n16` builds REV60 with that PRE42 bundle. A 2026-10-30 verification
+build produced a byte-identical standalone/embedded 1,545,888-byte PRE42 image
+with SHA-256
+`788e4a11ce836cf8963e2065de8dece81499c203e0beecd2904bd52ec622970c`
+and a 3,563,456-byte REV60 application with SHA-256
+`6814fefb3c4f1ac11210a34e70a5c4622c75736f7b4ad4e9115633c0d73a8953`.
+ESP build metadata means these verification-build hashes do not replace the
+hashes of the physically installed acceptance artifacts above.
+
+### `C6-001-REV59-AWS-TPMS` — PRE39 subscription-settle compatibility
+
+REV59 keeps the exact PRE40 bundle and all REV57 TPMS behaviour. It makes the
+primary display telemetry characteristic notify-only and defers adapter
+notifications for 1.5 seconds after each required subscription. This avoids a
+Bluedroid PRE39 race in which the 5 Hz stream could begin before
+`registerForNotify()` had completed locally.
+
+The 3,561,552-byte application has SHA-256
+`4196e0f1ae510a0be632af164d248df68548e2e5bdeddd060fdeeb1686c05cca` and was
+hash-verified in both B.025 application slots without touching NVS. Physical
+logs then confirmed PRE39 telemetry subscription, OTA-manifest subscription and
+acceptance of the 1,544,704-byte PRE40 offer. The interrupted transfer left
+PRE39 bootable and able to reconnect. A subsequent complete encrypted transfer
+passed, rebooted from the new slot and reported
+`MOT-DISPLAY-1.85-0.4.1-PRE40` both locally and back to the adapter. Transfer
+throughput was operationally too slow and remains a production-optimization
+item; PRE40's newly added image-digest comparison can only be exercised by a
+later offered image or a controlled corrupt-image negative test.
+
+### `C6-001-REV57-AWS-TPMS` — PRE40 display-OTA acceptance bundle
+
+REV57 retains the complete REV56 adapter and TPMS behaviour and changes the
+embedded 1.85C display bundle to the frozen
+`MOT-DISPLAY-1.85-0.4.1-PRE40` release-acceptance candidate. PRE40 is
+functionally identical to PRE39 apart from its identity and an explicit check of
+the ESP application image's embedded SHA-256 before OTA slot activation. The
+20-byte manifest remains wire-compatible so the installed PRE39 receiver can
+fetch PRE40.
+
+The exact PRE40 application is 1,544,704 bytes with SHA-256
+`5113d98b6866a24b338ab00046fe007caa3989f737fde3882035d49de445f834`.
+Its embedded ESP image digest was independently reproduced byte-for-byte. The
+REV57 application is 3,561,200 bytes with SHA-256
+`611f7951b784ea625c006320a90e489b1f85720a513d72b5f95f35376e72a05a`
+and embeds that exact PRE40 binary. Eight display-OTA contracts and 21 focused
+TPMS contracts pass.
+
+REV57 was written hash-verified to both B.025 application slots without touching
+NVS. It booted with all four TPMS assignments retained and reconnected to AWS.
+The later REV59 compatibility increment completed the PRE39-to-PRE40 transfer,
+restart/version read-back and deliberately interrupted-transfer tests. No
+WebFlash catalog was changed.
+
+### `C6-001-REV56-AWS-TPMS` — assignment-gated TPMS production profile
+
+REV56 promotes the physically validated passive TPMS receiver from the B.025
+special profile into the canonical N16 production build. It supports the two
+qualified BLE advertisement families (`0x00AC` and `0x0100`) but remains inert
+until an administrator explicitly assigns a discovered identity and protocol to
+a wheel. There is no automatic sensor selection and no simulated or retained
+boot value.
+
+The second-family conversion was checked against a physical reference gauge on
+2026-10-29: adapter and gauge independently reported `1.38 bar`. This validates
+the decoder and pressure conversion, not the accessory's mechanical quality.
+The tested external sensor has very little usable valve thread and can leak
+unless tightened firmly; it is therefore retained as protocol evidence rather
+than a recommended production accessory. Mounted-wheel drive and long-term
+battery qualification remain open. The public WebFlash catalog is not advanced
+by this repository promotion.
+
+Both maintained N16 profiles build successfully at 24.3% RAM and 66.3% of the
+application partition. The canonical application SHA-256 is
+`a785d632480453a3b0e14bd34694ba76659963322f74a200ca4adeca6f1d7681`;
+the B.025 application SHA-256 is
+`b9608743bfa1d2c7f3380247012496d0fb4de593a0bfcd303a4994e22b8578b7`.
+Binary string inspection confirms the intended REV56 identities in both images.
+The canonical application was then written hash-verified to both OTA slots of
+B.025 without touching NVS. It booted as `C6-001-REV56-AWS-TPMS`, reconnected to
+AWS as `ml-pilot-025` and retained all four explicit wheel assignments.
+
+### `C6-001-REV55-AWS` — Display BLE OTA candidate and TPMS pilot consolidation
+
+REV55 keeps the standard N16 product free of an automatically selected local
+sensor. Its bundled 1.85-inch Display image and encrypted local update service
+form the current adapter-to-display BLE OTA candidate. Transfer, inactive-slot
+write and integrity verification are implemented; successful and deliberately
+interrupted physical transfer acceptance remain release gates.
+
+The separate B.025 build consolidates the controlled local sensor path: one
+assigned BM2/BM6-family 12-V monitor and four real TPMS sensors with persistent
+front-left, front-right, rear-left and rear-right assignments. Fresh assigned
+values reach the encrypted MOT Display record, AWS and local MQTT. The portal
+provides live state, History and vehicle-specific notification settings; the
+deployed daily email path is limited to one qualifying red-pressure observation
+per user, vehicle and Europe/Zurich day. TPMS SMS remains a separate, disabled
+opt-in. Fresh mounted-wheel presentation, drive acceptance and broader release
+remain open, so this build is not a general TPMS release.
+
+REV54 established restart/freshness behaviour and REV53 added the assigned
+four-wheel stream. All additions preserve the released CAN and Display records.
+
+### `C6-001-REV52-AWS` — bounded software-version publication
+
+REV52 keeps VCU, IPC and BDU versions as retained state instead of repeating
+them in every telemetry envelope. AWS and local MQTT include all currently
+valid version tuples on the first successful publication after adapter start,
+immediately when a tuple is first detected or changes, and otherwise at most
+once per 24 hours. Failed publishes do not advance the cadence. All REV51 BM2
+History recovery and REV50 receive-only decoder behaviour remain unchanged.
+
+### `C6-001-REV51-AWS` — BM2 History gap recovery
+
+REV51 adds acknowledged, deduplicated two-minute BM2 voltage recovery through
+the existing offline History channel. A persistent UTC-bucket cursor avoids
+requeueing overlapping monitor reads, mixed History records are sorted before
+publication, and AWS accepts only `6–18 V`. Reconstructed timestamps are
+identified as `bm2_ble_history`. Productive `pioneer` read-back physically
+confirmed multiple batches and plausible `12.49–13.75 V` values.
 
 ### `C6-001-REV50-AWS` — Display-CAN IPC routing correction
 

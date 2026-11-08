@@ -30,3 +30,5 @@ String c6NetworkApSsid();
 String c6NetworkApIp();
 String c6NetworkApPassword();
 void c6NetworkEnsureOnboardingAp();
+void c6NetworkSetPeerApLease(bool active);
+bool c6NetworkPeerApLeaseActive();

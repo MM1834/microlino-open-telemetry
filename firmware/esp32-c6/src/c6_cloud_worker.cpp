@@ -15,6 +15,8 @@ uint32_t maximumLocalMqttDurationMs = 0;
 uint8_t activeService = 0;
 volatile bool abrpPauseRequested = false;
 volatile bool abrpPauseReady = false;
+volatile bool displayOtaPauseRequested = false;
+volatile bool displayOtaPauseReady = false;
 
 void beginService(uint8_t service)
 {
@@ -44,12 +46,20 @@ void finishService(uint8_t service)
 void cloudWorker(void *)
 {
     for (;;) {
-        if (abrpPauseRequested) {
-            if (!abrpPauseReady) {
+        if (abrpPauseRequested || displayOtaPauseRequested) {
+            if ((!abrpPauseRequested || abrpPauseReady) &&
+                (!displayOtaPauseRequested || displayOtaPauseReady)) {
+                vTaskDelay(pdMS_TO_TICKS(10));
+                continue;
+            }
+            {
                 c6AwsDisconnect();
                 c6LocalMqttDisconnect();
-                abrpPauseReady = true;
-                Serial.println("Cloud worker: TLS transports paused for ABRP");
+                if (abrpPauseRequested) abrpPauseReady = true;
+                if (displayOtaPauseRequested) displayOtaPauseReady = true;
+                Serial.println(displayOtaPauseRequested
+                    ? "Cloud worker: transports paused for display OTA"
+                    : "Cloud worker: TLS transports paused for ABRP");
             }
             vTaskDelay(pdMS_TO_TICKS(10));
             continue;
@@ -88,6 +98,17 @@ void c6CloudWorkerReleaseAbrpPause()
     abrpPauseRequested = false;
     abrpPauseReady = false;
     Serial.println("Cloud worker: TLS transports released after ABRP");
+}
+
+void c6CloudWorkerRequestDisplayOtaPause() { displayOtaPauseRequested = true; }
+bool c6CloudWorkerDisplayOtaPauseReady() { return displayOtaPauseReady; }
+void c6CloudWorkerReleaseDisplayOtaPause()
+{
+    const bool wasRequested = displayOtaPauseRequested || displayOtaPauseReady;
+    displayOtaPauseRequested = false;
+    displayOtaPauseReady = false;
+    if (wasRequested)
+        Serial.println("Cloud worker: transports released after display OTA");
 }
 
 void c6CloudWorkerSetup()

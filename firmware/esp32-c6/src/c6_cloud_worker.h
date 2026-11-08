@@ -8,3 +8,6 @@ String c6CloudWorkerStatusJson();
 void c6CloudWorkerRequestAbrpPause();
 bool c6CloudWorkerAbrpPauseReady();
 void c6CloudWorkerReleaseAbrpPause();
+void c6CloudWorkerRequestDisplayOtaPause();
+bool c6CloudWorkerDisplayOtaPauseReady();
+void c6CloudWorkerReleaseDisplayOtaPause();

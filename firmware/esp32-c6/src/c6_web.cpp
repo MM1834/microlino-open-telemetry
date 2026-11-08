@@ -10,6 +10,8 @@
 #include "c6_bm2_diag.h"
 #include "c6_config.h"
 #include "c6_data_volume.h"
+#include "c6_display_ble.h"
+#include "c6_display_wifi_ota.h"
 #include "c6_charge_journal.h"
 #include "c6_dual_can.h"
 #include "c6_gps.h"
@@ -17,6 +19,7 @@
 #include "c6_local_mqtt.h"
 #include "c6_network.h"
 #include "c6_offline_cache.h"
+#include "c6_tpms.h"
 #include "decoders/decoder_profile.h"
 #include "system/device_id.h"
 #include "system/version.h"
@@ -196,6 +199,8 @@ String diagnosticsJson()
     out += ",\"offlineCache\":" + c6OfflineCacheStatusJson();
     out += ",\"abrp\":" + c6AbrpStatusJson();
     out += ",\"dataVolume\":" + c6DataVolumeStatusJson();
+    out += ",\"displayBle\":" + c6DisplayBleStatusJson();
+    out += ",\"displaySimulation\":" + c6DisplayBleSimulationStatusJson();
 #if defined(MOT_BM2_DIAGNOSTIC) || defined(MOT_BOARD_NETWORK_BM2)
     out += ",\"bm2\":" + c6Bm2DiagStatusJson();
 #endif
@@ -210,12 +215,15 @@ void statusPage()
     out += "<h1>Microlino Open Telemetry</h1><p>" MOT_VERSION " · " MOT_BOARD " · " + motDeviceId() + "</p>";
     out += "<div class='card'><h2>Vehicle software versions</h2><p>VCU: <b id='sw-vcu'>--</b><br>IPC: <b id='sw-ipc'>--</b><br>BDU: <b id='sw-bdu'>--</b></p><p class='muted'>Passively received CAN broadcasts; no diagnostic request.</p></div>";
     out += "<div class='card'><h2>Runtime diagnostics</h2><pre id='diag'>Loading…</pre><button onclick='load()'>Refresh</button></div>";
+    out += "<div class='card' id='display-simulation'><h2>Display simulation</h2><p class='muted'>Local diagnostic only. Overrides BLE display packets in RAM for at most 15 minutes; CAN, AWS, MQTT, ABRP and offline history remain unchanged.</p><form class='simulation-form' method='POST' action='/api/display-simulation/start'><label>Tempo test (km/h)</label><input type='number' name='speedKmh' min='0' max='250' step='0.1' value='33.0' required><button>Start / update tempo test</button></form><form class='simulation-form' method='POST' action='/api/display-simulation/demo'><label>Presentation mode</label><select name='mode'><option value='drive'>Drive (static)</option><option value='dynamic-drive'>Drive: consumption / regeneration</option><option value='charge'>Charging (static)</option><option value='cycle'>Fast drive / charging cycle</option></select><button>Start presentation</button></form><form class='simulation-form' method='POST' action='/api/display-simulation/stop'><button class='secondary-small'>Stop simulation</button></form><pre id='simulation-status'>" + htmlEscape(c6DisplayBleSimulationStatusJson()) + "</pre></div>";
 #if defined(MOT_BM2_DIAGNOSTIC) || defined(MOT_BOARD_NETWORK_BM2)
     out += "<div class='card'><h2>Battery monitor diagnostics</h2><p>Close the BM2/BM6 smartphone app during this test; the monitor accepts only one BLE connection.</p><pre id='battery-monitor'>Waiting for automatic scan…</pre></div>";
 #endif
     out += "<div class='card'><h2>ABRP</h2><pre id='abrp'>Loading…</pre><button onclick='testAbrp()'>Send test telemetry</button></div>";
     out += "<p><a href='/config'>Configuration</a> · <a href='/peripherals'>Local devices</a> · <a href='/wizard'>Onboarding wizard</a> · <a href='/update'>Local OTA</a> · <a href='/api/status'>JSON diagnostics</a></p>";
     out += "<script>async function loadAbrp(){let r=await fetch('/api/abrp/status'),d=await r.json();document.getElementById('abrp').textContent=JSON.stringify(d,null,2)}async function testAbrp(){let r=await fetch('/api/abrp/test',{method:'POST'}),d=await r.json();document.getElementById('abrp').textContent=JSON.stringify(d,null,2)}loadAbrp()</script>";
+    out += "<script>async function load(){let r=await fetch('/api/status'),d=await r.json();document.getElementById('diag').textContent=JSON.stringify(d,null,2);let s=d.vehicleSoftware||{};document.getElementById('sw-vcu').textContent=s.vcu||'--';document.getElementById('sw-ipc').textContent=s.ipc||'--';document.getElementById('sw-bdu').textContent=s.bdu||'--';let b=document.getElementById('battery-monitor');if(b)b.textContent=JSON.stringify(d.bm2||{enabled:false},null,2)}load()</script></body></html>";
+    out += "<script>for(const f of document.querySelectorAll('.simulation-form'))f.addEventListener('submit',async e=>{e.preventDefault();const b=f.querySelector('button');b.disabled=true;try{const r=await fetch(f.action,{method:'POST',body:new URLSearchParams(new FormData(f))});if(!r.ok)throw new Error(await r.text());const s=await fetch('/api/status'),d=await s.json();document.getElementById('simulation-status').textContent=JSON.stringify(d.displaySimulation||{},null,2)}catch(x){document.getElementById('simulation-status').textContent=x.message}finally{b.disabled=false}})</script>";
     out += "<script>async function load(){let r=await fetch('/api/status'),d=await r.json();document.getElementById('diag').textContent=JSON.stringify(d,null,2);let s=d.vehicleSoftware||{};document.getElementById('sw-vcu').textContent=s.vcu||'--';document.getElementById('sw-ipc').textContent=s.ipc||'--';document.getElementById('sw-bdu').textContent=s.bdu||'--';let b=document.getElementById('battery-monitor');if(b)b.textContent=JSON.stringify(d.bm2||{enabled:false},null,2)}load()</script></body></html>";
     server.send(200, "text/html", out);
 }
@@ -234,7 +242,7 @@ void configPage()
     out += "<div class='card'><h2>Secure local MQTT</h2><label><input style='width:auto' type='checkbox' name='localMqttEnabled'" + String(c6Config.localMqttEnabled ? " checked" : "") + "> Enable local MQTT over verified TLS</label><label>Broker hostname</label><input name='localMqttHost' maxlength='253' value='" + htmlEscape(c6Config.localMqttHost) + "' placeholder='mqtt.example.local'><label>TLS port</label><input type='number' min='1' max='65535' name='localMqttPort' value='" + String(c6Config.localMqttPort) + "'><label>Vehicle ID</label><input name='localMqttVehicleId' maxlength='64' value='" + htmlEscape(c6Config.localMqttVehicleId) + "'><label>Topic prefix</label><input name='localMqttTopicPrefix' maxlength='32' value='" + htmlEscape(c6Config.localMqttTopicPrefix) + "'><label>Active envelope interval (ms)</label><input type='number' min='5000' max='3600000' name='mqttPubMs' value='" + String(c6Config.localMqttPublishIntervalMs) + "'><p class='muted'>Default: 60000 ms. Local telemetry is published only as one retained telemetry/state/v1 JSON envelope. Charging and parked states automatically use slower intervals; relevant state changes publish immediately.</p><label>Authentication</label><select name='localMqttAuth'><option value='password'" + String(c6Config.localMqttUseClientCertificate ? "" : " selected") + ">Dedicated username and password</option><option value='mtls'" + String(c6Config.localMqttUseClientCertificate ? " selected" : "") + ">Dedicated client certificate (mTLS)</option></select><label>Broker username</label><input name='localMqttUsername' maxlength='128' autocomplete='off' value='" + htmlEscape(c6Config.localMqttUsername) + "'><label>Broker password</label><input type='password' name='localMqttPassword' maxlength='512' autocomplete='new-password' placeholder='Leave blank to keep stored value'><label>Broker CA / trust anchor (PEM)</label><textarea name='localMqttRootCa' rows='5' maxlength='12288' placeholder='Leave blank to keep stored CA'></textarea><label>Client certificate (PEM, mTLS only)</label><textarea name='localMqttClientCertificate' rows='5' maxlength='12288' placeholder='Leave blank to keep stored certificate'></textarea><label>Client private key (PEM, mTLS only)</label><textarea name='localMqttClientPrivateKey' rows='5' maxlength='8192' placeholder='Leave blank to keep stored private key'></textarea><p class='muted'>TLS server and hostname verification are mandatory. Anonymous and plaintext MQTT are unavailable. Secrets are excluded from diagnostics and backups; blank secret fields retain stored values.</p><pre>" + htmlEscape(c6LocalMqttStatusJson()) + "</pre><input type='hidden' name='returnTo' value='/config'><button class='secondary-small' type='submit' formaction='/api/local-mqtt/clear' formmethod='post' onclick=\"return confirm('Delete all local MQTT credentials and disable local MQTT?')\">Delete local MQTT credentials</button></div>";
     out += "<div class='card'><h2>Local MQTT location sharing</h2><p><b>Current state: " + String(c6Config.localMqttLocationEnabled ? "enabled" : "disabled") + "</b></p><p class='muted'>This is separate from MQTT activation. Opting in includes coordinates in the retained telemetry/state/v1 envelope. Opting out immediately publishes a new envelope without location and removes retained location topics left by older firmware, but cannot erase copies already stored by broker consumers.</p><input type='hidden' name='locationEnabled' value='" + String(c6Config.localMqttLocationEnabled ? "0" : "1") + "'><button class='secondary-small' type='submit' formaction='/api/local-mqtt/location' formmethod='post' onclick=\"return confirm('" + String(c6Config.localMqttLocationEnabled ? "Disable MQTT location sharing and remove location from the retained state?" : "Enable retained MQTT location sharing for this adapter?") + "')\">" + String(c6Config.localMqttLocationEnabled ? "Disable location sharing" : "Enable location sharing") + "</button></div>";
     out += "<div class='card'><h2>Offline cache</h2><label><input style='width:auto' type='checkbox' name='offlineCacheEnabled'" + String(c6Config.offlineCacheEnabled ? " checked" : "") + "> Cache History samples, completed journeys and charges during Internet loss</label><p class='muted'>Default: enabled. SOC/Speed History, compact journey summaries and charge summaries use separate bounded journals under this one setting. Sampling and replay pause while MOT Cloud is disabled; queued records are retained. Trustworthy UTC is required. No GPS/location or WiFi identity is stored. Explicitly disabling the cache or factory reset deletes all journals; physical flash access may still expose unencrypted remnants.</p><pre>" + htmlEscape(c6OfflineCacheStatusJson()) + "</pre><pre>" + htmlEscape(c6JourneyEnergyStatusJson()) + "</pre><pre>" + htmlEscape(c6ChargeJournalStatusJson()) + "</pre></div>";
-    out += "<div class='card'><h2>Runtime</h2><label>AWS active envelope interval (ms)</label><input type='number' min='1000' max='3600000' name='pubMs' value='" + String(c6Config.publishIntervalMs) + "'><p class='muted'>Default: 5000 ms while moving. Charging and parked states automatically use slower intervals; relevant state changes publish immediately.</p><label><input style='width:auto' type='checkbox' name='otaEnabled'" + String(c6Config.otaEnabled ? " checked" : "") + "> Enable local OTA</label><label>New admin password</label><input type='password' name='adminPassword' minlength='12' maxlength='63' placeholder='Leave blank to keep current'></div><button class='primary'>Save &amp; reboot</button></form>";
+    out += "<div class='card'><h2>Runtime</h2><label>AWS active envelope interval (ms)</label><input type='number' min='1000' max='3600000' name='pubMs' value='" + String(c6Config.publishIntervalMs) + "'><p class='muted'>Default: 5000 ms while moving. Charging and parked states automatically use slower intervals; relevant state changes publish immediately.</p><label><input style='width:auto' type='checkbox' name='otaEnabled'" + String(c6Config.otaEnabled ? " checked" : "") + "> Enable local OTA</label><hr><label>New admin password</label><input type='password' name='adminPassword' minlength='12' maxlength='63' placeholder='Leave blank to keep current'><p class='muted'>12–63 characters. Leave blank to retain the current administrator password.</p></div><button class='primary'>Save &amp; reboot</button></form>";
     out += "<div class='card'><h2>Backup / restore</h2><p><a href='/api/config/export'>Download backup (without secrets)</a></p><form method='POST' action='/config/import'><textarea name='configJson' rows='8' placeholder='Paste configuration JSON'></textarea><button>Restore &amp; reboot</button></form></div>";
     out += "<div class='card'><h2>Local BLE devices</h2><p>Assign the 12-V battery monitor locally. The same device-slot model reserves front-left, front-right, rear-left and rear-right for later tyre-pressure sensors.</p><p><a href='/peripherals'>Manage local devices</a></p></div>";
     out += "<div class='card'><h2>Factory reset</h2><form method='POST' action='/factory-reset' onsubmit=\"return confirm('Erase all local configuration?')\"><button>Erase configuration &amp; reboot</button></form></div><p><a href='/status'>Status</a></p></body></html>";
@@ -247,19 +255,27 @@ void peripheralsPage()
     String out = header("MOT Local Devices");
     out += "<h1>Local devices</h1><div class='card'><h2>12-V battery monitor</h2>";
     out += "<p>The pairing window is local, lasts two minutes and does not use MOT Cloud. Close every battery-monitor app first because BM2/BM6 permits only one active BLE connection.</p>";
-    out += "<p id='binding'>Loading…</p><button class='primary' id='scan' onclick='startScan()'>Search nearby monitors</button> ";
+    out += "<p id='binding'>Loading…</p><button class='primary' id='scan' onclick='startBatteryScan()'>Search nearby monitors</button> ";
     out += "<button class='secondary-small' onclick='unbindMonitor()'>Unassign monitor</button><div id='candidates'></div><pre id='result'></pre></div>";
-    out += "<div class='card'><h2>Tyre-pressure sensor slots</h2><p>Front left, front right, rear left and rear right are reserved in the local assignment registry. Pairing remains disabled until a real TPMS protocol and stable sensor identity have been qualified.</p></div>";
+    out += "<div class='card'><h2>Tyre-pressure sensors</h2><p>Start a local two-minute search, wake one sensor at a time and assign each observed identity explicitly to its wheel. Searching never changes an assignment.</p>";
+    out += "<button class='primary' onclick='startTpmsScan()'>Search nearby TPMS sensors</button><div id='tpms-bindings'></div><div id='tpms-candidates'></div><pre id='tpms-result'></pre></div>";
     out += "<p><a href='/status'>Status</a> · <a href='/config'>Configuration</a></p>";
     out += R"JS(<script>
-const result=document.getElementById('result'), candidates=document.getElementById('candidates');
+const result=document.getElementById('result'), candidates=document.getElementById('candidates'),tpmsBindings=document.getElementById('tpms-bindings'),tpmsCandidates=document.getElementById('tpms-candidates'),tpmsResult=document.getElementById('tpms-result');
 async function request(path,body){const options=body?{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(body)}:{};const response=await fetch(path,options);const text=await response.text();let data;try{data=JSON.parse(text)}catch(_){data={error:text}}if(!response.ok)throw new Error(data.error||text||response.statusText);return data}
 function render(data){const binding=data.binding||{};document.getElementById('binding').textContent=binding.assigned?`Assigned: ${binding.address} (${String(binding.protocol).toUpperCase()})`:'No battery monitor assigned';const pairing=data.pairing||{};candidates.replaceChildren();const title=document.createElement('p');title.textContent=pairing.active?`Pairing active: ${pairing.remainingSeconds}s remaining`:'Pairing inactive';candidates.append(title);for(const item of pairing.candidates||[]){const row=document.createElement('div');row.className='card';const label=document.createElement('span');label.textContent=`${item.name||'Battery monitor'} · ${item.address} · ${String(item.protocol).toUpperCase()} · ${item.rssi} dBm `;const button=document.createElement('button');button.textContent='Assign';button.onclick=()=>bindMonitor(item.address,item.protocol);row.append(label,button);candidates.append(row)}result.textContent=JSON.stringify({connection:data.connectionMessage,automatic:data.autoDiagnostic,history:data.history},null,2)}
 async function refresh(){try{render(await request('/api/peripherals/battery-monitor'))}catch(error){result.textContent=error.message}}
-async function startScan(){try{render(await request('/api/peripherals/battery-monitor/scan',{}));setTimeout(refresh,16000)}catch(error){result.textContent=error.message}}
+async function startBatteryScan(){try{render(await request('/api/peripherals/battery-monitor/scan',{}));setTimeout(refresh,16000)}catch(error){result.textContent=error.message}}
 async function bindMonitor(address,protocol){if(!confirm(`Assign ${address} as the vehicle battery monitor?`))return;try{render(await request('/api/peripherals/battery-monitor/bind',{address,protocol}));setTimeout(refresh,2000)}catch(error){result.textContent=error.message}}
 async function unbindMonitor(){if(!confirm('Unassign the current battery monitor? Existing local history will be cleared.'))return;try{render(await request('/api/peripherals/battery-monitor/unbind',{}))}catch(error){result.textContent=error.message}}
 refresh();setInterval(refresh,5000);
+const wheelLabels={'front-left':'Front left','front-right':'Front right','rear-left':'Rear left','rear-right':'Rear right'};
+function renderTpms(data){const pairing=data.pairing||{};tpmsBindings.replaceChildren();for(const [index,item] of (data.bindings||[]).entries()){const row=document.createElement('div');row.className='card';const label=document.createElement('span');label.textContent=item.assigned?`${wheelLabels[item.wheel]}: ${item.address} (${String(item.protocol).toUpperCase()}) `:`${wheelLabels[item.wheel]}: unassigned `;const button=document.createElement('button');button.textContent='Unassign';button.disabled=!item.assigned;button.onclick=()=>unbindTpms(index);row.append(label,button);tpmsBindings.append(row)}tpmsCandidates.replaceChildren();const title=document.createElement('p');title.textContent=pairing.active?`TPMS search active: ${pairing.remainingSeconds}s remaining`:'TPMS search inactive';tpmsCandidates.append(title);for(const item of pairing.candidates||[]){const row=document.createElement('div');row.className='card';const label=document.createElement('span');label.textContent=`${item.name||item.id} · ${item.id} · ${item.pressureKpa} kPa · ${item.rssi} dBm `;const select=document.createElement('select');for(const [index,binding] of (data.bindings||[]).entries()){const option=document.createElement('option');option.value=index;option.textContent=wheelLabels[binding.wheel];select.append(option)}const button=document.createElement('button');button.textContent='Assign';button.onclick=()=>bindTpms(select.value,item.address,item.protocol);row.append(label,select,button);tpmsCandidates.append(row)}tpmsResult.textContent=JSON.stringify(data,null,2)}
+async function refreshTpms(){try{renderTpms(await request('/api/peripherals/tpms'))}catch(error){tpmsResult.textContent=error.message}}
+async function startTpmsScan(){try{renderTpms(await request('/api/peripherals/tpms/scan',{}));setTimeout(refreshTpms,4000)}catch(error){tpmsResult.textContent=error.message}}
+async function bindTpms(wheel,address,protocol){if(!confirm('Assign this sensor to the selected wheel?'))return;try{renderTpms(await request('/api/peripherals/tpms/bind',{wheel,address,protocol}))}catch(error){tpmsResult.textContent=error.message}}
+async function unbindTpms(wheel){if(!confirm('Unassign this tyre-pressure sensor?'))return;try{renderTpms(await request('/api/peripherals/tpms/unbind',{wheel}))}catch(error){tpmsResult.textContent=error.message}}
+refreshTpms();setInterval(refreshTpms,5000);
 </script></body></html>)JS";
     server.send(200, "text/html", out);
 }
@@ -293,6 +309,56 @@ void batteryMonitorUnbind()
     if (!requireAdmin() || !LocalWebSecurity::requireSameOrigin(server)) return;
     c6Bm2PairingUnbind();
     server.send(200, "application/json", c6Bm2DiagStatusJson());
+}
+
+void tpmsStatus()
+{
+    if (!requireAdmin()) return;
+    server.send(200, "application/json", c6TpmsProvisioningJson());
+}
+
+void tpmsScan()
+{
+    if (!requireAdmin() || !LocalWebSecurity::requireSameOrigin(server)) return;
+    c6TpmsPairingBegin();
+    const bool started = c6Bm2PairingStart();
+    if (!started) c6TpmsPairingCancel();
+    server.send(started ? 202 : 409, "application/json", c6TpmsProvisioningJson());
+}
+
+bool requestedWheelIndex(uint8_t &wheel)
+{
+    if (!server.hasArg("wheel") || server.arg("wheel").length() != 1 ||
+        server.arg("wheel")[0] < '0' || server.arg("wheel")[0] > '3') return false;
+    wheel = static_cast<uint8_t>(server.arg("wheel")[0] - '0');
+    return true;
+}
+
+void tpmsBind()
+{
+    if (!requireAdmin() || !LocalWebSecurity::requireSameOrigin(server)) return;
+    uint8_t wheel = 0;
+    String error;
+    if (!requestedWheelIndex(wheel) ||
+        !c6TpmsPairingBind(wheel, server.arg("address"), server.arg("protocol"), error)) {
+        if (error.isEmpty()) error = "invalid wheel slot";
+        server.send(409, "application/json", "{\"error\":\"" + jsonEscape(error) + "\"}");
+        return;
+    }
+    server.send(200, "application/json", c6TpmsProvisioningJson());
+}
+
+void tpmsUnbind()
+{
+    if (!requireAdmin() || !LocalWebSecurity::requireSameOrigin(server)) return;
+    uint8_t wheel = 0;
+    String error;
+    if (!requestedWheelIndex(wheel) || !c6TpmsPairingUnbind(wheel, error)) {
+        if (error.isEmpty()) error = "invalid wheel slot";
+        server.send(409, "application/json", "{\"error\":\"" + jsonEscape(error) + "\"}");
+        return;
+    }
+    server.send(200, "application/json", c6TpmsProvisioningJson());
 }
 
 void saveConfig()
@@ -609,11 +675,45 @@ void localMqttLocation()
     server.sendHeader("Location", "/config");
     server.send(303);
 }
+
+void displaySimulationStart()
+{
+    if (!requireAdmin() || !LocalWebSecurity::requireSameOrigin(server)) return;
+    const float speedKmh = server.arg("speedKmh").toFloat();
+    if (!isfinite(speedKmh) || speedKmh < 0.0F || speedKmh > 250.0F ||
+        !c6DisplayBleSetSimulation(
+            static_cast<uint16_t>(lroundf(speedKmh * 10.0F)))) {
+        server.send(400, "text/plain", "Invalid display simulation speed");
+        return;
+    }
+    server.sendHeader("Location", "/status#display-simulation");
+    server.send(303);
+}
+
+void displaySimulationStop()
+{
+    if (!requireAdmin() || !LocalWebSecurity::requireSameOrigin(server)) return;
+    c6DisplayBleStopSimulation();
+    server.sendHeader("Location", "/status#display-simulation");
+    server.send(303);
+}
+
+void displaySimulationDemo()
+{
+    if (!requireAdmin() || !LocalWebSecurity::requireSameOrigin(server)) return;
+    if (!c6DisplayBleSetDemoSimulation(server.arg("mode"))) {
+        server.send(400, "text/plain", "Invalid display presentation mode");
+        return;
+    }
+    server.sendHeader("Location", "/status#display-simulation");
+    server.send(303);
+}
 }
 
 void c6WebSetup()
 {
     LocalWebSecurity::collectSecurityHeaders(server);
+    c6DisplayWifiOtaRegisterRoutes(server);
     server.on("/", HTTP_GET, [] { if (!c6ConfigAdminConfigured()) setupPage(); else if (!c6Config.onboardingComplete) wizardPage(); else statusPage(); });
     server.on("/setup", HTTP_GET, setupPage);
     server.on("/setup", HTTP_POST, setupSave);
@@ -643,11 +743,20 @@ void c6WebSetup()
     server.on("/api/local-mqtt/status", HTTP_GET, [] { if (requireAdmin()) server.send(200, "application/json", c6LocalMqttStatusJson()); });
     server.on("/api/local-mqtt/clear", HTTP_POST, localMqttClear);
     server.on("/api/local-mqtt/location", HTTP_POST, localMqttLocation);
+    server.on("/api/display-simulation/start", HTTP_POST, displaySimulationStart);
+    server.on("/api/display-simulation/demo", HTTP_POST, displaySimulationDemo);
+    server.on("/api/display-simulation/stop", HTTP_POST, displaySimulationStop);
 #if defined(MOT_BM2_DIAGNOSTIC) || defined(MOT_BOARD_NETWORK_BM2)
     server.on("/api/peripherals/battery-monitor", HTTP_GET, batteryMonitorStatus);
     server.on("/api/peripherals/battery-monitor/scan", HTTP_POST, batteryMonitorScan);
     server.on("/api/peripherals/battery-monitor/bind", HTTP_POST, batteryMonitorBind);
     server.on("/api/peripherals/battery-monitor/unbind", HTTP_POST, batteryMonitorUnbind);
+#endif
+#ifdef MOT_TPMS
+    server.on("/api/peripherals/tpms", HTTP_GET, tpmsStatus);
+    server.on("/api/peripherals/tpms/scan", HTTP_POST, tpmsScan);
+    server.on("/api/peripherals/tpms/bind", HTTP_POST, tpmsBind);
+    server.on("/api/peripherals/tpms/unbind", HTTP_POST, tpmsUnbind);
 #endif
     server.on("/config", HTTP_GET, configPage);
     server.on("/save", HTTP_POST, saveConfig);
@@ -667,6 +776,7 @@ void c6WebSetup()
 void c6WebLoop()
 {
     server.handleClient();
+    c6DisplayWifiOtaLoop();
     localOtaLoop();
     if (rebootPending && static_cast<int32_t>(millis() - rebootAtMs) >= 0) ESP.restart();
 }

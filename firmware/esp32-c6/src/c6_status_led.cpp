@@ -16,6 +16,7 @@ namespace {
 constexpr uint8_t STATUS_LED_PIN = 8;
 constexpr uint32_t STATUS_UPDATE_MS = 40;
 constexpr uint32_t PULSE_PERIOD_MS = 2000;
+constexpr uint32_t OTA_BLINK_HALF_PERIOD_MS = 250;
 
 struct Color {
     uint8_t red;
@@ -32,6 +33,7 @@ uint32_t lastUpdateMs = 0;
 Color lastColor = {255, 255, 255};
 #endif
 bool errorActive = false;
+bool otaDownloadActive = false;
 
 #ifndef MOT_XIAO_BOARD
 uint8_t pulseBrightness(uint32_t now, uint8_t minimum, uint8_t maximum)
@@ -48,6 +50,10 @@ Color desiredColor(uint32_t now)
     if (errorActive) {
         const uint8_t brightness = pulseBrightness(now, 2, 16);
         return {brightness, 0, 0};
+    }
+    if (otaDownloadActive) {
+        const bool on = (now / OTA_BLINK_HALF_PERIOD_MS) % 2U == 0U;
+        return on ? Color{16, 8, 0} : Color{0, 0, 0};
     }
     if (!c6Config.onboardingComplete) {
         const uint8_t brightness = pulseBrightness(now, 2, 10);
@@ -98,4 +104,10 @@ void c6StatusLedLoop()
 void c6StatusLedSetError(bool active)
 {
     errorActive = active;
+}
+
+void c6StatusLedSetOtaDownload(bool active)
+{
+    otaDownloadActive = active;
+    c6StatusLedLoop();
 }

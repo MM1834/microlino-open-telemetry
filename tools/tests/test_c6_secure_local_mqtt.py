@@ -41,7 +41,10 @@ class C6SecureLocalMqttTests(unittest.TestCase):
         self.assertIn("AWS_TLS_PAUSE_STABLE_MS = 5000", AWS)
         self.assertIn("readyForTlsPauseSnapshot", AWS)
         ready = AWS.split("bool c6AwsReadyForTlsPause()", 1)[1].split("\n}", 1)[0]
-        self.assertIn("#ifdef MOT_DISPLAY_BLE", ready)
+        self.assertIn(
+            "#if defined(MOT_DISPLAY_BLE) || defined(MOT_REMOTE_OTA_ENABLED)",
+            ready,
+        )
         self.assertIn("return readyForTlsPauseSnapshot", ready)
 
     def test_controlled_aws_tls_handoff_does_not_trigger_failure_backoff(self) -> None:

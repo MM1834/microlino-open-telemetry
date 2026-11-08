@@ -1,0 +1,509 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Isolated, default-disabled MOT REMOTE-OTA-001 control plane
+
+Parameters:
+  AllowlistedThingName:
+    Type: String
+    Description: Exact controlled AWS IoT Thing used by the first physical probe
+  AllowlistedCertificateArn:
+    Type: String
+    Description: Exact existing certificate ARN attached to the controlled Thing
+    AllowedPattern: "^arn:[^:]+:iot:[^:]+:[0-9]{12}:cert/[A-Za-z0-9]+$"
+  EnableJobCreation:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+  ArtifactKeyPrefix:
+    Type: String
+    Default: releases/
+    AllowedPattern: "^[A-Za-z0-9._/-]+/$"
+  DownloadUrlTtlSeconds:
+    Type: Number
+    Default: 3600
+    MinValue: 300
+    MaxValue: 86400
+  AllowlistedVehicleId:
+    Type: String
+    AllowedPattern: "^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$"
+  SecondaryVehicleId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$"
+  SecondaryThingName:
+    Type: String
+    Default: ""
+  SecondaryCertificateArn:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^arn:[^:]+:iot:[^:]+:[0-9]{12}:cert/[A-Za-z0-9]+$"
+  TertiaryVehicleId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$"
+  TertiaryThingName:
+    Type: String
+    Default: ""
+  TertiaryCertificateArn:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^arn:[^:]+:iot:[^:]+:[0-9]{12}:cert/[A-Za-z0-9]+$"
+  QuaternaryVehicleId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$"
+  QuaternaryThingName:
+    Type: String
+    Default: ""
+  QuinaryVehicleId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$"
+  QuinaryThingName:
+    Type: String
+    Default: ""
+  SenaryVehicleId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$"
+  SenaryThingName:
+    Type: String
+    Default: ""
+  SeptenaryVehicleId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$"
+  SeptenaryThingName:
+    Type: String
+    Default: ""
+  OctonaryVehicleId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$"
+  OctonaryThingName:
+    Type: String
+    Default: ""
+  NonaryVehicleId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$"
+  NonaryThingName:
+    Type: String
+    Default: ""
+  UserVehicleAccessTableName:
+    Type: String
+  CognitoIssuerUrl:
+    Type: String
+  CognitoUserPoolClientId:
+    Type: String
+  ApiAllowedOrigin:
+    Type: String
+    AllowedPattern: "^https://[^ ]+$"
+
+Conditions:
+  SecondaryTargetIsConfigured: !And
+    - !Not [!Equals [!Ref SecondaryVehicleId, ""]]
+    - !Not [!Equals [!Ref SecondaryThingName, ""]]
+    - !Not [!Equals [!Ref SecondaryCertificateArn, ""]]
+  TertiaryTargetIsConfigured: !And
+    - !Not [!Equals [!Ref TertiaryVehicleId, ""]]
+    - !Not [!Equals [!Ref TertiaryThingName, ""]]
+    - !Not [!Equals [!Ref TertiaryCertificateArn, ""]]
+  QuaternaryTargetIsConfigured: !And
+    - !Not [!Equals [!Ref QuaternaryVehicleId, ""]]
+    - !Not [!Equals [!Ref QuaternaryThingName, ""]]
+  QuinaryTargetIsConfigured: !And
+    - !Not [!Equals [!Ref QuinaryVehicleId, ""]]
+    - !Not [!Equals [!Ref QuinaryThingName, ""]]
+  SenaryTargetIsConfigured: !And
+    - !Not [!Equals [!Ref SenaryVehicleId, ""]]
+    - !Not [!Equals [!Ref SenaryThingName, ""]]
+  SeptenaryTargetIsConfigured: !And
+    - !Not [!Equals [!Ref SeptenaryVehicleId, ""]]
+    - !Not [!Equals [!Ref SeptenaryThingName, ""]]
+  OctonaryTargetIsConfigured: !And
+    - !Not [!Equals [!Ref OctonaryVehicleId, ""]]
+    - !Not [!Equals [!Ref OctonaryThingName, ""]]
+  NonaryTargetIsConfigured: !And
+    - !Not [!Equals [!Ref NonaryVehicleId, ""]]
+    - !Not [!Equals [!Ref NonaryThingName, ""]]
+
+Resources:
+  RemoteOtaSigningKey:
+    Type: AWS::KMS::Key
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: REMOTE-OTA-001 ECDSA P-256 release signing key
+      Enabled: true
+      KeySpec: ECC_NIST_P256
+      KeyUsage: SIGN_VERIFY
+      KeyPolicy:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AccountAdministration
+            Effect: Allow
+            Principal:
+              AWS: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"
+            Action: "kms:*"
+            Resource: "*"
+
+  RemoteOtaSigningKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: alias/mot-remote-ota-pilot-signing-v1
+      TargetKeyId: !Ref RemoteOtaSigningKey
+
+  RemoteOtaArtifactBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      VersioningConfiguration:
+        Status: Enabled
+
+  RemoteOtaAudit:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      AttributeDefinitions:
+        - AttributeName: jobId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: jobId
+          KeyType: HASH
+
+  RemoteOtaReleaseCatalog:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      AttributeDefinitions:
+        - AttributeName: releaseId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: releaseId
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+
+  RemoteOtaJobFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: python3.12
+      Handler: handler.handler
+      CodeUri: function/
+      Timeout: 15
+      MemorySize: 128
+      ReservedConcurrentExecutions: 1
+      Environment:
+        Variables:
+          ALLOWLISTED_THING_NAME: !Ref AllowlistedThingName
+          ALLOWLISTED_VEHICLE_ID: !Ref AllowlistedVehicleId
+          ALLOWLISTED_TARGETS: !Sub "${AllowlistedVehicleId}=${AllowlistedThingName},${SecondaryVehicleId}=${SecondaryThingName},${TertiaryVehicleId}=${TertiaryThingName},${QuaternaryVehicleId}=${QuaternaryThingName},${QuinaryVehicleId}=${QuinaryThingName},${SenaryVehicleId}=${SenaryThingName},${SeptenaryVehicleId}=${SeptenaryThingName},${OctonaryVehicleId}=${OctonaryThingName},${NonaryVehicleId}=${NonaryThingName}"
+          ENABLE_JOB_CREATION: !Ref EnableJobCreation
+          ARTIFACT_BUCKET_NAME: !Ref RemoteOtaArtifactBucket
+          ARTIFACT_KEY_PREFIX: !Ref ArtifactKeyPrefix
+          DOWNLOAD_URL_TTL_SECONDS: !Ref DownloadUrlTtlSeconds
+          AUDIT_TABLE_NAME: !Ref RemoteOtaAudit
+          AWS_ACCOUNT_ID: !Ref AWS::AccountId
+          SIGNING_KEY_ARN: !GetAtt RemoteOtaSigningKey.Arn
+          SIGNING_KEY_ID: mot-remote-ota-p256-v1
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref RemoteOtaAudit
+        - S3ReadPolicy:
+            BucketName: !Ref RemoteOtaArtifactBucket
+        - Statement:
+            - Effect: Allow
+              Action: iot:CreateJob
+              Resource:
+                - !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:job/mot-remote-ota-*"
+                - !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:thing/${AllowlistedThingName}"
+                - !If [SecondaryTargetIsConfigured, !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:thing/${SecondaryThingName}", !Ref "AWS::NoValue"]
+                - !If [TertiaryTargetIsConfigured, !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:thing/${TertiaryThingName}", !Ref "AWS::NoValue"]
+                - !If [QuaternaryTargetIsConfigured, !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:thing/${QuaternaryThingName}", !Ref "AWS::NoValue"]
+                - !If [QuinaryTargetIsConfigured, !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:thing/${QuinaryThingName}", !Ref "AWS::NoValue"]
+                - !If [SenaryTargetIsConfigured, !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:thing/${SenaryThingName}", !Ref "AWS::NoValue"]
+                - !If [SeptenaryTargetIsConfigured, !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:thing/${SeptenaryThingName}", !Ref "AWS::NoValue"]
+                - !If [OctonaryTargetIsConfigured, !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:thing/${OctonaryThingName}", !Ref "AWS::NoValue"]
+                - !If [NonaryTargetIsConfigured, !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:thing/${NonaryThingName}", !Ref "AWS::NoValue"]
+            - Effect: Allow
+              Action: iot:DescribeThing
+              Resource:
+                - !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:thing/${AllowlistedThingName}"
+                - !If [SecondaryTargetIsConfigured, !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:thing/${SecondaryThingName}", !Ref "AWS::NoValue"]
+                - !If [TertiaryTargetIsConfigured, !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:thing/${TertiaryThingName}", !Ref "AWS::NoValue"]
+                - !If [QuaternaryTargetIsConfigured, !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:thing/${QuaternaryThingName}", !Ref "AWS::NoValue"]
+                - !If [QuinaryTargetIsConfigured, !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:thing/${QuinaryThingName}", !Ref "AWS::NoValue"]
+                - !If [SenaryTargetIsConfigured, !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:thing/${SenaryThingName}", !Ref "AWS::NoValue"]
+                - !If [SeptenaryTargetIsConfigured, !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:thing/${SeptenaryThingName}", !Ref "AWS::NoValue"]
+                - !If [OctonaryTargetIsConfigured, !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:thing/${OctonaryThingName}", !Ref "AWS::NoValue"]
+                - !If [NonaryTargetIsConfigured, !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:thing/${NonaryThingName}", !Ref "AWS::NoValue"]
+            - Effect: Allow
+              Action:
+                - iot:GetPolicy
+                - iot:ListPolicyVersions
+                - iot:CreatePolicyVersion
+                - iot:DeletePolicyVersion
+              Resource:
+                - !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:policy/${AllowlistedThingName}-policy"
+                - !If [SecondaryTargetIsConfigured, !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:policy/${SecondaryThingName}-policy", !Ref "AWS::NoValue"]
+                - !If [TertiaryTargetIsConfigured, !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:policy/${TertiaryThingName}-policy", !Ref "AWS::NoValue"]
+                - !If [QuaternaryTargetIsConfigured, !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:policy/${QuaternaryThingName}-policy", !Ref "AWS::NoValue"]
+                - !If [QuinaryTargetIsConfigured, !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:policy/${QuinaryThingName}-policy", !Ref "AWS::NoValue"]
+                - !If [SenaryTargetIsConfigured, !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:policy/${SenaryThingName}-policy", !Ref "AWS::NoValue"]
+                - !If [SeptenaryTargetIsConfigured, !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:policy/${SeptenaryThingName}-policy", !Ref "AWS::NoValue"]
+                - !If [OctonaryTargetIsConfigured, !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:policy/${OctonaryThingName}-policy", !Ref "AWS::NoValue"]
+                - !If [NonaryTargetIsConfigured, !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:policy/${NonaryThingName}-policy", !Ref "AWS::NoValue"]
+            - Effect: Allow
+              Action: kms:Sign
+              Resource: !GetAtt RemoteOtaSigningKey.Arn
+
+  RemoteOtaPortalFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: python3.12
+      Handler: portal_handler.handler
+      CodeUri: function/
+      Timeout: 15
+      MemorySize: 128
+      ReservedConcurrentExecutions: 2
+      Environment:
+        Variables:
+          ACCESS_TABLE_NAME: !Ref UserVehicleAccessTableName
+          RELEASE_TABLE_NAME: !Ref RemoteOtaReleaseCatalog
+          AUDIT_TABLE_NAME: !Ref RemoteOtaAudit
+          JOB_FUNCTION_NAME: !Ref RemoteOtaJobFunction
+          JOB_CREATION_ENABLED: !Ref EnableJobCreation
+          ALLOWLISTED_VEHICLE_ID: !Ref AllowlistedVehicleId
+          ALLOWLISTED_THING_NAME: !Ref AllowlistedThingName
+          ALLOWLISTED_TARGETS: !Sub "${AllowlistedVehicleId}=${AllowlistedThingName},${SecondaryVehicleId}=${SecondaryThingName},${TertiaryVehicleId}=${TertiaryThingName},${QuaternaryVehicleId}=${QuaternaryThingName},${QuinaryVehicleId}=${QuinaryThingName},${SenaryVehicleId}=${SenaryThingName},${SeptenaryVehicleId}=${SeptenaryThingName},${OctonaryVehicleId}=${OctonaryThingName},${NonaryVehicleId}=${NonaryThingName}"
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref UserVehicleAccessTableName
+        - DynamoDBReadPolicy:
+            TableName: !Ref RemoteOtaReleaseCatalog
+        - DynamoDBReadPolicy:
+            TableName: !Ref RemoteOtaAudit
+        - LambdaInvokePolicy:
+            FunctionName: !Ref RemoteOtaJobFunction
+
+  RemoteOtaAuditSyncFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: python3.12
+      Handler: audit_sync.handler
+      CodeUri: function/
+      Timeout: 30
+      MemorySize: 128
+      ReservedConcurrentExecutions: 1
+      Environment:
+        Variables:
+          AUDIT_TABLE_NAME: !Ref RemoteOtaAudit
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref RemoteOtaAudit
+        - Statement:
+            - Effect: Allow
+              Action: iot:DescribeJobExecution
+              Resource:
+                - !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:job/mot-remote-ota-*"
+                - !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:thing/${AllowlistedThingName}"
+                - !If [SecondaryTargetIsConfigured, !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:thing/${SecondaryThingName}", !Ref "AWS::NoValue"]
+                - !If [TertiaryTargetIsConfigured, !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:thing/${TertiaryThingName}", !Ref "AWS::NoValue"]
+                - !If [QuaternaryTargetIsConfigured, !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:thing/${QuaternaryThingName}", !Ref "AWS::NoValue"]
+                - !If [QuinaryTargetIsConfigured, !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:thing/${QuinaryThingName}", !Ref "AWS::NoValue"]
+                - !If [SenaryTargetIsConfigured, !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:thing/${SenaryThingName}", !Ref "AWS::NoValue"]
+                - !If [SeptenaryTargetIsConfigured, !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:thing/${SeptenaryThingName}", !Ref "AWS::NoValue"]
+                - !If [OctonaryTargetIsConfigured, !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:thing/${OctonaryThingName}", !Ref "AWS::NoValue"]
+                - !If [NonaryTargetIsConfigured, !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:thing/${NonaryThingName}", !Ref "AWS::NoValue"]
+      Events:
+        AuditSyncSchedule:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: rate(1 minute)
+            State: ENABLED
+            Description: Reconcile isolated REMOTE-OTA-001 AWS IoT Jobs into audit
+
+  RemoteOtaPortalApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: mot-remote-ota-pilot
+      ProtocolType: HTTP
+      CorsConfiguration:
+        AllowOrigins: [!Ref ApiAllowedOrigin]
+        AllowMethods: [GET, POST, OPTIONS]
+        AllowHeaders: [authorization, content-type]
+        MaxAge: 300
+
+  RemoteOtaPortalAuthorizer:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Properties:
+      ApiId: !Ref RemoteOtaPortalApi
+      AuthorizerType: JWT
+      IdentitySource: ["$request.header.Authorization"]
+      Name: cognito-jwt
+      JwtConfiguration:
+        Audience: [!Ref CognitoUserPoolClientId]
+        Issuer: !Ref CognitoIssuerUrl
+
+  RemoteOtaPortalIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref RemoteOtaPortalApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt RemoteOtaPortalFunction.Arn
+      PayloadFormatVersion: "2.0"
+
+  RemoteOtaCreateJobRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref RemoteOtaPortalApi
+      RouteKey: "POST /api/remote-ota/jobs"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref RemoteOtaPortalAuthorizer
+      Target: !Sub "integrations/${RemoteOtaPortalIntegration}"
+
+  RemoteOtaReleaseCatalogRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref RemoteOtaPortalApi
+      RouteKey: "GET /api/remote-ota/releases"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref RemoteOtaPortalAuthorizer
+      Target: !Sub "integrations/${RemoteOtaPortalIntegration}"
+
+  RemoteOtaJobHistoryRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref RemoteOtaPortalApi
+      RouteKey: "GET /api/remote-ota/jobs"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref RemoteOtaPortalAuthorizer
+      Target: !Sub "integrations/${RemoteOtaPortalIntegration}"
+
+  RemoteOtaJobStatusRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref RemoteOtaPortalApi
+      RouteKey: "GET /api/remote-ota/jobs/{jobId}"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref RemoteOtaPortalAuthorizer
+      Target: !Sub "integrations/${RemoteOtaPortalIntegration}"
+
+  RemoteOtaPortalStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref RemoteOtaPortalApi
+      StageName: $default
+      AutoDeploy: true
+
+  RemoteOtaPortalInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref RemoteOtaPortalFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${RemoteOtaPortalApi}/*/*/api/remote-ota/*"
+
+  RemoteOtaDevicePolicy:
+    Type: AWS::IoT::Policy
+    Properties:
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: iot:Subscribe
+            Resource:
+              - !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topicfilter/$aws/things/${!iot:Connection.Thing.ThingName}/jobs/notify-next"
+              - !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topicfilter/$aws/things/${!iot:Connection.Thing.ThingName}/jobs/start-next/*"
+          - Effect: Allow
+            Action: iot:Receive
+            Resource:
+              - !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/$aws/things/${!iot:Connection.Thing.ThingName}/jobs/notify-next"
+              - !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/$aws/things/${!iot:Connection.Thing.ThingName}/jobs/start-next/*"
+          - Effect: Allow
+            Action: iot:Publish
+            Resource:
+              - !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/$aws/things/${!iot:Connection.Thing.ThingName}/jobs/start-next"
+              - !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/$aws/things/${!iot:Connection.Thing.ThingName}/jobs/*/update"
+
+  RemoteOtaDevicePolicyAttachment:
+    Type: AWS::IoT::PolicyPrincipalAttachment
+    Properties:
+      PolicyName: !Ref RemoteOtaDevicePolicy
+      Principal: !Ref AllowlistedCertificateArn
+
+  RemoteOtaSecondaryDevicePolicyAttachment:
+    Type: AWS::IoT::PolicyPrincipalAttachment
+    Condition: SecondaryTargetIsConfigured
+    Properties:
+      PolicyName: !Ref RemoteOtaDevicePolicy
+      Principal: !Ref SecondaryCertificateArn
+
+  RemoteOtaTertiaryDevicePolicyAttachment:
+    Type: AWS::IoT::PolicyPrincipalAttachment
+    Condition: TertiaryTargetIsConfigured
+    Properties:
+      PolicyName: !Ref RemoteOtaDevicePolicy
+      Principal: !Ref TertiaryCertificateArn
+
+  RemoteOtaJobFunctionErrors:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: REMOTE-OTA-001 job-creation Lambda errors
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref RemoteOtaJobFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+
+Outputs:
+  ArtifactBucketName:
+    Value: !Ref RemoteOtaArtifactBucket
+  AuditTableName:
+    Value: !Ref RemoteOtaAudit
+  JobFunctionName:
+    Value: !Ref RemoteOtaJobFunction
+  JobCreationEnabled:
+    Value: !Ref EnableJobCreation
+  AllowlistedThingName:
+    Value: !Ref AllowlistedThingName
+  DevicePolicyName:
+    Value: !Ref RemoteOtaDevicePolicy
+  SigningKeyArn:
+    Value: !GetAtt RemoteOtaSigningKey.Arn
+  SigningKeyId:
+    Value: mot-remote-ota-p256-v1
+  ReleaseCatalogTableName:
+    Value: !Ref RemoteOtaReleaseCatalog
+  PortalApiBaseUrl:
+    Value: !Sub "https://${RemoteOtaPortalApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}"
+  PortalFunctionName:
+    Value: !Ref RemoteOtaPortalFunction
+  AuditSyncFunctionName:
+    Value: !Ref RemoteOtaAuditSyncFunction

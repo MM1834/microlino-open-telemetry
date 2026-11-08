@@ -9,7 +9,8 @@
 > **Safety hold lifted 2026-09-17:** Two physical runs accepted the explicit
 > reset pulse. The previously valid N16 users now have exact REV29 grants.
 
-> **Current catalog:** N16 `C6-001-REV44-AWS`; XIAO `C6-001-REV36-AWS`.
+> **Current catalog:** N16 `C6-001-REV74-BLE-SCAN-MEMORY-GUARD`; XIAO
+> `C6-001-REV36-AWS`.
 > Existing older grants remain bound to their exact prior release and were not
 > migrated.
 
@@ -365,6 +366,20 @@ environment matches REV44 and current error logs are empty. Existing grants
 were not migrated. With immutable packaging, exact authorization, both hardware
 targets, physical reset recovery and the production catalog path established,
 WEBFLASH-001 is complete; later firmware promotions use this operating path.
+
+### REV46 N16 promotion
+
+On 2026-10-20 the N16 catalog advanced to `C6-001-REV46-AWS`; XIAO remains
+unchanged on REV36. The configuration-preserving application-only artifact is
+1,933,232 bytes with SHA-256
+`716429bc60d9a6321693bc12a03ad65d238cd9478e7106f436e76c14a6c14a1d`.
+Private S3 read-back was byte-identical and confirms AES256 encryption and
+object version `J2KkH2R3CG.HEE5Y.nUwp.M6GqeqYG2d`.
+
+Replacement-free Change Set `n16-webflash-rev46-20261020` reached
+`UPDATE_COMPLETE`. The later RC8 display catalog activation retained REV46
+exactly. Lambda is active/successful, current error logs are empty and anonymous
+firmware access returns HTTP 401. Existing grants were not migrated.
 
 ### Deferred bootloader entry
 

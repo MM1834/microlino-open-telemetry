@@ -231,6 +231,14 @@ bool MotAwsIotClient::connected() {
     return mqtt_.connected();
 }
 
+bool MotAwsIotClient::serviceMessages() {
+    if (!mqtt_.connected()) return false;
+    const bool ok = mqtt_.loop();
+    status_.connected = mqtt_.connected();
+    status_.mqttState = mqtt_.state();
+    return ok && status_.connected;
+}
+
 bool MotAwsIotClient::timeValid() const {
     return time(nullptr) >= MIN_VALID_UTC;
 }
@@ -415,6 +423,16 @@ void MotAwsIotClient::disconnect() {
     status_.reconnectDelayMs = reconnectDelayMs_;
 }
 
+void MotAwsIotClient::resetNetworkSession() {
+    disconnect();
+    // A successful WiFi profile/IP transition is a new transport path, not a
+    // continuation of the previous path's failures. Retry immediately with a
+    // fresh socket and the base backoff.
+    lastReconnectAttemptMs_ = 0;
+    status_.consecutiveConnectFailures = 0;
+    status_.message = "AWS IoT network session reset";
+}
+
 void MotAwsIotClient::setMinimalBirth(bool minimal) {
     minimalBirth_ = minimal;
 }
@@ -496,6 +514,31 @@ void MotAwsIotClient::setMessageCallback(MotAwsMessageCallback callback) {
 bool MotAwsIotClient::subscribe(const char* suffix, uint8_t qos) {
     if (!mqtt_.connected() || suffix == nullptr || *suffix == '\0') return false;
     return mqtt_.subscribe(topic(suffix).c_str(), qos);
+}
+
+bool MotAwsIotClient::publishAbsolute(
+    const String& absoluteTopic,
+    const String& payload,
+    bool retained
+) {
+    if (!mqtt_.connected() || absoluteTopic.isEmpty()) return false;
+    const bool ok = mqtt_.publish(
+        absoluteTopic.c_str(), payload.c_str(), retained);
+    status_.mqttState = mqtt_.state();
+    if (ok) {
+        status_.publishCount++;
+        status_.payloadBytes += payload.length();
+        status_.mqttPublishBytes += absoluteTopic.length() + payload.length();
+    }
+    return ok;
+}
+
+bool MotAwsIotClient::subscribeAbsolute(
+    const String& absoluteTopic,
+    uint8_t qos
+) {
+    if (!mqtt_.connected() || absoluteTopic.isEmpty()) return false;
+    return mqtt_.subscribe(absoluteTopic.c_str(), qos);
 }
 
 const char* MotAwsIotClient::resetReasonText() {

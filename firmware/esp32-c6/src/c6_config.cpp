@@ -131,7 +131,17 @@ void c6ConfigLoad()
 #ifdef MOT_BATTERY_MONITOR_MIGRATION_ADDRESS
     // One-time migration for the B.025 pilot image. Once stored in NVS the
     // assignment is fully local and can be changed without another firmware.
-    if (!boardBatteryBindingStored && c6Config.localPeripherals[0].address.isEmpty()) {
+    // The temporary B.025 discovery image additionally restores its accepted
+    // baseline monitor when the slot is empty. This gives protocol discovery a
+    // stable known-device comparison even after switching OTA/factory slots.
+    // Production images retain the strict one-time/unassignable behavior.
+    if (
+#ifdef MOT_BLE_SENSOR_DISCOVERY
+        c6Config.localPeripherals[0].address.isEmpty()
+#else
+        !boardBatteryBindingStored && c6Config.localPeripherals[0].address.isEmpty()
+#endif
+    ) {
         c6Config.localPeripherals[0].address = MOT_BATTERY_MONITOR_MIGRATION_ADDRESS;
         c6Config.localPeripherals[0].protocol = "bm2";
     }
@@ -139,7 +149,10 @@ void c6ConfigLoad()
     preferences.end();
 
 #ifdef MOT_BATTERY_MONITOR_MIGRATION_ADDRESS
-    if (!boardBatteryBindingStored &&
+    if (
+#ifndef MOT_BLE_SENSOR_DISCOVERY
+        !boardBatteryBindingStored &&
+#endif
         !c6Config.localPeripherals[0].address.isEmpty()) {
         preferences.begin(PREFERENCES_NAMESPACE, false);
         preferences.putString(LOCAL_PERIPHERAL_ADDRESS_KEYS[0],

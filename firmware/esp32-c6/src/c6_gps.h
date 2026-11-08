@@ -12,6 +12,7 @@ uint64_t c6GpsChars();
 String c6GpsMessage();
 double c6GpsLatitude();
 double c6GpsLongitude();
+uint32_t c6GpsLocationAgeMs();
 double c6GpsSpeedKmph();
 bool c6GpsAltitudeValid();
 bool c6GpsAltitudePublishable(bool moving);

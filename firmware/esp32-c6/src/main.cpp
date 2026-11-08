@@ -17,14 +17,17 @@
 #include "c6_data_volume.h"
 #include "c6_dual_can.h"
 #include "c6_display_ble.h"
+#include "c6_display_wifi_ota.h"
 #include "c6_gps.h"
 #include "c6_journey_energy.h"
 #include "c6_lock_discovery.h"
 #include "c6_local_mqtt.h"
 #include "c6_network.h"
 #include "c6_offline_cache.h"
+#include "c6_remote_ota.h"
 #include "c6_status_led.h"
 #include "c6_telemetry_cadence.h"
+#include "c6_tpms.h"
 #include "system/device_id.h"
 #include "system/version.h"
 #include "c6_web.h"
@@ -122,6 +125,8 @@ void printSupportStatus()
                   c6NetworkLastDisconnectWasManagerInitiated() ? "yes" : "no");
     Serial.println("Support AWS: " + c6AwsStatus());
     Serial.println("Support cache: " + c6OfflineCacheStatusJson());
+    Serial.println("Support remote OTA: " + c6RemoteOtaStatusJson());
+    Serial.println("Support TPMS: " + c6TpmsStatusJson());
     Serial.printf("Support time: valid=%s epoch=%lld\n",
                   now >= 1700000000 ? "yes" : "no", static_cast<long long>(now));
     printSupportCanStatus(0);
@@ -139,6 +144,20 @@ void handleSerialCommand(String command)
     }
     if (normalized == "support status") {
         printSupportStatus();
+        return;
+    }
+    if (normalized == "remote ota status") {
+        Serial.println("Remote OTA: " + c6RemoteOtaStatusJson());
+        return;
+    }
+    if (normalized == "remote ota enable" || normalized == "remote ota disable") {
+        const bool enabled = normalized == "remote ota enable";
+        if (!c6RemoteOtaSetRuntimeEnabled(enabled)) {
+            Serial.println("Remote OTA change rejected: update/confirmation active or setting could not be saved");
+            return;
+        }
+        Serial.printf("Remote OTA: %s (saved; reboot not required)\n",
+                      enabled ? "enabled" : "disabled");
         return;
     }
     if (normalized == "bm2 scan") {
@@ -165,12 +184,58 @@ void handleSerialCommand(String command)
         c6Bm2DiagDisconnect();
         return;
     }
+    if (normalized == "bm2 unbind") {
+        c6Bm2PairingUnbind();
+        Serial.println("BM2 battery monitor assignment removed");
+        return;
+    }
     if (normalized == "bm2 history") {
         if (!c6Bm2DiagRequestHistory()) Serial.println("BM2 history request was not started");
         return;
     }
+    if (normalized == "bm6 history") {
+        if (!c6Bm6DiagRequestHistory()) Serial.println("BM6 history request was not started");
+        return;
+    }
     if (normalized == "bm2 history dump") {
         c6Bm2DiagDumpHistory();
+        return;
+    }
+    if (normalized == "tpms status") {
+        c6TpmsPrintStatus();
+        return;
+    }
+    if (normalized == "tpms scan") {
+        c6TpmsPairingBegin();
+        if (!c6Bm2PairingStart()) {
+            c6TpmsPairingCancel();
+            Serial.println("TPMS pairing scan not started (not available or already running)");
+        }
+        return;
+    }
+    if (normalized == "tpms pairing") {
+        Serial.println("TPMS pairing: " + c6TpmsProvisioningJson());
+        return;
+    }
+    if (normalized.startsWith("tpms bind ")) {
+        // Local service-console equivalent of the authenticated WebUI action:
+        // tpms bind <0..3> <ble-address> <tpms-00ac|tpms-0100>
+        const int firstSpace = command.indexOf(' ', 10);
+        const int secondSpace = firstSpace < 0 ? -1 : command.indexOf(' ', firstSpace + 1);
+        if (command.length() < 12 || command[10] < '0' || command[10] > '3' ||
+            firstSpace < 0 || secondSpace < 0) {
+            Serial.println("Usage: tpms bind <0..3> <address> <tpms-00ac|tpms-0100>");
+            return;
+        }
+        const uint8_t wheel = static_cast<uint8_t>(command[10] - '0');
+        const String address = command.substring(firstSpace + 1, secondSpace);
+        const String protocol = command.substring(secondSpace + 1);
+        String error;
+        if (!c6TpmsPairingBind(wheel, address, protocol, error)) {
+            Serial.println("TPMS bind failed: " + error);
+            return;
+        }
+        Serial.println("TPMS binding saved: " + c6TpmsProvisioningJson());
         return;
     }
     if (normalized == "scan reset") {
@@ -373,7 +438,7 @@ void handleSerialCommand(String command)
     }
 
     if (!normalized.startsWith("profile ")) {
-        Serial.println("Commands: support status | profiles | profile <1|2> <display|v1|v2|disabled> | bm2 scan | bm2 stop | bm2 status | bm2 connect | bm6 connect | bm2 disconnect | bm2 history | bm2 history dump | scan reset | scan dump | drive reset | drive dump | drive trace | soc reset | soc mark | soc dump | soc diff | soc 48d | vcu reset | vcu dump | version search | lock reset | lock start | lock stop | lock dump | lock diff | wifi status | wifi set <ssid>|<password> | wifi clear | wifi2 set <ssid>|<password> | wifi2 clear | setup status | admin recover | aws status | aws enable | aws disable | mqtt status | mqtt enable | mqtt disable | volume status | volume reset | cache status | cache enable | cache disable | cache purge | energy status | abrp status | abrp send | abrp enable | abrp disable | abrp clear");
+        Serial.println("Commands: support status | profiles | profile <1|2> <display|v1|v2|disabled> | remote ota status | remote ota enable | remote ota disable | bm2 scan | bm2 stop | bm2 status | bm2 connect | bm6 connect | bm2 disconnect | bm2 unbind | bm2 history | bm2 history dump | tpms scan | tpms status | tpms pairing | scan reset | scan dump | drive reset | drive dump | drive trace | soc reset | soc mark | soc dump | soc diff | soc 48d | vcu reset | vcu dump | version search | lock reset | lock start | lock stop | lock dump | lock diff | wifi status | wifi set <ssid>|<password> | wifi clear | wifi2 set <ssid>|<password> | wifi2 clear | setup status | admin recover | aws status | aws enable | aws disable | mqtt status | mqtt enable | mqtt disable | volume status | volume reset | cache status | cache enable | cache disable | cache purge | energy status | abrp status | abrp send | abrp enable | abrp disable | abrp clear");
         return;
     }
 
@@ -438,13 +503,14 @@ void setup()
     c6AbrpSetup();
     c6DataVolumeSetup();
     c6DisplayBleSetup();
-#ifdef MOT_DISPLAY_BLE
+#if defined(MOT_DISPLAY_BLE) || defined(MOT_REMOTE_OTA_ENABLED)
     c6CloudWorkerSetup();
 #endif
     c6Bm2DiagSetup();
+    c6TpmsSetup();
     c6DriveCaptureReset();
     c6LockDiscoveryReset();
-    Serial.println("Console: support status | profiles | profile <1|2> <display|v1|v2|disabled> | bm2 scan | bm2 stop | bm2 status | bm2 connect | bm6 connect | bm2 disconnect | bm2 history | bm2 history dump | wifi status | wifi/wifi2 set <ssid>|<password> | wifi/wifi2 clear | setup status | admin recover | aws status | aws enable | aws disable | mqtt status | mqtt enable | mqtt disable | cache status | cache enable | cache disable | cache purge | abrp status | abrp send | abrp enable | abrp disable | abrp clear");
+    Serial.println("Console: support status | profiles | profile <1|2> <display|v1|v2|disabled> | bm2 scan | bm2 stop | bm2 status | bm2 connect | bm6 connect | bm2 disconnect | bm2 unbind | bm2 history | bm2 history dump | tpms status | wifi status | wifi/wifi2 set <ssid>|<password> | wifi/wifi2 clear | setup status | admin recover | aws status | aws enable | aws disable | mqtt status | mqtt enable | mqtt disable | cache status | cache enable | cache disable | cache purge | abrp status | abrp send | abrp enable | abrp disable | abrp clear");
 }
 
 void loop()
@@ -455,13 +521,15 @@ void loop()
     c6GpsLoop();
     c6TelemetryCadenceUpdate();
     c6NetworkLoop();
-    c6AwsPrepareNetwork();
-    c6LocalMqttPrepareNetwork();
+    if (!c6DisplayWifiOtaExclusiveMode()) {
+        c6AwsPrepareNetwork();
+        c6LocalMqttPrepareNetwork();
+    }
     c6WebLoop();
     c6DisplayBleLoop();
     uint32_t serviceStartedMs = 0;
     uint32_t serviceElapsedMs = 0;
-#ifdef MOT_DISPLAY_BLE
+#if defined(MOT_DISPLAY_BLE) || defined(MOT_REMOTE_OTA_ENABLED)
     c6CloudWorkerLoop();
 #else
     serviceStartedMs = millis();
@@ -480,14 +548,20 @@ void loop()
 #endif
     c6DisplayBleLoop();
     serviceStartedMs = millis();
-    c6AbrpLoop();
+    if (!c6DisplayWifiOtaExclusiveMode()) c6AbrpLoop();
     c6DataVolumeLoop();
     serviceElapsedMs = millis() - serviceStartedMs;
     if (serviceElapsedMs >= 250U)
         Serial.printf("Loop stall: service=abrp durationMs=%lu\n",
                       static_cast<unsigned long>(serviceElapsedMs));
     c6DisplayBleLoop();
-    c6Bm2DiagLoop();
+    if (!c6DisplayWifiOtaExclusiveMode()) {
+        if (c6RemoteOtaPriorityPending())
+            c6Bm2DiagStopScan();
+        else
+            c6Bm2DiagLoop();
+        c6TpmsLoop();
+    }
     c6StatusLedLoop();
     pollSerialCommands();
 
@@ -512,7 +586,7 @@ void loop()
             telemetry.display.speedKmh > 1.0f;
         Serial.printf("GPS altitude: %s\n", c6GpsStatusJson(gpsMoving).c_str());
         Serial.printf("WiFi=%s | AWS=%s | Local MQTT=%s\n", c6NetworkStatus().c_str(), c6AwsStatus().c_str(), c6LocalMqttStatusJson().c_str());
-#ifdef MOT_DISPLAY_BLE
+#if defined(MOT_DISPLAY_BLE) || defined(MOT_REMOTE_OTA_ENABLED)
         Serial.println("Cloud worker=" + c6CloudWorkerStatusJson());
 #endif
         Serial.println("Display BLE=" + c6DisplayBleStatusJson());

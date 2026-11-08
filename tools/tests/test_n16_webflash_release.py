@@ -61,6 +61,21 @@ class N16WebflashReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not contain expected firmware version"):
             build_manifest(self.binary, self.partitions, self.version)
 
+    def test_exact_variant_version_can_be_declared(self):
+        exact = "C6-001-REV74-BLE-SCAN-MEMORY-GUARD"
+        self.binary.write_bytes(f"application-image:{exact}".encode("ascii"))
+        manifest = build_manifest(
+            self.binary, self.partitions, self.version, version=exact
+        )
+        self.assertEqual(exact, manifest["version"])
+        self.assertIn(exact.lower(), manifest["artifact"]["file"])
+
+    def test_invalid_explicit_version_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "invalid firmware version"):
+            build_manifest(
+                self.binary, self.partitions, self.version, version="REV74 invalid"
+            )
+
     def test_xiao_manifest_uses_four_mb_geometry(self):
         manifest = build_manifest(
             self.binary, self.partitions, self.version, "xiao-esp32c6"

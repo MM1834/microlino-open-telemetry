@@ -16,6 +16,7 @@
 #include <cstring>
 #include <mbedtls/pk.h>
 #include <mbedtls/sha256.h>
+#include <esp_attr.h>
 #include <esp_heap_caps.h>
 
 #if defined(CONFIG_NIMBLE_ENABLED)
@@ -75,6 +76,7 @@ BLERemoteCharacteristic *chargeSummaryCharacteristic = nullptr;
 BLERemoteCharacteristic *journeyAltitudeCharacteristic = nullptr;
 BLERemoteCharacteristic *locationCharacteristic = nullptr;
 BLERemoteCharacteristic *vehicleBoardNetworkCharacteristic = nullptr;
+BLERemoteCharacteristic *vehicleBoardTemperatureCharacteristic = nullptr;
 BLERemoteCharacteristic *softwareVersionsCharacteristic = nullptr;
 BLERemoteCharacteristic *rangeEstimateCharacteristic = nullptr;
 BLERemoteCharacteristic *otaManifestCharacteristic = nullptr;
@@ -126,6 +128,8 @@ MotDisplayBle::LocationV1 latestLocation{};
 uint32_t latestLocationMs = 0;
 MotDisplayBle::VehicleBoardNetworkV1 latestVehicleBoardNetwork{};
 uint32_t latestVehicleBoardNetworkMs = 0;
+MotDisplayBle::VehicleBoardTemperatureV1 latestVehicleBoardTemperature{};
+uint32_t latestVehicleBoardTemperatureMs = 0;
 MotDisplayBle::SoftwareVersionsV1 latestSoftwareVersions{};
 uint32_t latestSoftwareVersionsMs = 0;
 MotDisplayBle::RangeEstimateV1 latestRangeEstimate{};
@@ -143,6 +147,59 @@ String otaRequestedTarget;
 String otaCurrentVersion;
 char configuredDisplayTarget[MotDisplayBle::kDisplayIdentityTargetBytes]{};
 char configuredDisplayVersion[MotDisplayBle::kOtaVersionBytes]{};
+
+#if defined(MOT_DISPLAY_PRIVATE_WIFI_OTA) && \
+    defined(MOT_DISPLAY_PRIVATE_WIFI_OTA_RESTART_HANDOFF)
+constexpr uint32_t kPrivateWifiHandoffMagic = 0x4D4F544FU;
+struct PrivateWifiOtaHandoff {
+    uint32_t magic;
+    MotDisplayBle::DisplayOtaManifestV1 manifest;
+    MotDisplayBle::DisplayOtaSignedManifestV2 signedRelease;
+    MotDisplayBle::DisplayOtaPrivateWifiV1 grant;
+    uint32_t checksum;
+};
+// This record must survive ESP.restart() without being reinitialized by the
+// startup runtime. Its own magic, structural validation and checksum reject
+// cold-boot garbage before it can be consumed.
+RTC_NOINIT_ATTR PrivateWifiOtaHandoff privateWifiHandoff;
+
+uint32_t privateWifiHandoffChecksum(const PrivateWifiOtaHandoff &handoff)
+{
+    const uint8_t *bytes = reinterpret_cast<const uint8_t *>(&handoff.manifest);
+    const size_t length = sizeof(handoff.manifest) + sizeof(handoff.signedRelease) +
+        sizeof(handoff.grant);
+    uint32_t hash = 2166136261U;
+    for (size_t index = 0; index < length; ++index) {
+        hash ^= bytes[index];
+        hash *= 16777619U;
+    }
+    return hash;
+}
+
+bool privateWifiHandoffValid(const PrivateWifiOtaHandoff &handoff)
+{
+    return handoff.magic == kPrivateWifiHandoffMagic &&
+        handoff.checksum == privateWifiHandoffChecksum(handoff) &&
+        MotDisplayBle::valid(handoff.manifest) &&
+        MotDisplayBle::valid(handoff.signedRelease) &&
+        MotDisplayBle::valid(handoff.grant) &&
+        handoff.manifest.imageSize == handoff.signedRelease.imageSize &&
+        handoff.manifest.imageSize == handoff.grant.imageSize;
+}
+
+void savePrivateWifiHandoff(
+    const MotDisplayBle::DisplayOtaManifestV1 &manifest,
+    const MotDisplayBle::DisplayOtaSignedManifestV2 &signedRelease,
+    const MotDisplayBle::DisplayOtaPrivateWifiV1 &grant)
+{
+    privateWifiHandoff.magic = 0;
+    privateWifiHandoff.manifest = manifest;
+    privateWifiHandoff.signedRelease = signedRelease;
+    privateWifiHandoff.grant = grant;
+    privateWifiHandoff.checksum = privateWifiHandoffChecksum(privateWifiHandoff);
+    privateWifiHandoff.magic = kPrivateWifiHandoffMagic;
+}
+#endif
 
 String digestHex(const uint8_t digest[MotDisplayBle::kOtaSha256Bytes])
 {
@@ -272,17 +329,37 @@ bool runPrivateWifiOta(
     const MotDisplayBle::DisplayOtaPrivateWifiV1 &grant)
 {
     otaStatusText = "WLAN VERBINDET";
+    Serial.printf("Display private WiFi OTA: connecting ssid=%s passwordBytes=%u host=%u.%u.%u.%u:%u\n",
+                  grant.ssid, static_cast<unsigned>(strnlen(grant.password, sizeof(grant.password))),
+                  grant.host[0], grant.host[1], grant.host[2], grant.host[3], grant.port);
+    // Start from a fully clean STA state after the preceding BLE-only boot.
+    // Persisted STA state or modem sleep can otherwise make the first private
+    // AP association fail silently on the S3.
+    WiFi.disconnect(true, true);
+    delay(250);
     WiFi.mode(WIFI_STA);
+    WiFi.setSleep(false);
     WiFi.begin(grant.ssid, grant.password);
     const uint32_t connectStartedMs = millis();
-    while (WiFi.status() != WL_CONNECTED &&
-           millis() - connectStartedMs < 15000U)
+    uint32_t lastConnectLogMs = connectStartedMs;
+    while (WiFi.status() != WL_CONNECTED && millis() - connectStartedMs < 20000U) {
+        if (millis() - lastConnectLogMs >= 2000U) {
+            lastConnectLogMs = millis();
+            Serial.printf("Display private WiFi OTA: waiting status=%d elapsed=%lu\n",
+                          static_cast<int>(WiFi.status()),
+                          static_cast<unsigned long>(millis() - connectStartedMs));
+        }
         delay(50);
+    }
     if (WiFi.status() != WL_CONNECTED) {
         otaStatusText = "WLAN VERBINDUNG FEHLER";
+        Serial.printf("Display private WiFi OTA: connect failed status=%d\n",
+                      static_cast<int>(WiFi.status()));
         WiFi.disconnect(true, false);
         return false;
     }
+    Serial.printf("Display private WiFi OTA: connected ip=%s rssi=%d\n",
+                  WiFi.localIP().toString().c_str(), WiFi.RSSI());
 
     char url[160]{};
     snprintf(url, sizeof(url), "http://%u.%u.%u.%u:%u/api/remote-ota/display.bin?token=%s",
@@ -291,15 +368,23 @@ bool runPrivateWifiOta(
     HTTPClient http;
     http.setConnectTimeout(5000);
     http.setTimeout(10000);
-    if (!http.begin(url) || http.GET() != HTTP_CODE_OK ||
-        http.getSize() != static_cast<int>(manifest.imageSize)) {
+    const bool httpStarted = http.begin(url);
+    const int httpCode = httpStarted ? http.GET() : -1;
+    const int httpSize = httpStarted ? http.getSize() : -1;
+    if (!httpStarted || httpCode != HTTP_CODE_OK ||
+        httpSize != static_cast<int>(manifest.imageSize)) {
         otaStatusText = "WLAN DOWNLOAD FEHLER";
+        Serial.printf("Display private WiFi OTA: HTTP failed begin=%s code=%d size=%d expected=%lu\n",
+                      httpStarted ? "yes" : "no", httpCode, httpSize,
+                      static_cast<unsigned long>(manifest.imageSize));
         http.end();
         WiFi.disconnect(true, false);
         return false;
     }
     if (!Update.begin(manifest.imageSize, U_FLASH)) {
         otaStatusText = "OTA PARTITION FEHLT";
+        Serial.printf("Display private WiFi OTA: Update.begin failed error=%u %s\n",
+                      Update.getError(), Update.errorString());
         http.end();
         WiFi.disconnect(true, false);
         return false;
@@ -411,6 +496,7 @@ bool runPrivateWifiOta(
                   static_cast<unsigned long>(offset), ok ? "ok" : otaStatusText);
     return ok;
 }
+
 #endif
 
 void otaWorker(void *)
@@ -465,6 +551,17 @@ void otaWorker(void *)
         if (value.length() == sizeof(wifiGrant) &&
             MotDisplayBle::valid(wifiGrant) &&
             wifiGrant.imageSize == manifest.imageSize) {
+#ifdef MOT_DISPLAY_PRIVATE_WIFI_OTA_RESTART_HANDOFF
+            // S3 Long can reset inside Bluedroid deinit after the enlarged
+            // production GATT database is active. Preserve only the already
+            // authenticated short-lived local grant in RTC memory and enter a
+            // fresh boot that never initializes BLE before starting WiFi.
+            savePrivateWifiHandoff(manifest, signedRelease, wifiGrant);
+            otaStatusText = "UPDATE WIRD VORBEREITET";
+            Serial.println("Display private WiFi OTA: clean restart handoff armed");
+            delay(250);
+            ESP.restart();
+#else
             // The 1.85C does not have enough internal RAM for the discovered
             // encrypted GATT database and the WiFi driver at the same time.
             // All control material is local now, so hand the radio and its
@@ -494,6 +591,7 @@ void otaWorker(void *)
             // reinitialized in this boot. Restart to restore the offer and
             // normal telemetry after any WiFi/HTTP failure.
             ESP.restart();
+#endif
         }
         Serial.printf(
             "Display private WiFi OTA: invalid grant bytes=%u valid=%s image=%lu expected=%lu; using BLE fallback\n",
@@ -899,6 +997,18 @@ void vehicleBoardNetworkNotificationCallback(BLERemoteCharacteristic *, uint8_t 
     acceptVehicleBoardNetwork(data, length);
 }
 
+void acceptVehicleBoardTemperature(const uint8_t *data, size_t length)
+{
+    if (!data || length != sizeof(MotDisplayBle::VehicleBoardTemperatureV1)) return;
+    MotDisplayBle::VehicleBoardTemperatureV1 packet{};
+    memcpy(&packet, data, sizeof(packet));
+    if (!MotDisplayBle::valid(packet)) return;
+    portENTER_CRITICAL(&packetMux);
+    latestVehicleBoardTemperature = packet;
+    latestVehicleBoardTemperatureMs = millis();
+    portEXIT_CRITICAL(&packetMux);
+}
+
 void acceptSoftwareVersions(const uint8_t *data, size_t length)
 {
     if (!data || length != sizeof(MotDisplayBle::SoftwareVersionsV1)) return;
@@ -984,6 +1094,7 @@ class ClientCallbacks final : public BLEClientCallbacks {
         journeyAltitudeCharacteristic = nullptr;
         locationCharacteristic = nullptr;
         vehicleBoardNetworkCharacteristic = nullptr;
+        vehicleBoardTemperatureCharacteristic = nullptr;
         softwareVersionsCharacteristic = nullptr;
         rangeEstimateCharacteristic = nullptr;
         otaManifestCharacteristic = nullptr;
@@ -1229,6 +1340,18 @@ bool connectToCandidate(BLEAdvertisedDevice *target)
             !vehicleBoardNetworkCharacteristic->canRead())
             vehicleBoardNetworkCharacteristic = nullptr;
     }
+    // Additive characteristic without a feature bit: all 16 capability bits
+    // were already allocated. Its absence is expected with older adapters.
+    vehicleBoardTemperatureCharacteristic = service->getCharacteristic(
+        BLEUUID(MotDisplayBle::kVehicleBoardTemperatureUuid));
+    if (vehicleBoardTemperatureCharacteristic &&
+        vehicleBoardTemperatureCharacteristic->canRead()) {
+        const auto value = vehicleBoardTemperatureCharacteristic->readValue();
+        acceptVehicleBoardTemperature(reinterpret_cast<const uint8_t *>(value.c_str()),
+                                      value.length());
+    } else {
+        vehicleBoardTemperatureCharacteristic = nullptr;
+    }
     if (capabilities.featureFlags & MotDisplayBle::kSoftwareVersionsV1Feature) {
         softwareVersionsCharacteristic = service->getCharacteristic(
             BLEUUID(MotDisplayBle::kSoftwareVersionsUuid));
@@ -1431,7 +1554,7 @@ void pollWorker(void *)
             lastOptionalPollMs = now;
             BLERemoteCharacteristic *characteristic = nullptr;
             void (*accept)(const uint8_t *, size_t) = nullptr;
-            switch (optionalPollIndex++ % 7U) {
+            switch (optionalPollIndex++ % 8U) {
                 case 0: characteristic = presentationConfigCharacteristic;
                         accept = acceptPresentationConfig; break;
                 case 1: characteristic = chargeSummaryCharacteristic;
@@ -1442,7 +1565,9 @@ void pollWorker(void *)
                         accept = acceptLocation; break;
                 case 4: characteristic = vehicleBoardNetworkCharacteristic;
                         accept = acceptVehicleBoardNetwork; break;
-                case 5: characteristic = softwareVersionsCharacteristic;
+                case 5: characteristic = vehicleBoardTemperatureCharacteristic;
+                        accept = acceptVehicleBoardTemperature; break;
+                case 6: characteristic = softwareVersionsCharacteristic;
                         accept = acceptSoftwareVersions; break;
                 default: characteristic = rangeEstimateCharacteristic;
                          accept = acceptRangeEstimate; break;
@@ -1462,8 +1587,53 @@ void pollWorker(void *)
 #endif
 }  // namespace
 
+bool motBleClientResumePrivateWifiOtaIfPending()
+{
+#if defined(MOT_DISPLAY_PRIVATE_WIFI_OTA) && \
+    defined(MOT_DISPLAY_PRIVATE_WIFI_OTA_RESTART_HANDOFF)
+    if (!privateWifiHandoffValid(privateWifiHandoff)) {
+        // Cold boots and interrupted/corrupt handoffs must never inherit an
+        // accidental RTC marker.
+        privateWifiHandoff.magic = 0;
+        return false;
+    }
+
+    const PrivateWifiOtaHandoff handoff = privateWifiHandoff;
+    // Consume before touching WiFi or flash. Any failure restarts into normal
+    // BLE operation instead of creating an OTA reboot loop.
+    privateWifiHandoff.magic = 0;
+    bleReleasedForWifiOta = true;
+    otaRunning = true;
+    otaProgress = 0;
+    otaStatusText = "UPDATE VIA PRIVAT-WLAN";
+    Serial.printf(
+        "Display private WiFi OTA: early clean-boot resume image=%lu\n",
+        static_cast<unsigned long>(handoff.manifest.imageSize));
+
+    const bool ok = runPrivateWifiOta(
+        handoff.manifest, handoff.signedRelease, handoff.grant);
+    otaRunning = false;
+    if (ok) {
+        otaProgress = 100;
+        otaStatusText = "UPDATE OK - NEUSTART";
+        delay(500);
+        ESP.restart();
+    }
+    delay(3000);
+    ESP.restart();
+    return true;
+#else
+    return false;
+#endif
+}
+
 void motBleClientSetup()
 {
+#if defined(MOT_DISPLAY_PRIVATE_WIFI_OTA) && \
+    defined(MOT_DISPLAY_PRIVATE_WIFI_OTA_RESTART_HANDOFF)
+    // Fallback for display targets that do not invoke the early preflight.
+    if (motBleClientResumePrivateWifiOtaIfPending()) return;
+#endif
     preferences.begin(kPreferencesNamespace, false);
     boundPeerAddress = preferences.getString(kPeerAddressKey, "");
     pairingMode = !boundPeerAddress.length();
@@ -1580,7 +1750,7 @@ void motBleClientLoop()
         }
         if (now - lastOptionalPollMs >= 450U) {
             lastOptionalPollMs = now;
-            switch (optionalPollIndex++ % 7U) {
+            switch (optionalPollIndex++ % 8U) {
                 case 0:
                     if (presentationConfigCharacteristic) {
                         const auto value = presentationConfigCharacteristic->readValue();
@@ -1617,6 +1787,13 @@ void motBleClientLoop()
                     }
                     break;
                 case 5:
+                    if (vehicleBoardTemperatureCharacteristic) {
+                        const auto value = vehicleBoardTemperatureCharacteristic->readValue();
+                        acceptVehicleBoardTemperature(
+                            reinterpret_cast<const uint8_t *>(value.c_str()), value.length());
+                    }
+                    break;
+                case 6:
                     if (softwareVersionsCharacteristic) {
                         const auto value = softwareVersionsCharacteristic->readValue();
                         acceptSoftwareVersions(reinterpret_cast<const uint8_t *>(value.c_str()),
@@ -1750,6 +1927,19 @@ bool motBleClientLatestVehicleBoardNetwork(MotDisplayBle::VehicleBoardNetworkV1 
     receivedAgeMs = millis() - receivedMs;
     return receivedAgeMs <= 3500U && MotDisplayBle::valid(packet) &&
         packet.historyCount <= MotDisplayBle::kBoardVoltageHistorySamples;
+}
+
+bool motBleClientLatestVehicleBoardTemperature(
+    MotDisplayBle::VehicleBoardTemperatureV1 &packet, uint32_t &receivedAgeMs)
+{
+    uint32_t receivedMs = 0;
+    portENTER_CRITICAL(&packetMux);
+    packet = latestVehicleBoardTemperature;
+    receivedMs = latestVehicleBoardTemperatureMs;
+    portEXIT_CRITICAL(&packetMux);
+    if (!receivedMs) return false;
+    receivedAgeMs = millis() - receivedMs;
+    return receivedAgeMs <= 5000U && MotDisplayBle::valid(packet);
 }
 
 bool motBleClientLatestSoftwareVersions(MotDisplayBle::SoftwareVersionsV1 &packet,

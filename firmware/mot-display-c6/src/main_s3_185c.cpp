@@ -141,6 +141,8 @@ bool adapterConfigApplied = false;
 uint32_t lastConfigWriteMs = 0;
 uint8_t speedLimitValue = 0;
 bool speedWarningMuted = false;
+bool speedWarningActive = false;
+bool speedWarningCycleMuted = false;
 uint32_t overspeedStartedMs = 0;
 uint32_t lastBlinkMs = 0;
 uint32_t lastBeepMs = 0;
@@ -310,18 +312,22 @@ bool initSpeedWarningAudio() {
 }
 
 void playWarningBeep() {
-  if (!audioReady || speedWarningMuted) return;
+  if (!audioReady || speedWarningMuted || speedWarningCycleMuted) return;
   constexpr size_t kSamples = kAudioSampleRate * 70U / 1000U;
   static int16_t samples[kSamples];
   constexpr float kStep = 2.0F * PI * 1100.0F / kAudioSampleRate;
   for (size_t i = 0; i < kSamples; ++i) {
     const float edge = min(1.0F, min(i / 120.0F, (kSamples - 1U - i) / 120.0F));
-    samples[i] = static_cast<int16_t>(sinf(kStep * i) * 6500.0F * edge);
+    samples[i] = static_cast<int16_t>(sinf(kStep * i) * 9000.0F * edge);
   }
   digitalWrite(15, HIGH);
+  delay(5);  // NS4150B PA wake-up before the first I2S sample.
   audioI2s.write(reinterpret_cast<uint8_t *>(samples), sizeof(samples));
   int16_t silence[96]{};
   audioI2s.write(reinterpret_cast<uint8_t *>(silence), sizeof(silence));
+  // ESP_I2S writes into a DMA queue. Keep PA_CTRL asserted until the queued
+  // 70 ms warning pulse has physically reached the amplifier.
+  delay(85);
   digitalWrite(15, LOW);
 }
 
@@ -433,6 +439,16 @@ void handleNavigationAction(uint32_t durationMs) {
     uiPreferences.putBool("driveEmergency", emergencyDriveMode);
     applyDrivingModeLayout();
     lastPageSelectionMs = millis();
+    return;
+  }
+  if (currentPage == Page::Power && speedWarningActive &&
+      durationMs < kDrivingModeHoldMs) {
+    if (!speedWarningMuted && !speedWarningCycleMuted) {
+      speedWarningCycleMuted = true;
+      lastPageSelectionMs = millis();
+    } else {
+      loadPage(Page::SpeedControl);
+    }
     return;
   }
   if (currentPage == Page::Settings && durationMs >= kSettingsUnlockMs) {
@@ -916,6 +932,12 @@ void updateVehicleBoardPage() {
   MotDisplayBle::VehicleBoardNetworkV1 packet{};
   uint32_t ageMs = 0;
   const bool fresh = motBleClientLatestVehicleBoardNetwork(packet, ageMs);
+  MotDisplayBle::VehicleBoardTemperatureV1 temperaturePacket{};
+  uint32_t temperatureAgeMs = 0;
+  const bool temperatureFresh = motBleClientLatestVehicleBoardTemperature(
+      temperaturePacket, temperatureAgeMs) &&
+      (temperaturePacket.flags & MotDisplayBle::kBoardTemperatureValid) &&
+      !(temperaturePacket.flags & MotDisplayBle::kBoardTemperatureStale);
   auto pressure = [&](uint16_t flag, uint8_t index) -> String {
     static constexpr uint16_t staleFlags[] = {
         MotDisplayBle::kTyreFrontLeftStale, MotDisplayBle::kTyreFrontRightStale,
@@ -958,7 +980,9 @@ void updateVehicleBoardPage() {
       "12 V  " + (voltage ? String(packet.voltageCentiV / 100.0f, 2) : "--") + " V    " +
       "MIN " + (bounds ? String(packet.minimumCentiV / 100.0f, 2) : "--") + "  " +
       "MAX " + (bounds ? String(packet.maximumCentiV / 100.0f, 2) : "--") +
-      "\n" + state + ((packet.flags &
+      "\n" + state + "   BM6 " +
+      (temperatureFresh ? String(temperaturePacket.temperatureDeciC / 10.0f, 1) + " C" : "-- C") +
+      ((packet.flags &
           (MotDisplayBle::kTyreFrontLeftStale | MotDisplayBle::kTyreFrontRightStale |
            MotDisplayBle::kTyreRearLeftStale | MotDisplayBle::kTyreRearRightStale))
           ? String("   * ") + textFor("LETZTER WERT", "LAST VALUE", "DERNIERE VALEUR", "ULTIMO VALORE")
@@ -1252,6 +1276,8 @@ uint32_t flowColor(const MotDisplayBle::TelemetryV1 &telemetry) {
 void updateSpeedWarning(bool speedValid, const MotDisplayBle::DrivingStatusV1 &driving) {
   if (!speedValid || speedLimitValue == 0) {
     overspeedStartedMs = 0;
+    speedWarningActive = false;
+    speedWarningCycleMuted = false;
     warningRingVisible = false;
     lv_obj_add_flag(speedWarningRing, LV_OBJ_FLAG_HIDDEN);
     return;
@@ -1264,6 +1290,8 @@ void updateSpeedWarning(bool speedValid, const MotDisplayBle::DrivingStatusV1 &d
                               : toleranceKmh;
   if (speed <= speedLimitValue + tolerance) {
     overspeedStartedMs = 0;
+    speedWarningActive = false;
+    speedWarningCycleMuted = false;
     warningRingVisible = false;
     lv_obj_add_flag(speedWarningRing, LV_OBJ_FLAG_HIDDEN);
     return;
@@ -1271,6 +1299,7 @@ void updateSpeedWarning(bool speedValid, const MotDisplayBle::DrivingStatusV1 &d
   const uint32_t now = millis();
   if (!overspeedStartedMs) overspeedStartedMs = now;
   if (now - overspeedStartedMs < kOverspeedDelayMs) return;
+  speedWarningActive = true;
   if (now - lastBlinkMs >= kWarningBlinkMs) {
     lastBlinkMs = now;
     warningRingVisible = !warningRingVisible;

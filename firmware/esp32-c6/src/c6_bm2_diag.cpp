@@ -1,4 +1,5 @@
 #include "c6_bm2_diag.h"
+#include "c6_offline_cache.h"
 
 #if defined(MOT_BM2_DIAGNOSTIC) || defined(MOT_BOARD_NETWORK_BM2)
 
@@ -8,19 +9,43 @@
 #include <BLERemoteCharacteristic.h>
 #include <BLERemoteService.h>
 #include <BLEScan.h>
+#include <esp_heap_caps.h>
 #include <mbedtls/aes.h>
 
 #include <cstring>
 
 #include "c6_config.h"
+#include "c6_display_ble.h"
+#include "c6_display_wifi_ota.h"
+#include "c6_remote_ota.h"
+#include "c6_tpms.h"
 
 namespace {
 constexpr uint32_t kInitialScanDelayMs = 30000;
 constexpr uint32_t kScanIntervalMs = 60000;
+#ifdef MOT_TPMS
+// Normal acquisition leaves a regular advertising window for MOT Display.
+// An explicitly started local pairing scan overrides this with the full
+// two-minute pairing duration below.
+constexpr uint32_t kScanDurationSeconds = 45;
+constexpr uint16_t kBleScanIntervalMs = 400;
+constexpr uint16_t kBleScanWindowMs = 300;
+#else
 constexpr uint32_t kScanDurationSeconds = 15;
 constexpr uint16_t kBleScanIntervalMs = 1000;
 constexpr uint16_t kBleScanWindowMs = 200;
+#endif
 constexpr uint32_t kConnectTimeoutMs = 10000;
+// Arduino BLE retains every distinct advertiser until a scan completes and
+// passes BLEScanResults plus BLEAdvertisedDevice objects by value. Keep each
+// retained-result window short so a busy radio environment cannot grow the
+// result map until a callback copy throws std::bad_alloc in the NimBLE task.
+constexpr uint32_t kScanSliceSeconds = 5;
+constexpr uint32_t kScanRetryAfterDeferralMs = 5000;
+constexpr size_t kScanStartMinimumFreeHeap = 72U * 1024U;
+constexpr size_t kScanStartMinimumLargestBlock = 40U * 1024U;
+constexpr size_t kScanStopMinimumFreeHeap = 48U * 1024U;
+constexpr size_t kScanStopMinimumLargestBlock = 24U * 1024U;
 constexpr uint32_t kAutoCaptureTimeoutMs = 60000;
 constexpr uint32_t kAutoHistoryDelayMs = 5000;
 constexpr uint32_t kAutoDisconnectDelayMs = 3000;
@@ -31,8 +56,23 @@ constexpr size_t kMaximumPairingCandidates = 8;
 const BLEUUID kBm2ServiceUuid("0000fff0-0000-1000-8000-00805f9b34fb");
 const BLEUUID kBm2NotifyUuid("0000fff4-0000-1000-8000-00805f9b34fb");
 const BLEUUID kBm2WriteUuid("0000fff3-0000-1000-8000-00805f9b34fb");
-constexpr size_t kHistoryBufferSize = 8192;
+constexpr uint32_t kMaximumHistorySamples = 2048;
+// The captured official BM6 app requests 1,438 half-hour records, which is
+// the monitor's approximately 30-day history window. Larger echoed requests
+// do not produce a valid terminating frame on the tested device.
+constexpr uint32_t kMaximumBm6HistorySamples = 1438;
+// BM6 history is block-encrypted. The final data notification can therefore
+// contain up to one complete AES block beyond the 4-byte sample payload; the
+// terminator's framed size trims that padding before samples are summarized.
+constexpr size_t kHistoryBufferSize = kMaximumHistorySamples * 4 + 16;
+constexpr uint32_t kBm2HistoryCadenceMinutes = 2;
+// The captured BM6 app session requested 1,438 records for its approximately
+// 30-day device window, which identifies a 30-minute storage cadence.
+constexpr uint32_t kBm6HistoryCadenceMinutes = 30;
+constexpr size_t kMaximumNotificationLength = 512;
 constexpr uint32_t kHistorySecondCommandDelayMs = 1000;
+constexpr uint32_t kDisconnectRetryMs = 1000;
+constexpr uint8_t kMaximumStaleDisconnectFailures = 3;
 
 constexpr uint8_t kBm2Key[16] = {
     108, 101, 97, 103, 101, 110, 100, 255,
@@ -51,7 +91,14 @@ enum class AutoDiagnosticPhase : uint8_t {
 
 BLEScan *scanner = nullptr;
 uint32_t lastScanStartMs = 0;
+uint32_t lastScanAttemptMs = 0;
 uint32_t scanStarts = 0;
+uint32_t scanSlices = 0;
+uint32_t scanMemoryDeferrals = 0;
+uint32_t scanMemoryStops = 0;
+uint32_t scanOtaDeferrals = 0;
+bool scanSessionActive = false;
+uint32_t scanSessionDeadlineMs = 0;
 uint32_t advertisements = 0;
 uint32_t decodedFrames = 0;
 uint32_t rejectedFrames = 0;
@@ -68,6 +115,12 @@ char lastCandidateManufacturerHex[65] = "";
 size_t lastCandidateManufacturerLength = 0;
 bool lastCandidateAdvertisesFff0 = false;
 uint8_t lastCandidateAddressType = 0;
+#ifdef MOT_BLE_SENSOR_DISCOVERY
+char lastDiscoveryAddress[24] = "";
+char lastDiscoveryName[48] = "";
+char lastDiscoveryManufacturerHex[65] = "";
+bool lastDiscoveryAdvertisesFff0 = false;
+#endif
 char bm6CandidateAddress[24] = "";
 uint8_t bm6CandidateAddressType = 0;
 char bm2CandidateAddress[24] = "";
@@ -85,8 +138,11 @@ bool lastTemperatureValid = false;
 uint8_t historyData[kHistoryBufferSize];
 size_t historyDataLength = 0;
 uint32_t historyExpectedSamples = 0;
+uint32_t historyRequestedSamples = 0;
 uint32_t historyCountReceivedMs = 0;
 uint32_t historySamples = 0;
+uint32_t historyCadenceMinutes = kBm2HistoryCadenceMinutes;
+MonitorProtocol historyProtocol = MonitorProtocol::None;
 float historyLatestVoltage = 0.0f;
 float historyMinimumVoltage = 0.0f;
 float historyMaximumVoltage = 0.0f;
@@ -96,6 +152,10 @@ uint32_t historyBelow120Samples = 0;
 bool historyReceiving = false;
 bool historySecondCommandPending = false;
 bool historyComplete = false;
+uint32_t disconnectLastAttemptMs = 0;
+uint32_t disconnectAttempts = 0;
+uint8_t staleDisconnectFailures = 0;
+uint32_t bleStackRecoveries = 0;
 uint8_t consecutiveLowAlarmCycles = 0;
 uint8_t consecutiveHighAlarmCycles = 0;
 bool lowAlarmQualified = false;
@@ -221,6 +281,17 @@ bool decryptBlock(const uint8_t key[16], const uint8_t *input, size_t length, ui
     return decryptResult == 0;
 }
 
+bool decryptIndependentBlocks(const uint8_t key[16], const uint8_t *input,
+                              size_t length, uint8_t *output)
+{
+    if (!input || !output || !length || length % 16 != 0 ||
+        length > kMaximumNotificationLength) return false;
+    for (size_t offset = 0; offset < length; offset += 16) {
+        if (!decryptBlock(key, input + offset, 16, output + offset)) return false;
+    }
+    return true;
+}
+
 bool encryptCommand(const uint8_t key[16], const uint8_t *input, size_t length, uint8_t output[16])
 {
     if (!input || length == 0 || length > 16) return false;
@@ -244,6 +315,13 @@ bool writeEncryptedCommand(const uint8_t *command, size_t length)
         writeCharacteristic->writeValue(encrypted, sizeof(encrypted), false);
 }
 
+bool writeBm6EncryptedCommand(const uint8_t *command, size_t length)
+{
+    uint8_t encrypted[16];
+    return writeCharacteristic && encryptCommand(kBm6Key, command, length, encrypted) &&
+        writeCharacteristic->writeValue(encrypted, sizeof(encrypted), false);
+}
+
 uint32_t decodeThreeBytes(const uint8_t *value)
 {
     return (static_cast<uint32_t>(value[0]) << 16) |
@@ -261,6 +339,21 @@ uint16_t nibbleValue(const uint8_t *value, size_t startNibble, size_t nibbleCoun
     return result;
 }
 
+void normalizeHistoryOrder()
+{
+    // Physical BM2 qualification with 2,048 samples showed that E3 returns
+    // newest first. All downstream consumers use oldest-to-newest order so
+    // timestamps, latestVoltage and display history remain consistent.
+    const size_t sampleCount = historyDataLength / 4U;
+    uint8_t temporary[4];
+    for (size_t left = 0; left < sampleCount / 2U; ++left) {
+        const size_t right = sampleCount - 1U - left;
+        memcpy(temporary, &historyData[left * 4U], sizeof(temporary));
+        memcpy(&historyData[left * 4U], &historyData[right * 4U], sizeof(temporary));
+        memcpy(&historyData[right * 4U], temporary, sizeof(temporary));
+    }
+}
+
 void summarizeHistory()
 {
     historySamples = historyDataLength / 4;
@@ -270,19 +363,24 @@ void summarizeHistory()
     historyMinimumCrankVoltage = 0.0f;
     historyBelow118Samples = 0;
     historyBelow120Samples = 0;
+    uint32_t validVoltageSamples = 0;
     for (uint32_t i = 0; i < historySamples; ++i) {
         const uint8_t *sample = &historyData[i * 4];
         const float voltage = nibbleValue(sample, 0, 3) / 100.0f;
         const float crank = nibbleValue(sample, 4, 3) / 100.0f;
-        if (i == 0 || voltage < historyMinimumVoltage) historyMinimumVoltage = voltage;
-        if (i == 0 || voltage > historyMaximumVoltage) historyMaximumVoltage = voltage;
-        if (crank >= 6.0f && crank <= 18.0f &&
+        // BM6 uses 00000000 gap markers. Keep them in the timeline but never
+        // interpret them as a physical 0 V sample.
+        if (voltage < 6.0f || voltage > 18.0f) continue;
+        if (!validVoltageSamples || voltage < historyMinimumVoltage) historyMinimumVoltage = voltage;
+        if (!validVoltageSamples || voltage > historyMaximumVoltage) historyMaximumVoltage = voltage;
+        if (historyProtocol == MonitorProtocol::Bm2 && crank >= 6.0f && crank <= 18.0f &&
             (historyMinimumCrankVoltage == 0.0f || crank < historyMinimumCrankVoltage)) {
             historyMinimumCrankVoltage = crank;
         }
         if (voltage < 11.8f) ++historyBelow118Samples;
         if (voltage < 12.0f) ++historyBelow120Samples;
         historyLatestVoltage = voltage;
+        ++validVoltageSamples;
     }
     historyComplete = true;
     const uint16_t liveCentiV = static_cast<uint16_t>(lroundf(lastVoltage * 100.0f));
@@ -302,25 +400,92 @@ void summarizeHistory()
     if (consecutiveHighAlarmCycles >= 3U) highAlarmQualified = true;
     snprintf(historyMessage, sizeof(historyMessage), "complete: %lu samples (%lu min)",
              static_cast<unsigned long>(historySamples),
-             static_cast<unsigned long>(historySamples * 2));
-    Serial.printf("BM2 history complete: samples=%lu span=%lu min latest=%.2f V min=%.2f V max=%.2f V minCrank=%.2f V below11.8=%lu min\n",
+             static_cast<unsigned long>(historySamples * historyCadenceMinutes));
+    Serial.printf("%s history complete: samples=%lu valid=%lu span=%lu min latest=%.2f V min=%.2f V max=%.2f V minCrank=%.2f V below11.8=%lu min\n",
+                  historyProtocol == MonitorProtocol::Bm6 ? "BM6" : "BM2",
                   static_cast<unsigned long>(historySamples),
-                  static_cast<unsigned long>(historySamples * 2), historyLatestVoltage,
+                  static_cast<unsigned long>(validVoltageSamples),
+                  static_cast<unsigned long>(historySamples * historyCadenceMinutes), historyLatestVoltage,
                   historyMinimumVoltage, historyMaximumVoltage, historyMinimumCrankVoltage,
-                  static_cast<unsigned long>(historyBelow118Samples * 2));
+                  static_cast<unsigned long>(historyBelow118Samples * historyCadenceMinutes));
+    const time_t nowUtc = time(nullptr);
+    if ((historyProtocol == MonitorProtocol::Bm2 || historyProtocol == MonitorProtocol::Bm6) &&
+        nowUtc >= 1700000000 && historySamples) {
+        static uint16_t supplyHistoryCentiV[sizeof(historyData) / 4];
+        const size_t bounded = min<size_t>(historySamples, sizeof(supplyHistoryCentiV) / sizeof(supplyHistoryCentiV[0]));
+        for (size_t index = 0; index < bounded; ++index) {
+            supplyHistoryCentiV[index] = nibbleValue(&historyData[index * 4U], 0, 3);
+        }
+        const size_t imported = c6OfflineCacheImportSupplyHistory(
+            supplyHistoryCentiV, bounded, static_cast<uint32_t>(nowUtc),
+            historyProtocol == MonitorProtocol::Bm6
+                ? C6SupplyHistorySource::Bm6 : C6SupplyHistorySource::Bm2);
+        Serial.printf("%s history cloud queue: imported=%lu samples\n",
+                      historyProtocol == MonitorProtocol::Bm6 ? "BM6" : "BM2",
+                      static_cast<unsigned long>(imported));
+    }
 }
 
 void notifyCallback(BLERemoteCharacteristic *, uint8_t *data, size_t length, bool)
 {
-    uint8_t decoded[16];
+    uint8_t decoded[kMaximumNotificationLength];
     const uint8_t *key = connectedProtocol == MonitorProtocol::Bm6 ? kBm6Key : kBm2Key;
-    if (!decryptBlock(key, data, length, decoded)) return;
+    const bool decrypted = connectedProtocol == MonitorProtocol::Bm6
+        ? decryptIndependentBlocks(key, data, length, decoded)
+        : length == 16 && decryptBlock(key, data, length, decoded);
+    if (!decrypted) return;
 
     if (connectedProtocol == MonitorProtocol::Bm6) {
+        if (decoded[0] == 0xD1 && decoded[1] == 0x55 && decoded[2] == 0x05) {
+            historyExpectedSamples =
+                (static_cast<uint32_t>(decoded[3]) << 8) | decoded[4];
+            historyDataLength = 0;
+            historyReceiving = true;
+            strlcpy(historyMessage, "BM6 history receiving", sizeof(historyMessage));
+            Serial.printf("BM6 history transfer started: %lu samples\n",
+                          static_cast<unsigned long>(historyExpectedSamples));
+            return;
+        }
+        if (historyReceiving && !(decoded[0] == 0xD1 && decoded[1] == 0x55)) {
+            // BM6 may place its terminator after history bytes in the same
+            // decrypted notification, so it is not necessarily at offset 0.
+            size_t terminatorOffset = length;
+            for (size_t offset = 0; offset + 6 <= length; ++offset) {
+                if (decoded[offset] == 0xFF && decoded[offset + 1] == 0xFE &&
+                    decoded[offset + 2] == 0xFE) {
+                    terminatorOffset = offset;
+                    break;
+                }
+            }
+            const size_t room = kHistoryBufferSize - historyDataLength;
+            const size_t copyLength = min(terminatorOffset, room);
+            memcpy(&historyData[historyDataLength], decoded, copyLength);
+            historyDataLength += copyLength;
+            if (terminatorOffset < length) {
+                historyReceiving = false;
+                const uint32_t framedSize = decodeThreeBytes(&decoded[terminatorOffset + 3]);
+                const size_t usefulSize = framedSize >= 9 ? framedSize - 9 : 0;
+                if (usefulSize < historyDataLength) historyDataLength = usefulSize;
+                historyDataLength -= historyDataLength % 4;
+                normalizeHistoryOrder();
+                summarizeHistory();
+            } else if (copyLength < length) {
+                historyReceiving = false;
+                strlcpy(historyMessage, "BM6 history buffer overflow", sizeof(historyMessage));
+            }
+            return;
+        }
         if (decoded[0] != 0xD1 || decoded[1] != 0x55 || decoded[2] != 0x07) return;
-        const float voltage = nibbleValue(decoded, 15, 3) / 100.0f;
+        const uint16_t voltageCentiV =
+            (static_cast<uint16_t>(decoded[7]) << 8) | decoded[8];
+        const float voltage = voltageCentiV / 100.0f;
         const int temperature = decoded[3] == 0x01 ? -static_cast<int>(decoded[4]) : decoded[4];
+        const uint8_t chargingStatus = decoded[5];
         const uint8_t soc = decoded[6];
+        const uint16_t voltageRiseEvents =
+            (static_cast<uint16_t>(decoded[9]) << 8) | decoded[10];
+        const uint16_t voltageDropEvents =
+            (static_cast<uint16_t>(decoded[11]) << 8) | decoded[12];
         if (voltage < 6.0f || voltage > 18.0f || soc > 100 || temperature < -60 || temperature > 100) return;
         portENTER_CRITICAL(&stateMux);
         ++notifications;
@@ -334,23 +499,36 @@ void notifyCallback(BLERemoteCharacteristic *, uint8_t *data, size_t length, boo
         strlcpy(lastName, "BM6", sizeof(lastName));
         strlcpy(connectionMessage, "BM6 FFF4 notification received", sizeof(connectionMessage));
         portEXIT_CRITICAL(&stateMux);
-        Serial.printf("BM6 FFF4: voltage=%.2f V temperature=%d C soc=%u%%\n",
-                      voltage, temperature, static_cast<unsigned>(soc));
+        Serial.printf("BM6 FFF4: voltage=%.2f V temperature=%d C soc=%u%% chargingStatus=%u voltageRiseEvents=%u voltageDropEvents=%u",
+                      voltage, temperature, static_cast<unsigned>(soc),
+                      static_cast<unsigned>(chargingStatus),
+                      static_cast<unsigned>(voltageRiseEvents),
+                      static_cast<unsigned>(voltageDropEvents));
+#if defined(MOT_BLE_SENSOR_DISCOVERY)
+        Serial.print(" plaintext=");
+        for (size_t index = 0; index < sizeof(decoded); ++index) {
+            Serial.printf("%02X", decoded[index]);
+        }
+#endif
+        Serial.println();
         return;
     }
 
     if (decoded[0] == 0xE7) {
         const uint32_t expected = decodeThreeBytes(&decoded[1]);
         historyExpectedSamples = expected;
+        historyRequestedSamples = expected < kMaximumHistorySamples ? expected : kMaximumHistorySamples;
         historyCountReceivedMs = millis();
-        historySecondCommandPending = expected > 0 && expected <= kHistoryBufferSize / 4;
+        historySecondCommandPending = historyRequestedSamples > 0;
         historyComplete = expected == 0;
         strlcpy(historyMessage,
                 expected == 0 ? "complete: no stored samples" :
-                expected <= kHistoryBufferSize / 4 ? "count received; awaiting data request" :
-                "history exceeds diagnostic buffer",
+                expected <= kMaximumHistorySamples ? "count received; awaiting data request" :
+                "count received; bounded data request pending",
                 sizeof(historyMessage));
-        Serial.printf("BM2 history count: %lu samples\n", static_cast<unsigned long>(expected));
+        Serial.printf("BM2 history count: %lu samples; requesting %lu\n",
+                      static_cast<unsigned long>(expected),
+                      static_cast<unsigned long>(historyRequestedSamples));
         return;
     }
     if (decoded[0] == 0xFF && decoded[1] == 0xFF && decoded[2] == 0xFE) {
@@ -367,6 +545,7 @@ void notifyCallback(BLERemoteCharacteristic *, uint8_t *data, size_t length, boo
             const size_t usefulSize = framedSize >= 9 ? framedSize - 9 : 0;
             if (usefulSize < historyDataLength) historyDataLength = usefulSize;
             historyDataLength -= historyDataLength % 4;
+            normalizeHistoryOrder();
             summarizeHistory();
             return;
         }
@@ -392,6 +571,7 @@ void notifyCallback(BLERemoteCharacteristic *, uint8_t *data, size_t length, boo
     lastSeenMs = millis();
     lastVoltage = voltage;
     lastCharge = 0;
+    lastTemperatureValid = false;
     strlcpy(lastAddress, lastCandidateAddress, sizeof(lastAddress));
     strlcpy(lastName, lastCandidateName, sizeof(lastName));
     strlcpy(connectionMessage, "FFF4 voltage notification received", sizeof(connectionMessage));
@@ -407,6 +587,8 @@ public:
         subscribed = false;
         writeCharacteristic = nullptr;
         connectedProtocol = MonitorProtocol::None;
+        disconnectLastAttemptMs = 0;
+        staleDisconnectFailures = 0;
         strlcpy(connectionMessage, "disconnected", sizeof(connectionMessage));
         portEXIT_CRITICAL(&stateMux);
         Serial.println("BM2 GATT disconnected");
@@ -443,12 +625,48 @@ public:
         ++advertisements;
         portEXIT_CRITICAL(&stateMux);
         const String address = device.getAddress().toString();
-        const bool selectedMonitor = addressMatchesBinding(address);
-        if (!pairingWindowActive && !selectedMonitor) return;
         const String name = device.haveName() ? device.getName() : String("unknown");
-        const String lowerName = lowerCopy(name);
         const String manufacturerData = device.haveManufacturerData()
             ? device.getManufacturerData() : String();
+        const bool advertisesFbb0 = device.isAdvertisingService(BLEUUID("fbb0"));
+        c6TpmsDecodeAdvertisement(manufacturerData, name, address, device.getRSSI(),
+                                  advertisesFbb0);
+#ifdef MOT_BLE_SENSOR_DISCOVERY
+        // Discovery images retain the complete passive evidence needed to add a
+        // new BatMon or TPMS family later.  This does not make the device a
+        // pairing candidate and never changes the persisted assignment registry.
+        const bool advertisesFff0ForDiscovery =
+            device.isAdvertisingService(BLEUUID("fff0"));
+        const String discoveryManufacturerHex = hexBytes(manufacturerData);
+        bool printDiscovery = false;
+        portENTER_CRITICAL(&stateMux);
+        printDiscovery = strcmp(lastDiscoveryAddress, address.c_str()) != 0 ||
+            strcmp(lastDiscoveryName, name.c_str()) != 0 ||
+            strcmp(lastDiscoveryManufacturerHex,
+                   discoveryManufacturerHex.c_str()) != 0 ||
+            lastDiscoveryAdvertisesFff0 != advertisesFff0ForDiscovery;
+        strlcpy(lastDiscoveryAddress, address.c_str(), sizeof(lastDiscoveryAddress));
+        strlcpy(lastDiscoveryName, name.c_str(), sizeof(lastDiscoveryName));
+        strlcpy(lastDiscoveryManufacturerHex, discoveryManufacturerHex.c_str(),
+                sizeof(lastDiscoveryManufacturerHex));
+        lastDiscoveryAdvertisesFff0 = advertisesFff0ForDiscovery;
+        portEXIT_CRITICAL(&stateMux);
+        if (printDiscovery) {
+            Serial.printf("BLE_SENSOR_RAW address=%s addressType=%u name=%s rssi=%d fff0=%s fbb0=%s manufacturerLen=%u manufacturer=%s\n",
+                          address.c_str(),
+                          static_cast<unsigned>(device.getAddressType()),
+                          name.c_str(), device.getRSSI(),
+                          advertisesFff0ForDiscovery ? "yes" : "no",
+                          advertisesFbb0 ? "yes" : "no",
+                          static_cast<unsigned>(manufacturerData.length()),
+                          discoveryManufacturerHex.c_str());
+        }
+#endif
+        const bool selectedMonitor = addressMatchesBinding(address);
+#if !defined(MOT_BLE_SENSOR_DISCOVERY)
+        if (!pairingWindowActive && !selectedMonitor) return;
+#endif
+        const String lowerName = lowerCopy(name);
         const bool advertisesFff0 = device.isAdvertisingService(BLEUUID("fff0"));
         const bool likelyName = lowerName.indexOf("battery") >= 0 ||
             lowerName.indexOf("ancel") >= 0 || lowerName.indexOf("bm2") >= 0 ||
@@ -456,11 +674,21 @@ public:
         const bool bm6Name = lowerName == "bm6" || lowerName.startsWith("bm6 ");
         const bool assignedAsBm6 = selectedMonitor &&
             c6ConfigLocalPeripheral(C6LocalPeripheralSlot::BoardBattery).protocol == "bm6";
-        const bool effectiveBm6 = pairingWindowActive ? bm6Name : assignedAsBm6;
+        const bool effectiveBm6 =
+#if defined(MOT_BLE_SENSOR_DISCOVERY)
+            bm6Name || assignedAsBm6 ||
+            (address == "3c:ab:72:ea:95:68" && advertisesFff0);
+#else
+            pairingWindowActive ? bm6Name : assignedAsBm6;
+#endif
         // Some BM2-family firmware exposes FFF0 only after connection and
         // advertises merely as "Battery Monitor". Retain that named candidate;
         // connectMonitor still rejects it unless FFF0/FFF4 are really present.
-        const bool bm2GattCandidate = !bm6Name && (advertisesFff0 || likelyName);
+        const bool bm2GattCandidate = !effectiveBm6 && (advertisesFff0 || likelyName)
+#if defined(MOT_BLE_SENSOR_DISCOVERY)
+            && (selectedMonitor || pairingWindowActive)
+#endif
+            ;
         const bool candidate = likelyName || advertisesFff0 || manufacturerData.length() == 16;
 
         // The local chooser lists only devices that advertise the known service
@@ -487,12 +715,13 @@ public:
             lastCandidateManufacturerLength = manufacturerData.length();
             lastCandidateAdvertisesFff0 = advertisesFff0;
             lastCandidateAddressType = device.getAddressType();
-            if (effectiveBm6) {
+            if (effectiveBm6 && selectedMonitor) {
                 strlcpy(bm6CandidateAddress, address.c_str(), sizeof(bm6CandidateAddress));
                 bm6CandidateAddressType = device.getAddressType();
-            } else if (bm2GattCandidate && !bm2CandidateAddress[0]) {
-                // Retain the first named/FFF0 non-BM6 device for the bounded
-                // automatic run instead of letting later advertisements replace it.
+            } else if (bm2GattCandidate && selectedMonitor) {
+                // Automatic acquisition is authoritative only for the exact
+                // persisted binding. Pairing candidates remain isolated in
+                // pairingCandidates until the user explicitly binds one.
                 strlcpy(bm2CandidateAddress, address.c_str(), sizeof(bm2CandidateAddress));
                 bm2CandidateAddressType = device.getAddressType();
             }
@@ -527,6 +756,7 @@ public:
         lastSeenMs = millis();
         lastVoltage = voltage;
         lastCharge = charge;
+        lastTemperatureValid = false;
         lastRssi = device.getRSSI();
         strlcpy(lastAddress, address.c_str(), sizeof(lastAddress));
         strlcpy(lastName, name.c_str(), sizeof(lastName));
@@ -540,10 +770,43 @@ public:
 
 Bm2AdvertisedDeviceCallbacks advertisedDeviceCallbacks;
 
-void scanComplete(BLEScanResults)
+bool scanBlockedByOta()
 {
-    if (scanner) scanner->clearResults();
-    Serial.println("BM2 active identification scan completed");
+    return c6DisplayWifiOtaExclusiveMode() || c6RemoteOtaPriorityPending();
+}
+
+bool scanMemoryHealthy(size_t minimumFreeHeap, size_t minimumLargestBlock)
+{
+    return ESP.getFreeHeap() >= minimumFreeHeap &&
+        heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) >= minimumLargestBlock;
+}
+
+bool startScanSlice()
+{
+    if (!scanner || scanner->isScanning() || !scanSessionActive) return false;
+    if (scanBlockedByOta()) {
+        ++scanOtaDeferrals;
+        return false;
+    }
+    if (!scanMemoryHealthy(kScanStartMinimumFreeHeap,
+                           kScanStartMinimumLargestBlock)) {
+        ++scanMemoryDeferrals;
+        return false;
+    }
+    const uint32_t now = millis();
+    const uint32_t remainingMs = static_cast<int32_t>(scanSessionDeadlineMs - now) > 0
+        ? scanSessionDeadlineMs - now : 0;
+    if (!remainingMs) return false;
+    const uint32_t remainingSeconds = (remainingMs + 999U) / 1000U;
+    const uint32_t sliceSeconds = remainingSeconds < kScanSliceSeconds
+        ? remainingSeconds : kScanSliceSeconds;
+    scanner->clearResults();
+    // Deliberately do not provide BLEScan's by-value completion callback. It
+    // copies the complete result map on the NimBLE host task and can terminate
+    // the firmware when fragmented heap cannot satisfy that copy.
+    if (!scanner->start(sliceSeconds, nullptr, false)) return false;
+    ++scanSlices;
+    return true;
 }
 }
 
@@ -554,19 +817,45 @@ void c6Bm2DiagSetup()
     scanner->setActiveScan(true);
     scanner->setInterval(kBleScanIntervalMs);
     scanner->setWindow(kBleScanWindowMs);
-    scanner->setAdvertisedDeviceCallbacks(&advertisedDeviceCallbacks, true, true);
+    // One callback per BLE identity in a scan is enough for the latest-value
+    // snapshot and avoids the Arduino BLE duplicate payload accumulator growing
+    // until it starves TLS and Display BLE on a busy radio channel.
+    scanner->setAdvertisedDeviceCallbacks(&advertisedDeviceCallbacks, false, true);
     Serial.println("BM2/BM6 auto diagnostic ready: close the smartphone app; results appear in local Runtime diagnostics");
 }
 
-bool c6Bm2DiagStartScan()
+bool c6Bm2DiagStartScan(uint32_t durationSeconds)
 {
-    if (!scanner || scanner->isScanning() || (client && client->isConnected())) return false;
+    if (!scanner || scanner->isScanning() || scanSessionActive ||
+        (client && client->isConnected())) return false;
+    if (durationSeconds == 0) durationSeconds = kScanDurationSeconds;
+    lastScanAttemptMs = millis();
+    if (scanBlockedByOta()) {
+        ++scanOtaDeferrals;
+        Serial.println("BM2 scan deferred: OTA has BLE/network priority");
+        return false;
+    }
+    if (!scanMemoryHealthy(kScanStartMinimumFreeHeap,
+                           kScanStartMinimumLargestBlock)) {
+        ++scanMemoryDeferrals;
+        Serial.printf("BM2 scan deferred: heap free=%u largest=%u\n",
+                      static_cast<unsigned>(ESP.getFreeHeap()),
+                      static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)));
+        return false;
+    }
     scanner->clearResults();
-    if (!scanner->start(kScanDurationSeconds, scanComplete, false)) return false;
+    scanSessionActive = true;
+    scanSessionDeadlineMs = millis() + durationSeconds * 1000U;
+    if (!startScanSlice()) {
+        scanSessionActive = false;
+        scanSessionDeadlineMs = 0;
+        return false;
+    }
     lastScanStartMs = millis();
     ++scanStarts;
-    Serial.printf("BM2 active identification scan started for %lu seconds\n",
-                  static_cast<unsigned long>(kScanDurationSeconds));
+    Serial.printf("BM2 active identification scan started for %lu seconds in %lu-second bounded slices\n",
+                  static_cast<unsigned long>(durationSeconds),
+                  static_cast<unsigned long>(kScanSliceSeconds));
     return true;
 }
 
@@ -665,9 +954,25 @@ bool c6Bm6DiagConnect()
 
 void c6Bm2DiagDisconnect()
 {
-    if (client && client->isConnected()) client->disconnect();
+    if (client && client->isConnected()) {
+        const int disconnectResult = client->disconnect();
+        disconnectLastAttemptMs = millis();
+        ++disconnectAttempts;
+        if (disconnectResult != 0) {
+            // The GATT session is still live. Keep its protocol,
+            // characteristic and subscription so the next bounded capture can
+            // reuse it instead of entering a protocol-less stale state.
+            strlcpy(connectionMessage, "disconnect failed; live session retained",
+                    sizeof(connectionMessage));
+            return;
+        }
+        strlcpy(connectionMessage, "disconnect requested", sizeof(connectionMessage));
+        return;
+    }
     subscribed = false;
+    writeCharacteristic = nullptr;
     connectedProtocol = MonitorProtocol::None;
+    strlcpy(connectionMessage, "disconnected", sizeof(connectionMessage));
 }
 
 bool c6Bm2DiagRequestHistory()
@@ -680,16 +985,52 @@ bool c6Bm2DiagRequestHistory()
     const uint8_t request[] = {0xE7, 0x01};
     historyDataLength = 0;
     historyExpectedSamples = 0;
+    historyRequestedSamples = 0;
     historySamples = 0;
     historyReceiving = false;
     historySecondCommandPending = false;
     historyComplete = false;
+    historyProtocol = MonitorProtocol::Bm2;
+    historyCadenceMinutes = kBm2HistoryCadenceMinutes;
     strlcpy(historyMessage, "requesting count", sizeof(historyMessage));
     if (!writeEncryptedCommand(request, sizeof(request))) {
         strlcpy(historyMessage, "count request failed", sizeof(historyMessage));
         return false;
     }
     Serial.println("BM2 history count requested (no configuration write)");
+    return true;
+}
+
+bool c6Bm6DiagRequestHistory()
+{
+    if (connectedProtocol != MonitorProtocol::Bm6 || !client || !client->isConnected() ||
+        !subscribed || !writeCharacteristic || !writeCharacteristic->canWrite()) {
+        strlcpy(historyMessage, "connect BM6 first or FFF3 unavailable", sizeof(historyMessage));
+        return false;
+    }
+    const uint16_t requested = static_cast<uint16_t>(min<uint32_t>(
+        kMaximumBm6HistorySamples, UINT16_MAX));
+    const uint8_t request[16] = {
+        0xD1, 0x55, 0x05, 0x00, 0x00, 0x00, 0x00,
+        static_cast<uint8_t>(requested >> 8),
+        static_cast<uint8_t>(requested),
+    };
+    historyDataLength = 0;
+    historyExpectedSamples = requested;
+    historyRequestedSamples = requested;
+    historySamples = 0;
+    historyReceiving = false;
+    historySecondCommandPending = false;
+    historyComplete = false;
+    historyProtocol = MonitorProtocol::Bm6;
+    historyCadenceMinutes = kBm6HistoryCadenceMinutes;
+    strlcpy(historyMessage, "requesting BM6 history", sizeof(historyMessage));
+    if (!writeBm6EncryptedCommand(request, sizeof(request))) {
+        strlcpy(historyMessage, "BM6 history request failed", sizeof(historyMessage));
+        return false;
+    }
+    Serial.printf("BM6 history requested: %u samples (read only)\n",
+                  static_cast<unsigned>(requested));
     return true;
 }
 
@@ -706,7 +1047,8 @@ void c6Bm2DiagDumpHistory()
         const float voltage = nibbleValue(sample, 0, 3) / 100.0f;
         const float crank = nibbleValue(sample, 4, 3) / 100.0f;
         const uint8_t type = static_cast<uint8_t>(nibbleValue(sample, 7, 1));
-        const uint32_t ageSeconds = (historySamples - 1 - i) * 120;
+        const uint32_t ageSeconds =
+            (historySamples - 1 - i) * historyCadenceMinutes * 60U;
         Serial.printf("BM2_HISTORY %lu,%lu,%.2f,%.2f,%u\n",
                       static_cast<unsigned long>(i),
                       static_cast<unsigned long>(now > ageSeconds ? now - ageSeconds : 0),
@@ -716,9 +1058,15 @@ void c6Bm2DiagDumpHistory()
 
 void c6Bm2DiagStopScan()
 {
-    if (scanner && scanner->isScanning()) {
-        scanner->stop();
+    const bool wasActive = scanSessionActive || (scanner && scanner->isScanning());
+    scanSessionActive = false;
+    scanSessionDeadlineMs = 0;
+    if (scanner) {
+        if (scanner->isScanning()) scanner->stop();
         scanner->clearResults();
+    }
+    if (wasActive) {
+        c6DisplayBleResumeAdvertising();
         Serial.println("BM2 passive BLE scan stopped");
     }
 }
@@ -726,6 +1074,39 @@ void c6Bm2DiagStopScan()
 void c6Bm2DiagLoop()
 {
     const uint32_t now = millis();
+    if (scanSessionActive) {
+        if (scanBlockedByOta()) {
+            ++scanOtaDeferrals;
+            c6Bm2DiagStopScan();
+            strlcpy(autoMessage, "BLE scan stopped: OTA priority", sizeof(autoMessage));
+            return;
+        }
+        if (!scanMemoryHealthy(kScanStopMinimumFreeHeap,
+                               kScanStopMinimumLargestBlock)) {
+            ++scanMemoryStops;
+            Serial.printf("BM2 scan stopped: heap guard free=%u largest=%u\n",
+                          static_cast<unsigned>(ESP.getFreeHeap()),
+                          static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)));
+            c6Bm2DiagStopScan();
+            strlcpy(autoMessage, "BLE scan stopped: heap guard", sizeof(autoMessage));
+            return;
+        }
+        if (!scanner->isScanning()) {
+            scanner->clearResults();
+            if (static_cast<int32_t>(now - scanSessionDeadlineMs) >= 0) {
+                scanSessionActive = false;
+                scanSessionDeadlineMs = 0;
+                c6DisplayBleResumeAdvertising();
+                Serial.println("BM2 active identification scan completed");
+            } else if (!startScanSlice()) {
+                ++scanMemoryStops;
+                c6Bm2DiagStopScan();
+                strlcpy(autoMessage, "BLE scan stopped: slice restart failed",
+                        sizeof(autoMessage));
+                return;
+            }
+        }
+    }
     if (pairingWindowActive) {
         if (now - pairingWindowStartedMs >= kPairingWindowMs) {
             pairingWindowActive = false;
@@ -735,28 +1116,93 @@ void c6Bm2DiagLoop()
         }
         return;
     }
-    if (c6ConfigLocalPeripheral(C6LocalPeripheralSlot::BoardBattery).address.isEmpty())
+    // Bluedroid reports disconnect completion asynchronously. A missed or
+    // failed close event previously left isConnected() true while no protocol
+    // session existed, permanently blocking every later scan. Retry the close
+    // until the transport really becomes idle; never scan/connect over a stale
+    // GATT session.
+    if (client && client->isConnected() && connectedProtocol == MonitorProtocol::None) {
+        if (disconnectLastAttemptMs == 0 || now - disconnectLastAttemptMs >= kDisconnectRetryMs) {
+            const int result = client->disconnect();
+            disconnectLastAttemptMs = now;
+            ++disconnectAttempts;
+            // A successful disconnect request is only an asynchronous request;
+            // it is not proof that the client left the connected state.  Count
+            // every retry until onDisconnect actually confirms closure.  The
+            // previous result-based reset could alternate 0/error forever and
+            // was observed 76 times on B.025 without reaching recovery.
+            ++staleDisconnectFailures;
+            strlcpy(connectionMessage,
+                    result == 0 ? "stale GATT disconnect retried" : "stale GATT disconnect retry failed",
+                    sizeof(connectionMessage));
+            Serial.printf("BM2 stale GATT disconnect retry: result=%d attempt=%lu\n",
+                          result, static_cast<unsigned long>(disconnectAttempts));
+            if (staleDisconnectFailures >= kMaximumStaleDisconnectFailures) {
+                Serial.println("BM2 stale GATT client: rebuilding shared BLE stack");
+                BLEDevice::deinit(false);
+                delay(100);
+                client = nullptr;
+                scanner = nullptr;
+                writeCharacteristic = nullptr;
+                subscribed = false;
+                connectedProtocol = MonitorProtocol::None;
+                disconnectLastAttemptMs = 0;
+                staleDisconnectFailures = 0;
+                ++bleStackRecoveries;
+                c6DisplayBleSetup();
+                c6Bm2DiagSetup();
+                autoPhase = AutoDiagnosticPhase::WaitingForScan;
+                autoProtocol = MonitorProtocol::None;
+                autoConnectionAttempts = 0;
+                autoNextAttemptMs = millis();
+                strlcpy(autoMessage, "BLE stack recovered; BM2/BM6 rescan due",
+                        sizeof(autoMessage));
+                strlcpy(connectionMessage, "BLE stack recovered", sizeof(connectionMessage));
+            }
+        }
         return;
-    if (autoPhase == AutoDiagnosticPhase::Complete && autoCompletedMs &&
+    }
+    if (c6ConfigLocalPeripheral(C6LocalPeripheralSlot::BoardBattery).address.isEmpty() &&
+        !c6TpmsDiagnosticEnabled())
+        return;
+    if ((autoPhase == AutoDiagnosticPhase::Complete ||
+         autoPhase == AutoDiagnosticPhase::Failed) && autoCompletedMs &&
         now - autoCompletedMs >= kAutoRefreshIntervalMs) {
-        autoPhase = AutoDiagnosticPhase::WaitingForScan;
-        autoProtocol = MonitorProtocol::None;
+        const bool retryAfterFailure = autoPhase == AutoDiagnosticPhase::Failed;
         autoConnectionAttempts = 0;
-        autoNextAttemptMs = now;
-        strlcpy(autoMessage, "scheduled BM2/BM6 refresh due", sizeof(autoMessage));
+        if (client && client->isConnected() && subscribed &&
+            connectedProtocol != MonitorProtocol::None) {
+            autoPhase = AutoDiagnosticPhase::Capturing;
+            autoProtocol = connectedProtocol;
+            autoConnectionStartedMs = now;
+            autoNotificationBaseline = notifications;
+            autoHistoryRequested = false;
+            strlcpy(autoMessage, "scheduled refresh reusing live BM2/BM6 session",
+                    sizeof(autoMessage));
+        } else {
+            autoPhase = AutoDiagnosticPhase::WaitingForScan;
+            autoProtocol = MonitorProtocol::None;
+            autoNextAttemptMs = now;
+            strlcpy(autoMessage,
+                    retryAfterFailure ?
+                        "scheduled retry after failed BM2/BM6 cycle" :
+                        "scheduled BM2/BM6 refresh due",
+                    sizeof(autoMessage));
+        }
     }
     if (historySecondCommandPending && now - historyCountReceivedMs >= kHistorySecondCommandDelayMs) {
         historySecondCommandPending = false;
         const uint8_t request[] = {
             0xE3, 0x00, 0x00,
-            static_cast<uint8_t>(historyExpectedSamples >> 24),
-            static_cast<uint8_t>(historyExpectedSamples >> 16),
-            static_cast<uint8_t>(historyExpectedSamples >> 8),
-            static_cast<uint8_t>(historyExpectedSamples),
+            static_cast<uint8_t>(historyRequestedSamples >> 24),
+            static_cast<uint8_t>(historyRequestedSamples >> 16),
+            static_cast<uint8_t>(historyRequestedSamples >> 8),
+            static_cast<uint8_t>(historyRequestedSamples),
         };
         if (writeEncryptedCommand(request, sizeof(request))) {
             strlcpy(historyMessage, "data requested", sizeof(historyMessage));
-            Serial.println("BM2 history data requested");
+            Serial.printf("BM2 history data requested: %lu samples (read only)\n",
+                          static_cast<unsigned long>(historyRequestedSamples));
         } else {
             strlcpy(historyMessage, "data request failed", sizeof(historyMessage));
         }
@@ -775,16 +1221,26 @@ void c6Bm2DiagLoop()
                 strlcpy(autoMessage, "BM2 live capture active; history query could not start", sizeof(autoMessage));
             }
         }
+        if (autoProtocol == MonitorProtocol::Bm6 && receivedNotification &&
+            !autoHistoryRequested && now - autoConnectionStartedMs >= kAutoHistoryDelayMs) {
+            autoHistoryRequested = true;
+            if (c6Bm6DiagRequestHistory()) {
+                autoPhase = AutoDiagnosticPhase::RequestingHistory;
+                strlcpy(autoMessage, "BM6 live capture active; bounded history query in progress", sizeof(autoMessage));
+            } else {
+                strlcpy(autoMessage, "BM6 live capture active; history query could not start", sizeof(autoMessage));
+            }
+        }
         const bool bm2Done = autoProtocol == MonitorProtocol::Bm2 &&
             autoHistoryRequested && historyComplete;
-        const bool bm6Done = autoProtocol == MonitorProtocol::Bm6 && receivedNotification &&
-            now - lastSeenMs >= kAutoDisconnectDelayMs;
+        const bool bm6Done = autoProtocol == MonitorProtocol::Bm6 &&
+            autoHistoryRequested && historyComplete;
         if (bm2Done || bm6Done) {
             autoPhase = AutoDiagnosticPhase::Complete;
             autoCompletedMs = now;
             strlcpy(autoMessage,
                     bm2Done ? "BM2 live values and bounded history captured; connection released" :
-                              "BM6 live values captured; connection released; history protocol unknown",
+                              "BM6 live values and bounded history captured; connection released",
                     sizeof(autoMessage));
             c6Bm2DiagDisconnect();
             Serial.println(autoMessage);
@@ -844,10 +1300,13 @@ void c6Bm2DiagLoop()
         }
         return;
     }
-    const bool firstScanDue = scanStarts == 0 && now >= kInitialScanDelayMs;
+    const bool retryWindowOpen = lastScanAttemptMs == 0 ||
+        now - lastScanAttemptMs >= kScanRetryAfterDeferralMs;
+    const bool firstScanDue = scanStarts == 0 && now >= kInitialScanDelayMs &&
+        retryWindowOpen;
     const bool repeatScanDue = autoPhase != AutoDiagnosticPhase::Complete &&
         autoPhase != AutoDiagnosticPhase::Failed && scanStarts > 0 &&
-        now - lastScanStartMs >= kScanIntervalMs;
+        now - lastScanStartMs >= kScanIntervalMs && retryWindowOpen;
     if (firstScanDue || repeatScanDue) c6Bm2DiagStartScan();
 }
 
@@ -902,6 +1361,11 @@ String c6Bm2DiagStatusJson()
     String out = "{\"enabled\":true,\"scanning\":";
     out += scanner && scanner->isScanning() ? "true" : "false";
     out += ",\"scanStarts\":" + String(scanStarts);
+    out += ",\"scanSlices\":" + String(scanSlices);
+    out += ",\"scanSessionActive\":" + String(scanSessionActive ? "true" : "false");
+    out += ",\"scanMemoryDeferrals\":" + String(scanMemoryDeferrals);
+    out += ",\"scanMemoryStops\":" + String(scanMemoryStops);
+    out += ",\"scanOtaDeferrals\":" + String(scanOtaDeferrals);
     out += ",\"advertisements\":" + String(localAdvertisements);
     out += ",\"decodedFrames\":" + String(localDecodedFrames);
     out += ",\"rejectedNamedFrames\":" + String(localRejectedFrames);
@@ -911,10 +1375,14 @@ String c6Bm2DiagStatusJson()
     out += ",\"candidateAdvertisesFff0\":" + String(localCandidateAdvertisesFff0 ? "true" : "false");
     out += ",\"candidateManufacturerLength\":" + String(localCandidateManufacturerLength);
     out += ",\"candidateManufacturerHex\":\"" + jsonEscape(localCandidateManufacturerHex) + "\"";
-    out += ",\"connected\":" + String(client && client->isConnected() ? "true" : "false");
+    const bool protocolConnected = client && client->isConnected() &&
+        connectedProtocol != MonitorProtocol::None;
+    out += ",\"connected\":" + String(protocolConnected ? "true" : "false");
     out += ",\"subscribed\":" + String(localSubscribed ? "true" : "false");
     out += ",\"connectionAttempts\":" + String(localConnectionAttempts);
     out += ",\"connectionFailures\":" + String(localConnectionFailures);
+    out += ",\"disconnectAttempts\":" + String(disconnectAttempts);
+    out += ",\"bleStackRecoveries\":" + String(bleStackRecoveries);
     out += ",\"notifications\":" + String(localNotifications);
     out += ",\"connectionMessage\":\"" + jsonEscape(localConnectionMessage) + "\"";
     out += ",\"protocol\":\"";
@@ -946,15 +1414,19 @@ String c6Bm2DiagStatusJson()
     out += "\"complete\":" + String(historyComplete ? "true" : "false");
     out += ",\"receiving\":" + String(historyReceiving ? "true" : "false");
     out += ",\"expectedSamples\":" + String(historyExpectedSamples);
+    out += ",\"requestedSamples\":" + String(historyRequestedSamples);
+    out += ",\"windowTruncated\":" + String(historyExpectedSamples > historyRequestedSamples ? "true" : "false");
+    out += ",\"sampleOrder\":\"oldest_to_newest\"";
     out += ",\"samples\":" + String(historySamples);
-    out += ",\"spanMinutes\":" + String(historySamples * 2);
+    out += ",\"cadenceMinutes\":" + String(historyCadenceMinutes);
+    out += ",\"spanMinutes\":" + String(historySamples * historyCadenceMinutes);
     out += ",\"latestVoltageV\":" + String(historyLatestVoltage, 2);
     out += ",\"minimumVoltageV\":" + String(historyMinimumVoltage, 2);
     out += ",\"maximumVoltageV\":" + String(historyMaximumVoltage, 2);
     out += ",\"minimumCrankVoltageV\":" + String(historyMinimumCrankVoltage, 2);
     out += ",\"minimumCrankVoltageValid\":" + String(historyMinimumCrankVoltage >= 6.0f ? "true" : "false");
-    out += ",\"minutesBelow11_8V\":" + String(historyBelow118Samples * 2);
-    out += ",\"minutesBelow12_0V\":" + String(historyBelow120Samples * 2);
+    out += ",\"minutesBelow11_8V\":" + String(historyBelow118Samples * historyCadenceMinutes);
+    out += ",\"minutesBelow12_0V\":" + String(historyBelow120Samples * historyCadenceMinutes);
     out += ",\"message\":\"" + jsonEscape(localHistoryMessage) + "\"}";
     out += ",\"detected\":" + String(localDecodedFrames ? "true" : "false");
     out += ",\"address\":\"" + jsonEscape(localAddress) + "\"";
@@ -1004,11 +1476,13 @@ bool c6Bm2PairingStart()
     portENTER_CRITICAL(&stateMux);
     pairingCandidateCount = 0;
     memset(pairingCandidates, 0, sizeof(pairingCandidates));
+    bm2CandidateAddress[0] = '\0';
+    bm6CandidateAddress[0] = '\0';
     pairingWindowActive = true;
     pairingWindowStartedMs = millis();
     portEXIT_CRITICAL(&stateMux);
     strlcpy(autoMessage, "local battery-monitor pairing scan active", sizeof(autoMessage));
-    const bool started = c6Bm2DiagStartScan();
+    const bool started = c6Bm2DiagStartScan(kPairingWindowMs / 1000U);
     if (!started) pairingWindowActive = false;
     return started;
 }
@@ -1097,27 +1571,43 @@ void c6Bm2DiagPrintStatus()
 
 C6BoardNetworkDisplaySnapshot c6Bm2DiagDisplaySnapshot()
 {
+    constexpr uint32_t kCurrentMs = 5U * 60U * 1000U;
+    constexpr uint32_t kRetainedMs = 60U * 60U * 1000U;
     C6BoardNetworkDisplaySnapshot snapshot{};
     portENTER_CRITICAL(&stateMux);
     const uint32_t seenMs = lastSeenMs;
     const float voltage = lastVoltage;
+    const float temperature = lastTemperatureC;
+    const bool temperatureValid = lastTemperatureValid;
     const bool complete = historyComplete;
     const uint32_t samples = historySamples;
     const float minimum = historyMinimumVoltage;
     const float maximum = historyMaximumVoltage;
     snapshot.lowAlarmQualified = lowAlarmQualified;
     snapshot.highAlarmQualified = highAlarmQualified;
-    if (seenMs && voltage >= 6.0f && voltage <= 18.0f) {
+    const uint32_t ageMs = seenMs ? millis() - seenMs : UINT32_MAX;
+    if (seenMs && ageMs <= kRetainedMs && voltage >= 6.0f && voltage <= 18.0f) {
         snapshot.voltageValid = true;
+        snapshot.voltageStale = ageMs > kCurrentMs;
         snapshot.voltageCentiV = static_cast<uint16_t>(lroundf(voltage * 100.0f));
         snapshot.sourceAgeSeconds = static_cast<uint16_t>(min<uint32_t>(
-            (millis() - seenMs) / 1000U, UINT16_MAX));
+            ageMs / 1000U, UINT16_MAX));
+    }
+    // Only the qualified BM6 D1 55 07 live decoder sets
+    // lastTemperatureValid. BM2 and history frames therefore never leak a
+    // guessed temperature into the productive data path.
+    if (seenMs && ageMs <= kRetainedMs && temperatureValid &&
+        temperature >= -60.0f && temperature <= 100.0f) {
+        snapshot.temperatureValid = true;
+        snapshot.temperatureStale = ageMs > kCurrentMs;
+        snapshot.temperatureDeciC = static_cast<int16_t>(lroundf(temperature * 10.0f));
     }
     if (complete && samples && minimum >= 6.0f && maximum <= 18.0f) {
         snapshot.boundsValid = true;
         snapshot.minimumCentiV = static_cast<uint16_t>(lroundf(minimum * 100.0f));
         snapshot.maximumCentiV = static_cast<uint16_t>(lroundf(maximum * 100.0f));
-        snapshot.historyCadenceMinutes = 2;
+        snapshot.historyCadenceMinutes = static_cast<uint8_t>(
+            min<uint32_t>(historyCadenceMinutes, UINT8_MAX));
         snapshot.historyCount = static_cast<uint8_t>(min<uint32_t>(samples, 12U));
         const uint32_t first = samples > snapshot.historyCount ? samples - snapshot.historyCount : 0U;
         for (uint8_t index = 0; index < snapshot.historyCount; ++index) {
@@ -1136,7 +1626,7 @@ C6BoardNetworkDisplaySnapshot c6Bm2DiagDisplaySnapshot()
 
 void c6Bm2DiagSetup() {}
 void c6Bm2DiagLoop() {}
-bool c6Bm2DiagStartScan() { return false; }
+bool c6Bm2DiagStartScan(uint32_t) { return false; }
 void c6Bm2DiagStopScan() {}
 bool c6Bm2DiagConnect() { return false; }
 bool c6Bm6DiagConnect() { return false; }

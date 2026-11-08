@@ -49,7 +49,13 @@ def firmware_version(version_header: Path) -> str:
     return f"{sprint.group(1)}-{revision.group(1)}-AWS"
 
 
-def build_manifest(binary: Path, partitions: Path, version_header: Path, target: str = TARGET) -> dict:
+def build_manifest(
+    binary: Path,
+    partitions: Path,
+    version_header: Path,
+    target: str = TARGET,
+    version: str | None = None,
+) -> dict:
     if target not in PROFILES:
         raise ValueError(f"unsupported Web Flasher target: {target}")
     if binary.name != "firmware.bin" or binary.name.endswith("factory.bin"):
@@ -62,7 +68,9 @@ def build_manifest(binary: Path, partitions: Path, version_header: Path, target:
     size = binary.stat().st_size
     if size <= 0 or size > slot_size:
         raise ValueError(f"application size {size} exceeds slot {slot_size}")
-    version = firmware_version(version_header)
+    version = version or firmware_version(version_header)
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", version):
+        raise ValueError("invalid firmware version")
     binary_bytes = binary.read_bytes()
     if version.encode("ascii") not in binary_bytes:
         raise ValueError(
@@ -90,13 +98,19 @@ def main() -> int:
     parser.add_argument("--binary", type=Path)
     parser.add_argument("--partitions", type=Path)
     parser.add_argument("--version-header", type=Path, default=DEFAULT_VERSION)
+    parser.add_argument(
+        "--version",
+        help="Exact embedded runtime version; required when the production build uses a variant suffix",
+    )
     parser.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args()
 
     default_binary, default_partitions, _flash_size = PROFILES[args.target]
     binary = args.binary or default_binary
     partitions = args.partitions or default_partitions
-    manifest = build_manifest(binary, partitions, args.version_header, args.target)
+    manifest = build_manifest(
+        binary, partitions, args.version_header, args.target, args.version
+    )
     args.output_dir.mkdir(parents=True, exist_ok=True)
     artifact = args.output_dir / manifest["artifact"]["file"]
     shutil.copyfile(binary, artifact)

@@ -16,6 +16,7 @@ constexpr char kChargeSummaryUuid[] = "8c8e019a-62cb-4df0-a58f-1f978ee52bd4";
 constexpr char kJourneyAltitudeUuid[] = "45fac8dc-71be-489b-810b-e6f7fbfe6047";
 constexpr char kLocationUuid[] = "a55c1d2c-344e-426b-b3fc-1caa926806a6";
 constexpr char kVehicleBoardNetworkUuid[] = "6dc72e5f-33f2-4b28-9415-49a24972380e";
+constexpr char kVehicleBoardTemperatureUuid[] = "36f75ce8-5c7a-4c65-9ea4-98d78b0136e4";
 constexpr char kSoftwareVersionsUuid[] = "35a63ac8-914e-4c12-b9ba-bef1507a98d4";
 constexpr char kRangeEstimateUuid[] = "14be2682-45b7-4c25-ae90-0df76a3ab9b1";
 constexpr char kOtaManifestUuid[] = "123d3a83-9d7d-49ee-9de8-35e0a30f9781";
@@ -392,6 +393,25 @@ struct VehicleBoardNetworkV1 {
     uint16_t crc16;
 };
 
+enum VehicleBoardTemperatureFlags : uint8_t {
+    kBoardTemperatureValid = 1U << 0,
+    kBoardTemperatureStale = 1U << 1,
+    kBoardTemperatureBm6 = 1U << 2,
+};
+
+// Kept separate from VehicleBoardNetworkV1 so deployed displays that require
+// its exact 51-byte layout remain compatible. Clients probe this additive
+// characteristic; its absence simply means that temperature is unavailable.
+struct VehicleBoardTemperatureV1 {
+    uint16_t magic;
+    uint8_t version;
+    uint8_t flags;
+    uint16_t sequence;
+    int16_t temperatureDeciC;
+    uint16_t sourceAgeSeconds;
+    uint16_t crc16;
+};
+
 enum SoftwareVersionFlags : uint8_t {
     kVcuSoftwareVersionValid = 1U << 0,
     kIpcSoftwareVersionValid = 1U << 1,
@@ -542,6 +562,8 @@ static_assert(sizeof(RangeEstimateV1) == 16,
               "BLE range-estimate packet must remain 16 bytes");
 static_assert(sizeof(VehicleBoardNetworkV1) == 51,
               "BLE vehicle/board-network packet must remain 51 bytes");
+static_assert(sizeof(VehicleBoardTemperatureV1) == 12,
+              "BLE board-temperature packet must remain 12 bytes");
 static_assert(sizeof(SoftwareVersionsV1) == 18,
               "BLE software-version packet must remain 18 bytes");
 static_assert(sizeof(DisplayIdentityV1) == 102,
@@ -797,6 +819,21 @@ inline bool valid(const VehicleBoardNetworkV1 &packet)
         packet.historyCount <= kBoardVoltageHistorySamples &&
         packet.crc16 == crc16Ccitt(reinterpret_cast<const uint8_t *>(&packet),
                                   offsetof(VehicleBoardNetworkV1, crc16));
+}
+
+inline void seal(VehicleBoardTemperatureV1 &packet)
+{
+    packet.crc16 = crc16Ccitt(reinterpret_cast<const uint8_t *>(&packet),
+                             offsetof(VehicleBoardTemperatureV1, crc16));
+}
+
+inline bool valid(const VehicleBoardTemperatureV1 &packet)
+{
+    return packet.magic == kMagic && packet.version == kProtocolVersion &&
+        (!(packet.flags & kBoardTemperatureValid) ||
+         (packet.temperatureDeciC >= -600 && packet.temperatureDeciC <= 1000)) &&
+        packet.crc16 == crc16Ccitt(reinterpret_cast<const uint8_t *>(&packet),
+                                  offsetof(VehicleBoardTemperatureV1, crc16));
 }
 
 inline void seal(DisplayOtaManifestV1 &packet)
