@@ -7,6 +7,9 @@ START_QUALIFICATION_MS = 45_000
 SUMMARY_DELAY_MS = 10 * 60_000
 MAX_POWER_GAP_MS = 30_000
 ODOMETER_REFERENCE_MAX_AGE_MS = 30 * 60_000
+MINIMAL_TOP_UP_START_SOC = 98.0
+MINIMAL_TOP_UP_LOWER_SOC = 96.0
+MINIMAL_TOP_UP_MAX_DELTA = 2.0
 
 
 @dataclass(frozen=True)
@@ -39,6 +42,20 @@ class ChargingSummaryState:
     covered_power_ms: int = 0
     largest_power_gap_ms: int = 0
     power_sample_count: int = 0
+
+
+def is_minimal_top_up(state):
+    """Return true only for small, high-SOC top-ups that should stay email-silent."""
+    if state.start_soc is None or state.last_soc is None:
+        return False
+    delta = state.last_soc - state.start_soc
+    if delta < 0:
+        return False
+    return (
+        state.start_soc >= MINIMAL_TOP_UP_START_SOC
+        or (state.start_soc > MINIMAL_TOP_UP_LOWER_SOC
+            and delta < MINIMAL_TOP_UP_MAX_DELTA)
+    )
 
 
 def apply(state, suffix, value, at):

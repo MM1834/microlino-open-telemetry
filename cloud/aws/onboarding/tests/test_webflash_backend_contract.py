@@ -73,16 +73,29 @@ class WebflashBackendContractTests(unittest.TestCase):
         self.assertIn('"USB_DIAGNOSTICS_AUTHORIZED"', HANDLER)
         self.assertNotIn('body.get("output"', HANDLER)
 
-    def test_download_is_short_lived_and_release_is_supported_c6_application_only(self):
+    def test_download_is_short_lived_and_release_is_target_constrained(self):
         self.assertIn("MaxValue: 300", TEMPLATE)
         self.assertIn('AllowedValues: [nanoesp32c6-n16, xiao-esp32c6]', TEMPLATE)
         self.assertIn('FIRMWARE_TARGET: !Ref FirmwareTarget', TEMPLATE)
         self.assertIn('FIRMWARE_SECONDARY_TARGET: !Ref FirmwareSecondaryTarget', TEMPLATE)
         self.assertIn('${FirmwareArtifactBucket.Arn}/${FirmwareSecondaryArtifactKey}', TEMPLATE)
-        self.assertIn('"chipFamily": "ESP32-C6"', HANDLER)
+        self.assertIn('FIRMWARE_TERTIARY_TARGET: !Ref FirmwareTertiaryTarget', TEMPLATE)
+        self.assertIn('${FirmwareArtifactBucket.Arn}/${FirmwareTertiaryArtifactKey}', TEMPLATE)
+        self.assertIn('FIRMWARE_QUATERNARY_TARGET: !Ref FirmwareQuaternaryTarget', TEMPLATE)
+        self.assertIn('${FirmwareArtifactBucket.Arn}/${FirmwareQuaternaryArtifactKey}', TEMPLATE)
+        self.assertIn('FIRMWARE_QUINARY_TARGET: !Ref FirmwareQuinaryTarget', TEMPLATE)
+        self.assertIn('${FirmwareArtifactBucket.Arn}/${FirmwareQuinaryArtifactKey}', TEMPLATE)
+        self.assertIn('waveshare-esp32-c6-lcd-128-b', TEMPLATE)
+        self.assertIn('waveshare-esp32-c6-lcd-128-b-update', TEMPLATE)
+        self.assertIn('waveshare-esp32-s3-touch-lcd-185c-v2', TEMPLATE)
+        self.assertIn('"ESP32-S3" if display_touch_185_install else "ESP32-C6"', HANDLER)
         self.assertIn('"flashSizeBytes": flash_size', HANDLER)
-        self.assertIn('"offset": 0x10000', HANDLER)
+        self.assertIn('display_factory_install or display_touch_185_install', HANDLER)
         self.assertIn('"factoryErase": False', HANDLER)
+        self.assertIn('"factory-install" if (', HANDLER)
+        self.assertIn('release["requiredLayoutMarker"]', HANDLER)
+        self.assertIn('DISPLAY_LAYOUT_MARKER_SHA256', HANDLER)
+        self.assertIn('DISPLAY_PARTITION_TABLE_SHA256', HANDLER)
         self.assertIn("generate_presigned_url", HANDLER)
 
     def test_admin_resolution_is_server_side_and_group_restricted(self):

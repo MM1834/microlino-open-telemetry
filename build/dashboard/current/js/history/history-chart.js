@@ -158,6 +158,7 @@ async function render(hours=currentRangeHours){
     unit:"V",
     min:null,
     max:null,
+    minAxisSpan:0.4,
     color:"#22c55e",
     decimals:2,
     axisDecimals:1,
@@ -457,6 +458,11 @@ function draw(canvas,points,o){
   let chartMinY=o.includeZero?Math.min(minY,0):minY;
   let maxY=o.max ?? Math.max(...vals,1);
   if(o.includeZero) maxY=Math.max(maxY,0);
+  if(o.minAxisSpan && maxY-chartMinY<o.minAxisSpan){
+    const center=Math.round(((chartMinY+maxY)/2)*10)/10;
+    chartMinY=Math.min(chartMinY,center-o.minAxisSpan/2);
+    maxY=Math.max(maxY,center+o.minAxisSpan/2);
+  }
   if(o.axisStep){
     chartMinY=Math.floor(chartMinY/o.axisStep)*o.axisStep;
     maxY=Math.ceil(maxY/o.axisStep)*o.axisStep;

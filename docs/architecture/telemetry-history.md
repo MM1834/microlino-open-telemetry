@@ -1,6 +1,6 @@
 # Telemetry History Pilot
 
-> **Status:** Pilot, minute-aggregated Speed and range forecast backend deployed
+> **Standard:** AWS History and offline-cache backfill enabled for all vehicle IDs
 >
 > **Work package:** HIS-001
 >
@@ -15,10 +15,13 @@ WebSocket connections. `UserVehicleAccess` is checked by REST and WebSocket path
 
 The history pilot is a side effect only after the existing state update succeeds.
 History write failures are caught and logged, so they do not suppress current
-state or live fan-out. The master feature flag defaults to off. When enabled, SOC
-and charging are the first phase; the separate motion-signal flag for Speed also
-defaults to off. An explicit vehicle allowlist is required and an empty
-list writes nothing. The browser-local IndexedDB recorder remains a
+state or live fan-out. AWS History and offline-cache backfill default to on
+for existing and future vehicles (`*` in both vehicle scope parameters).
+Explicit lists and empty scopes remain available as operational overrides.
+Portal reads still require an authorized vehicle assignment. The on-device
+cache setting, firmware support and device IoT permissions remain separate;
+this standard enables acceptance in AWS, not collection on the adapter.
+The browser-local IndexedDB recorder remains a
 legacy-MQTT fallback and is no longer the AWS source.
 
 ## Pilot data model

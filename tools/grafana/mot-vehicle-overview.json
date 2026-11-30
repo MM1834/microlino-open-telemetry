@@ -1,0 +1,431 @@
+{
+  "__inputs": [
+    {
+      "name": "DS_MYSQL",
+      "label": "ioBroker MySQL",
+      "description": "MySQL/MariaDB data source with ioBroker SQL history",
+      "type": "datasource",
+      "pluginId": "mysql",
+      "pluginName": "MySQL"
+    }
+  ],
+  "annotations": { "list": [] },
+  "editable": true,
+  "graphTooltip": 2,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+      "description": "Neuester gespeicherter Display-CAN-Ladezustand.",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "decimals": 1,
+          "max": 100,
+          "min": 0,
+          "thresholds": { "mode": "absolute", "steps": [
+            { "color": "red", "value": null },
+            { "color": "orange", "value": 20 },
+            { "color": "green", "value": 50 }
+          ] },
+          "unit": "percent"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 5, "w": 4, "x": 0, "y": 0 },
+      "id": 1,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "horizontal",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "targets": [{
+        "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+        "editorMode": "code",
+        "format": "time_series",
+        "rawQuery": true,
+        "rawSql": "SELECT t.ts DIV 1000 AS time, t.val AS value FROM ts_number t JOIN datapoints d ON d.id=t.id WHERE d.name=CONCAT('mqtt.2.mot.', ${vehicle:sqlstring}, '.display.soc') ORDER BY t.ts DESC LIMIT 1",
+        "refId": "A"
+      }],
+      "title": "Ladezustand",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+      "description": "Von der Firmware geschätzte Restreichweite.",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "decimals": 0,
+          "thresholds": { "mode": "absolute", "steps": [
+            { "color": "red", "value": null },
+            { "color": "orange", "value": 20 },
+            { "color": "green", "value": 60 }
+          ] },
+          "unit": "lengthkm"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 5, "w": 4, "x": 4, "y": 0 },
+      "id": 2,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "horizontal",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "targets": [{
+        "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+        "editorMode": "code",
+        "format": "time_series",
+        "rawQuery": true,
+        "rawSql": "SELECT t.ts DIV 1000 AS time, t.val AS value FROM ts_number t JOIN datapoints d ON d.id=t.id WHERE d.name=CONCAT('mqtt.2.mot.', ${vehicle:sqlstring}, '.display.estimated_range_km') ORDER BY t.ts DESC LIMIT 1",
+        "refId": "A"
+      }],
+      "title": "Reichweite",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+      "description": "Neuester gespeicherter Kilometerstand.",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "fixedColor": "blue", "mode": "fixed" },
+          "decimals": 1,
+          "unit": "suffix: km"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 5, "w": 4, "x": 8, "y": 0 },
+      "id": 3,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "horizontal",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "targets": [{
+        "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+        "editorMode": "code",
+        "format": "time_series",
+        "rawQuery": true,
+        "rawSql": "SELECT t.ts DIV 1000 AS time, t.val AS value FROM ts_number t JOIN datapoints d ON d.id=t.id WHERE d.name=CONCAT('mqtt.2.mot.', ${vehicle:sqlstring}, '.display.odometer_km') ORDER BY t.ts DESC LIMIT 1",
+        "refId": "A"
+      }],
+      "title": "Kilometerstand",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+      "description": "Retained Birth/Last-Will-Status des Adapters.",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "mappings": [{ "options": {
+            "0": { "color": "red", "text": "Offline" },
+            "1": { "color": "green", "text": "Online" }
+          }, "type": "value" }],
+          "thresholds": { "mode": "absolute", "steps": [
+            { "color": "red", "value": null },
+            { "color": "green", "value": 1 }
+          ] }
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 5, "w": 4, "x": 12, "y": 0 },
+      "id": 4,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "horizontal",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "targets": [{
+        "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+        "editorMode": "code",
+        "format": "time_series",
+        "rawQuery": true,
+        "rawSql": "SELECT t.ts DIV 1000 AS time, t.val AS value FROM ts_bool t JOIN datapoints d ON d.id=t.id WHERE d.name=CONCAT('mqtt.2.mot.', ${vehicle:sqlstring}, '.status.online') ORDER BY t.ts DESC LIMIT 1",
+        "refId": "A"
+      }],
+      "title": "Adapterstatus",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+      "description": "Letzte gespeicherte gültige GNSS-Höhe; bei stehendem Fahrzeug kann dies der letzte gültige Fahrwert sein.",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "fixedColor": "semi-dark-green", "mode": "fixed" },
+          "decimals": 1,
+          "unit": "lengthm"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 5, "w": 4, "x": 16, "y": 0 },
+      "id": 5,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "horizontal",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "targets": [{
+        "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+        "editorMode": "code",
+        "format": "time_series",
+        "rawQuery": true,
+        "rawSql": "SELECT t.ts DIV 1000 AS time, t.val AS value FROM ts_number t JOIN datapoints d ON d.id=t.id WHERE d.name=CONCAT('mqtt.2.mot.', ${vehicle:sqlstring}, '.location.altitude_m') ORDER BY t.ts DESC LIMIT 1",
+        "refId": "A"
+      }],
+      "title": "Höhe über Meer",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+      "description": "Elektronischer Zentralverriegelungsstatus. Ungültige oder während des Ladens unterdrückte CAN-Werte werden als unbekannt angezeigt; mechanisches Schliessen mit dem Schlüssel wird möglicherweise nicht erkannt.",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "mappings": [{ "options": {
+            "-1": { "color": "dark-gray", "text": "Unbekannt" },
+            "0": { "color": "orange", "text": "Entriegelt" },
+            "1": { "color": "green", "text": "Verriegelt" }
+          }, "type": "value" }],
+          "thresholds": { "mode": "absolute", "steps": [
+            { "color": "dark-gray", "value": null },
+            { "color": "orange", "value": 0 },
+            { "color": "green", "value": 1 }
+          ] }
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 5, "w": 4, "x": 20, "y": 0 },
+      "id": 6,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "horizontal",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "targets": [{
+        "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+        "editorMode": "code",
+        "format": "time_series",
+        "rawQuery": true,
+        "rawSql": "SELECT v.ts DIV 1000 AS time, CASE WHEN v.val=1 THEN COALESCE((SELECT l.val FROM ts_bool l JOIN datapoints dl ON dl.id=l.id WHERE dl.name=CONCAT('mqtt.2.mot.', ${vehicle:sqlstring}, '.access.central_locked') ORDER BY l.ts DESC LIMIT 1),-1) ELSE -1 END AS value FROM ts_bool v JOIN datapoints dv ON dv.id=v.id WHERE dv.name=CONCAT('mqtt.2.mot.', ${vehicle:sqlstring}, '.access.central_lock_valid') ORDER BY v.ts DESC LIMIT 1",
+        "refId": "A"
+      }],
+      "title": "Verriegelt",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+      "description": "SOC im gewählten Zeitraum; keine Zeitzonen-Konvertierung in MySQL.",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "fixedColor": "green", "mode": "fixed" },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 18,
+            "lineInterpolation": "stepAfter",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "showPoints": "always",
+            "spanNulls": false
+          },
+          "decimals": 1,
+          "max": 100,
+          "min": 0,
+          "unit": "percent"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 9, "w": 24, "x": 0, "y": 14 },
+      "id": 10,
+      "options": {
+        "legend": { "calcs": ["lastNotNull", "min", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true },
+        "tooltip": { "mode": "single", "sort": "none" }
+      },
+      "targets": [{
+        "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+        "editorMode": "code",
+        "format": "time_series",
+        "rawQuery": true,
+        "rawSql": "SELECT t.ts DIV 1000 AS time, t.val AS 'SOC' FROM ts_number t JOIN datapoints d ON d.id=t.id WHERE d.name=CONCAT('mqtt.2.mot.', ${vehicle:sqlstring}, '.display.soc') AND t.ts BETWEEN $__unixEpochFrom()*1000 AND $__unixEpochTo()*1000 ORDER BY t.ts",
+        "refId": "A"
+      }],
+      "title": "Ladezustand",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+      "description": "Fahrzeugkonvention: Verbrauch oberhalb der Nulllinie in Orange, Rekuperation oder Laden unterhalb der Nulllinie in Grün; Geschwindigkeit auf der rechten Achse.",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "axisCenteredZero": true,
+            "drawStyle": "line",
+            "fillOpacity": 20,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 3,
+            "showPoints": "auto",
+            "spanNulls": false
+          },
+          "decimals": 2,
+          "unit": "kwatt"
+        },
+        "overrides": [{
+          "matcher": { "id": "byName", "options": "Verbrauch" },
+          "properties": [{ "id": "color", "value": { "fixedColor": "orange", "mode": "fixed" } }]
+        }, {
+          "matcher": { "id": "byName", "options": "Rekuperation / Laden" },
+          "properties": [{ "id": "color", "value": { "fixedColor": "green", "mode": "fixed" } }]
+        }, {
+          "matcher": { "id": "byName", "options": "Geschwindigkeit" },
+          "properties": [
+            { "id": "color", "value": { "fixedColor": "light-blue", "mode": "fixed" } },
+            { "id": "unit", "value": "velocitykmh" },
+            { "id": "custom.axisPlacement", "value": "right" },
+            { "id": "custom.axisLabel", "value": "Geschwindigkeit" },
+            { "id": "custom.fillOpacity", "value": 0 },
+            { "id": "custom.lineWidth", "value": 2 }
+          ]
+        }]
+      },
+      "gridPos": { "h": 9, "w": 24, "x": 0, "y": 5 },
+      "id": 12,
+      "options": {
+        "legend": { "calcs": ["lastNotNull", "min", "max", "mean"], "displayMode": "table", "placement": "bottom", "showLegend": true },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT t.ts DIV 1000 AS time, CASE WHEN t.val>=0 THEN t.val/1000.0 END AS 'Verbrauch' FROM ts_number t JOIN datapoints d ON d.id=t.id WHERE d.name=CONCAT('mqtt.2.mot.', ${vehicle:sqlstring}, '.bms.vehicle_power_w') AND t.ts BETWEEN $__unixEpochFrom()*1000 AND $__unixEpochTo()*1000 ORDER BY t.ts",
+          "refId": "A"
+        },
+        {
+          "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT t.ts DIV 1000 AS time, CASE WHEN t.val<0 THEN t.val/1000.0 END AS 'Rekuperation / Laden' FROM ts_number t JOIN datapoints d ON d.id=t.id WHERE d.name=CONCAT('mqtt.2.mot.', ${vehicle:sqlstring}, '.bms.vehicle_power_w') AND t.ts BETWEEN $__unixEpochFrom()*1000 AND $__unixEpochTo()*1000 ORDER BY t.ts",
+          "refId": "B"
+        },
+        {
+          "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT t.ts DIV 1000 AS time, t.val AS 'Geschwindigkeit' FROM ts_number t JOIN datapoints d ON d.id=t.id WHERE d.name=CONCAT('mqtt.2.mot.', ${vehicle:sqlstring}, '.display.speed_kmh') AND t.ts BETWEEN $__unixEpochFrom()*1000 AND $__unixEpochTo()*1000 ORDER BY t.ts",
+          "refId": "C"
+        }
+      ],
+      "title": "Fahrzeugleistung und Geschwindigkeit",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+      "description": "Gemeldete Lade- und Kabelzustände; fehlende Zustände werden nicht erfunden.",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "mappings": [{ "options": {
+            "0": { "color": "dark-gray", "text": "Nein" },
+            "1": { "color": "purple", "text": "Ja" }
+          }, "type": "value" }],
+          "thresholds": { "mode": "absolute", "steps": [
+            { "color": "dark-gray", "value": null },
+            { "color": "purple", "value": 1 }
+          ] }
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 9, "w": 24, "x": 0, "y": 23 },
+      "id": 13,
+      "options": {
+        "alignValue": "left",
+        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true },
+        "mergeValues": true,
+        "rowHeight": 0.9,
+        "showValue": "auto",
+        "tooltip": { "mode": "single", "sort": "none" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT t.ts DIV 1000 AS time, t.val AS 'Lädt' FROM ts_bool t JOIN datapoints d ON d.id=t.id WHERE d.name=CONCAT('mqtt.2.mot.', ${vehicle:sqlstring}, '.charging.is_charging') AND t.ts BETWEEN $__unixEpochFrom()*1000 AND $__unixEpochTo()*1000 ORDER BY t.ts",
+          "refId": "A"
+        },
+        {
+          "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT t.ts DIV 1000 AS time, t.val AS 'Eingesteckt' FROM ts_bool t JOIN datapoints d ON d.id=t.id WHERE d.name=CONCAT('mqtt.2.mot.', ${vehicle:sqlstring}, '.charging.plugged') AND t.ts BETWEEN $__unixEpochFrom()*1000 AND $__unixEpochTo()*1000 ORDER BY t.ts",
+          "refId": "B"
+        }
+      ],
+      "title": "Ladestatus",
+      "type": "state-timeline"
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": ["MOT", "ioBroker", "MySQL", "TeslaMate-inspired"],
+  "templating": {
+    "list": [{
+      "current": { "selected": true, "text": "pioneer", "value": "pioneer" },
+      "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
+      "definition": "SELECT DISTINCT SUBSTRING_INDEX(SUBSTRING_INDEX(name,'.',4),'.',-1) AS __text, SUBSTRING_INDEX(SUBSTRING_INDEX(name,'.',4),'.',-1) AS __value FROM datapoints WHERE name LIKE 'mqtt.2.mot.%.display.soc' ORDER BY __text",
+      "hide": 0,
+      "includeAll": false,
+      "label": "Fahrzeug",
+      "multi": false,
+      "name": "vehicle",
+      "options": [],
+      "query": "SELECT DISTINCT SUBSTRING_INDEX(SUBSTRING_INDEX(name,'.',4),'.',-1) AS __text, SUBSTRING_INDEX(SUBSTRING_INDEX(name,'.',4),'.',-1) AS __value FROM datapoints WHERE name LIKE 'mqtt.2.mot.%.display.soc' ORDER BY __text",
+      "refresh": 1,
+      "regex": "",
+      "skipUrlSync": false,
+      "sort": 1,
+      "type": "query"
+    }]
+  },
+  "time": { "from": "now-24h", "to": "now" },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "MOT · Fahrzeugübersicht",
+  "uid": "mot-vehicle-overview",
+  "version": 4,
+  "weekStart": "monday"
+}

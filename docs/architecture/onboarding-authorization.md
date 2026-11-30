@@ -15,7 +15,9 @@
 
 Authentication alone grants no vehicle access. Assignment is stored server-side in
 `UserVehicleAccess` using partition key `userSub` and sort key `vehicleId`. Only an
-item with `status=ACTIVE` authorizes access.
+item with `status=ACTIVE` and the explicit role `OWNER` or `VIEWER` authorizes
+read access. `OWNER` remains unique per vehicle; `VIEWER` is a revocable shared
+read role and does not represent ownership or permit claim/transfer operations.
 
 ## REST enforcement
 
@@ -50,6 +52,11 @@ Maintainers create ACTIVE assignments through a reviewed administrative procedur
 The initial migration assigned the two existing development vehicles to the sole
 existing confirmed Cognito subject. ONB-001.B adds invitation/claim lifecycle and
 portal UI.
+
+An existing user can receive or lose `VIEWER` access through the guarded
+`tools/aws/admin_vehicle_viewer_access.py` workflow. Its assignment change and
+onboarding-audit event are one DynamoDB transaction. The tool fails closed unless
+the vehicle has exactly one active owner and never converts an owner into a viewer.
 
 ## Deployment boundary
 

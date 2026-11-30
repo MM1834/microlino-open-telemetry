@@ -102,6 +102,7 @@ class DemoRefreshTests(unittest.TestCase):
         self.assertEqual("invited", result["user"])
         self.assertEqual("created-active-owner", result["assignment"])
         create = next(call for call in aws.calls if call[:2] == ["cognito-idp", "admin-create-user"])
+        self.assertIn("Name=email_verified,Value=true", create)
         self.assertNotIn("--temporary-password", create)
 
     def test_motion_samples_are_averaged_into_five_minute_buckets(self):
@@ -112,6 +113,24 @@ class DemoRefreshTests(unittest.TestCase):
         items = MODULE.transform_history([first, second], "demo-pioneer", 1_100_000, 2_000_000, 30)
         self.assertEqual(1, len(items))
         self.assertEqual("15", items[0]["value"]["N"])
+
+    def test_current_portal_history_signals_are_preserved(self):
+        internal_soc = history(signal="socInternal", sampled=1_000_000)
+        supply_voltage = history(signal="supplyVoltage", sampled=1_000_000)
+        supply_source = history(signal="supplySource", sampled=1_000_000)
+        supply_source["value"] = {"S": "bm2_ble"}
+
+        items = MODULE.transform_history(
+            [internal_soc, supply_voltage, supply_source],
+            "demo-pioneer", 1_000_000, 2_000_000, 30,
+        )
+
+        self.assertEqual(
+            {"socInternal", "supplyVoltage", "supplySource"},
+            {MODULE.string(item, "signal") for item in items},
+        )
+        source = next(item for item in items if MODULE.string(item, "signal") == "supplySource")
+        self.assertEqual({"S": "bm2_ble"}, source["value"])
 
     def test_non_demo_target_fails_before_aws(self):
         aws = FakeAws()

@@ -10,6 +10,21 @@
 
 **Last reviewed:** 2026-11-09
 
+On 2026-11-11 the B.036 dual-CAN simulator exposed a production contract drift
+while physically exercising REV74 on B.025. Both CAN inputs decoded V1 and
+Display-CAN without errors and REV74 retained a complete
+`telemetry/state/v1` envelope, but the deployed State-Ingest Lambda rejected the
+whole envelope because its allowlist predated the additive BM6
+`system/supply_temperature_*` fields. Heartbeats continued independently, so
+the portal correctly showed the adapter connected but no fresh vehicle data.
+The central Lambda now accepts the five optional temperature fields; no firmware
+or per-device change was required. Its previous code is retained as an
+AES256-encrypted versioned rollback object. The next live B.025 envelope wrote
+fresh Display SOC, speed, odometer, Pioneer SOC, charging state and the false
+temperature-valid marker into vehicle state. Nine focused envelope/BM2 contracts
+pass. The correction is backward compatible and applies to every release and
+vehicle using the shared State-Ingest path.
+
 REV74 is the official MOT N16 production release and physically accepted as the
 B.001 successor to REV73 after a local
 software reset exposed a shared BLE discovery allocation failure. The matching
@@ -29,6 +44,13 @@ READY Portal OTA records now replace the corresponding REV71 adapter offers for
 `ml-pilot-038`, each bound to its last observed exact predecessor. Direct
 OWNER-context smoke testing returned the exact REV74 offer for `ml-pilot-026`.
 Publication created no OTA job and did not install firmware remotely.
+The maintainer subsequently reported that the same OWNER session showed no
+update. Live checks confirmed the access row, REV70 predecessor, READY REV74
+record, target allowlist, open gate and deployed Lambda response were all
+correct. The portal page was loading `config.js` without a version marker and
+could therefore retain an older target map in the browser cache. Its prepared
+HTML now cache-busts the REV74 configuration; the maintainer-owned WebPortal
+upload and browser verification remain open.
 The controlled N16 WebFlasher catalog also resolves to the same byte-identical
 application through replacement-free Change Set
 `n16-webflash-rev74-prod-20261109`; stack and Lambda read-back match the exact

@@ -6,7 +6,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from journey_state import (  # noqa: E402
     CHARGING_MOVEMENT_GUARD_MS, FIRMWARE_COUNTER_GRACE_MS,
-    FIRMWARE_COUNTER_WAIT_MS, INACTIVITY_TIMEOUT_MS, JourneyState, STOP_DELAY_MS,
+    FIRMWARE_COUNTER_WAIT_MS, INACTIVITY_TIMEOUT_MS, JourneyState,
+    MIN_DISTANCE_KM, STOP_DELAY_MS,
     apply_inactivity_timeout, apply_journey_update, clear_journey,
     summarize_journey,
 )
@@ -50,6 +51,88 @@ class JourneyStateTests(unittest.TestCase):
         self.assertAlmostEqual(4.0, summary.distance_km)
         self.assertAlmostEqual(0.066667, summary.energy_net_kwh, places=5)
 
+    def test_two_kilometres_is_the_inclusive_minimum(self):
+        self.assertEqual(2.0, MIN_DISTANCE_KM)
+        state = self.started()
+        state = self.update(state, "bms/vehicle_power_w", 8_000, 2_000)
+        state = self.update(state, "bms/vehicle_power_w", 8_000, 32_000)
+        state = self.update(state, "display/odometer_km", 102, 33_000)
+        state = self.update(state, "display/soc", 78, 33_010)
+        state = self.update(state, "display/speed_kmh", 0, 33_020)
+        summary, reason = summarize_journey(
+            state, state.stopped_at + STOP_DELAY_MS + FIRMWARE_COUNTER_WAIT_MS
+        )
+        self.assertEqual("eligible", reason)
+        self.assertEqual(2.0, summary.distance_km)
+
+    def test_less_than_two_kilometres_remains_too_short(self):
+        state = self.started()
+        state = self.update(state, "display/odometer_km", 101.9, 33_000)
+        state = self.update(state, "display/soc", 78, 33_010)
+        state = self.update(state, "display/speed_kmh", 0, 33_020)
+        summary, reason = summarize_journey(
+            state, state.stopped_at + STOP_DELAY_MS + FIRMWARE_COUNTER_WAIT_MS
+        )
+        self.assertIsNone(summary)
+        self.assertEqual("distance_too_short", reason)
+
+    def test_backward_odometer_outlier_does_not_discard_complete_journey(self):
+        state = self.started()
+        state = self.update(state, "bms/vehicle_power_w", 8_000, 2_000)
+        state = self.update(state, "bms/vehicle_power_w", 8_000, 32_000)
+        state = self.update(state, "display/odometer_km", 102, 33_000)
+
+        # A stale value after a sufficiently long interval used to mark the
+        # whole journey invalid. Keep the last trusted endpoint instead.
+        state = self.update(state, "display/odometer_km", 17, 64_000)
+        self.assertEqual(102, state.last_odometer)
+        self.assertEqual(102, state.latest_odometer)
+        self.assertTrue(state.odometer_valid)
+        self.assertEqual(1, state.odometer_anomaly_count)
+
+        state = self.update(state, "display/odometer_km", 104, 95_000)
+        state = self.update(state, "display/soc", 77, 95_010)
+        state = self.update(state, "display/speed_kmh", 0, 95_020)
+        summary, reason = summarize_journey(
+            state, state.stopped_at + STOP_DELAY_MS + FIRMWARE_COUNTER_WAIT_MS
+        )
+        self.assertEqual("eligible", reason)
+        self.assertEqual(4, summary.distance_km)
+        self.assertEqual(1, summary.odometer_anomaly_count)
+
+    def test_altitude_uses_throttling_deadband_and_rejects_implausible_jump(self):
+        state = JourneyState()
+        state = self.update(state, "location/altitude_m", 400, 1_000)
+        state = self.update(state, "display/soc", 80, 1_010)
+        state = self.update(state, "display/odometer_km", 100, 1_020)
+        state = self.update(state, "display/speed_kmh", 20, 1_030)
+        state = self.update(state, "location/altitude_m", 403, 31_000)
+        self.assertEqual(0, state.altitude_ascent_m)
+        state = self.update(state, "location/altitude_m", 408, 61_000)
+        self.assertEqual(8, state.altitude_ascent_m)
+        state = self.update(state, "location/altitude_m", 2500, 91_000)
+        self.assertEqual(8, state.altitude_ascent_m)
+        state = self.update(state, "location/altitude_m", 398, 121_000)
+        self.assertEqual(10, state.altitude_descent_m)
+
+    def test_summary_contains_filtered_ascent_descent_and_net_delta(self):
+        state = self.started()
+        state = self.update(state, "location/altitude_m", 400, 31_000)
+        state = self.update(state, "location/altitude_m", 412, 61_000)
+        state = self.update(state, "location/altitude_m", 405, 91_000)
+        state = self.update(state, "bms/vehicle_power_w", 8_000, 92_000)
+        state = self.update(state, "bms/vehicle_power_w", 8_000, 122_000)
+        state = self.update(state, "display/odometer_km", 104, 123_000)
+        state = self.update(state, "display/soc", 77, 123_010)
+        state = self.update(state, "display/speed_kmh", 0, 123_020)
+        summary, reason = summarize_journey(
+            state, state.stopped_at + STOP_DELAY_MS + FIRMWARE_COUNTER_WAIT_MS
+        )
+        self.assertEqual("eligible", reason)
+        self.assertEqual(12, summary.altitude_ascent_m)
+        self.assertEqual(7, summary.altitude_descent_m)
+        self.assertEqual(5, summary.altitude_delta_m)
+
     def test_short_stop_does_not_split_journey(self):
         state = self.started()
         state = self.update(state, "display/speed_kmh", 0, 2_000)
@@ -58,6 +141,24 @@ class JourneyStateTests(unittest.TestCase):
         summary, reason = summarize_journey(state, 2_000 + STOP_DELAY_MS)
         self.assertIsNone(summary)
         self.assertEqual("not_due", reason)
+
+    def test_frequent_speed_samples_keep_full_journey_duration(self):
+        state = self.started()
+        for timestamp in range(6_020, 20 * 60 * 1000, 5_000):
+            state = self.update(state, "display/speed_kmh", 45, timestamp)
+        state = self.update(state, "display/odometer_km", 114, 20 * 60 * 1000)
+        state = self.update(state, "display/soc", 71, 20 * 60 * 1000 + 10)
+        state = self.update(state, "display/speed_kmh", 0, 20 * 60 * 1000 + 30_030)
+        state = self.update(state, "journey/energy_counter_id", "duration-test", 20 * 60 * 1000 + 30_040)
+        state = self.update(state, "journey/energy_drawn_wh", 1_000, 20 * 60 * 1000 + 30_050)
+        state = self.update(state, "journey/energy_regen_wh", 0, 20 * 60 * 1000 + 30_060)
+        state = self.update(state, "journey/energy_net_wh", 1_000, 20 * 60 * 1000 + 30_070)
+        summary, reason = summarize_journey(
+            state, state.stopped_at + STOP_DELAY_MS + FIRMWARE_COUNTER_WAIT_MS
+        )
+        self.assertEqual("eligible", reason)
+        self.assertEqual(20, summary.duration_minutes)
+        self.assertGreater(state.last_observed_moving_at - state.started_at, 19 * 60 * 1000)
 
     def test_offline_waits_for_inactivity_timeout_without_terminal_signal(self):
         state = self.started()
@@ -112,10 +213,59 @@ class JourneyStateTests(unittest.TestCase):
         state = self.update(state, "journey/energy_drawn_wh", 700, 33_110)
         state = self.update(state, "journey/energy_regen_wh", 100, 33_120)
         state = self.update(state, "journey/energy_net_wh", 600, 33_130)
+        state = self.update(state, "journey/regen_peak_w", 7_850, 33_140)
         summary, reason = summarize_journey(state, state.stopped_at + STOP_DELAY_MS)
         self.assertEqual("eligible", reason)
         self.assertEqual("Firmware-Zähler", summary.source_flag)
         self.assertAlmostEqual(0.6, summary.energy_net_kwh)
+        self.assertEqual(7_850, summary.regen_peak_w)
+        self.assertEqual("firmware_counter", summary.regen_peak_source)
+        cleared = clear_journey(state, reason="eligible", completed_at=700_000)
+        self.assertEqual(7_850, cleared.last_completed_regen_peak_w)
+        self.assertEqual(7_850, cleared.max_regen_peak_w)
+        self.assertEqual("boot-7-trip-1", cleared.max_regen_peak_journey_id)
+        self.assertEqual("firmware_counter", cleared.max_regen_peak_source)
+
+    def test_existing_bms_power_builds_aws_observed_peak_while_moving(self):
+        state = self.started()
+        state = self.update(state, "bms/vehicle_power_w", -5_000, 2_000)
+        state = self.update(state, "bms/vehicle_power_w", -7_250, 3_000)
+        self.assertEqual(7_250, state.telemetry_regen_peak_w)
+        self.assertEqual(3_000, state.telemetry_regen_peak_at)
+        state = self.update(state, "bms/vehicle_power_w", 10_000, 32_000)
+        state = self.update(state, "bms/vehicle_power_w", 10_000, 62_000)
+        state = self.update(state, "display/odometer_km", 104, 63_000)
+        state = self.update(state, "display/soc", 77, 63_010)
+        state = self.update(state, "display/speed_kmh", 0, 63_020)
+        summary, reason = summarize_journey(
+            state, state.stopped_at + STOP_DELAY_MS + FIRMWARE_COUNTER_WAIT_MS
+        )
+        self.assertEqual("eligible", reason)
+        self.assertEqual(7_250, summary.regen_peak_w)
+        self.assertEqual("aws_observed", summary.regen_peak_source)
+        cleared = clear_journey(state, reason="eligible", completed_at=800_000)
+        self.assertEqual("aws_observed", cleared.last_completed_regen_peak_source)
+        self.assertEqual("aws_observed", cleared.max_regen_peak_source)
+
+    def test_aws_peak_ignores_stopped_stale_and_out_of_range_power(self):
+        state = self.started()
+        state = self.update(state, "display/speed_kmh", 0, 2_000)
+        state = self.update(state, "bms/vehicle_power_w", -8_000, 3_000)
+        self.assertIsNone(state.telemetry_regen_peak_w)
+        state = self.started()
+        state = self.update(state, "bms/vehicle_power_w", -21_000, 2_000)
+        self.assertIsNone(state.telemetry_regen_peak_w)
+        state = self.update(state, "bms/vehicle_power_w", -6_000, 40_000)
+        self.assertIsNone(state.telemetry_regen_peak_w)
+
+    def test_regen_peak_is_monotonic_and_bounded(self):
+        state = self.started()
+        state = self.update(state, "journey/regen_peak_w", 4_000, 2_000)
+        state = self.update(state, "journey/regen_peak_w", 3_900, 3_000)
+        self.assertTrue(state.firmware_counter_invalid)
+        state = self.started()
+        state = self.update(state, "journey/regen_peak_w", 20_001, 2_000)
+        self.assertTrue(state.firmware_counter_invalid)
 
     def test_drawn_and_regen_counters_derive_net_without_net_topic(self):
         state = self.eligible_estimate()

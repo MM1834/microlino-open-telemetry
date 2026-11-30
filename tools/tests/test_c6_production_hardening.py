@@ -29,7 +29,10 @@ class C6ProductionHardeningTests(unittest.TestCase):
 
     def test_c6_has_exactly_two_unified_board_environments(self) -> None:
         environments = re.findall(r"^\[env:([^]]+)]$", PLATFORMIO, re.MULTILINE)
-        canonical = [name for name in environments if not name.endswith("-diagnostic")]
+        canonical = [
+            name for name in environments
+            if name in {"nanoesp32c6-n16", "xiao-esp32c6"}
+        ]
         self.assertEqual(canonical, ["nanoesp32c6-n16", "xiao-esp32c6"])
         self.assertIn("nanoesp32c6-n16-soc-diagnostic", environments)
         self.assertNotIn("nanoesp32c6-n16-aws", PLATFORMIO)

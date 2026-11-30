@@ -10,14 +10,24 @@ SOURCE = Path(__file__).resolve().parents[1] / "preference_api.py"
 
 
 class FakeTable:
-    def __init__(self, item=None):
+    def __init__(self, item=None, query_items=None):
         self.item = dict(item or {})
+        self.query_items = [dict(value) for value in (query_items or [])]
 
     def get_item(self, **_kwargs):
         return {"Item": dict(self.item)} if self.item else {}
 
     def put_item(self, Item):
         self.item = dict(Item)
+
+    def query(self, **kwargs):
+        assert kwargs["IndexName"] == "user-email-index"
+        values = kwargs["ExpressionAttributeValues"]
+        return {"Items": [
+            dict(item) for item in self.query_items
+            if item.get("userSub") == values[":user"]
+            and item.get("email") == values[":email"]
+        ]}
 
     def update_item(self, Key, UpdateExpression, ConditionExpression,
                     ExpressionAttributeValues):
@@ -31,6 +41,11 @@ class FakeSns:
     def __init__(self):
         self.subscriptions = []
         self.subscription_attributes = {}
+        self.created_topics = []
+
+    def create_topic(self, **kwargs):
+        self.created_topics.append(kwargs)
+        return {"TopicArn": f"arn:account:{kwargs['Name']}"}
 
     def subscribe(self, **kwargs):
         self.subscriptions.append(kwargs)
@@ -42,8 +57,8 @@ class FakeSns:
         ))}
 
 
-def load_module(preference_item=None, read_only_vehicle_ids=""):
-    preference = FakeTable(preference_item)
+def load_module(preference_item=None, read_only_vehicle_ids="", query_items=None):
+    preference = FakeTable(preference_item, query_items)
     access = FakeTable({"status": "ACTIVE"})
     sns = FakeSns()
     boto3 = types.ModuleType("boto3")
@@ -61,6 +76,7 @@ def load_module(preference_item=None, read_only_vehicle_ids=""):
         "PREFERENCE_TABLE_NAME": "preferences",
         "ACCESS_TABLE_NAME": "access",
         "EMAIL_TOPIC_ARN": "arn:email",
+        "USER_EMAIL_TOPIC_PREFIX": "mot-dev-user-notifications",
         "READ_ONLY_VEHICLE_IDS": read_only_vehicle_ids,
     })
     try:
@@ -102,6 +118,31 @@ class JourneyPreferenceApiTests(unittest.TestCase):
         self.assertEqual(200, accepted["statusCode"])
         self.assertEqual("fr", preference.item["notificationLanguage"])
 
+    def test_unit_system_defaults_to_metric_and_is_validated(self):
+        module, preference, _ = load_module()
+        self.assertEqual("metric", json.loads(module.handler(event(), None)["body"])["unitSystem"])
+        rejected = module.handler(event("PUT", {
+            "enabled": False, "threshold": 80, "emailEnabled": False,
+            "unitSystem": "us",
+        }), None)
+        self.assertEqual(400, rejected["statusCode"])
+        accepted = module.handler(event("PUT", {
+            "enabled": False, "threshold": 80, "emailEnabled": False,
+            "unitSystem": "uk",
+        }), None)
+        self.assertEqual(200, accepted["statusCode"])
+        self.assertEqual("uk", preference.item["unitSystem"])
+
+    def test_old_client_preserves_existing_unit_system(self):
+        module, preference, _ = load_module({
+            "vehicleId": "pioneer", "userSub": "user-a", "unitSystem": "uk",
+        })
+        result = module.handler(event("PUT", {
+            "enabled": False, "threshold": 80, "emailEnabled": False,
+        }), None)
+        self.assertEqual(200, result["statusCode"])
+        self.assertEqual("uk", preference.item["unitSystem"])
+
     def test_read_only_vehicle_get_is_disabled_without_preference_lookup(self):
         module, preference, sns = load_module(
             {"emailEnabled": True, "email": "old@example.com"},
@@ -133,6 +174,8 @@ class JourneyPreferenceApiTests(unittest.TestCase):
         self.assertFalse(body["journeyEmailEnabled"])
         self.assertFalse(body["chargingSummaryEmailEnabled"])
         self.assertFalse(body["dailySummaryEmailEnabled"])
+        self.assertFalse(body["supplyUndervoltageEmailEnabled"])
+        self.assertFalse(body["supplyUndervoltageSmsEnabled"])
         self.assertFalse(body["chargingStopEmailEnabled"])
         self.assertEqual(80, body["chargingStopThreshold"])
         self.assertEqual(140, body["rangeKmAt100"])
@@ -274,6 +317,48 @@ class JourneyPreferenceApiTests(unittest.TestCase):
         self.assertTrue(preference.item["journeyEmailEnabled"])
         self.assertTrue(json.loads(result["body"])["journeyEmailEnabled"])
         self.assertEqual(1, len(sns.subscriptions))
+        self.assertEqual(1, len(sns.created_topics))
+        self.assertEqual(preference.item["emailTopicArn"], sns.subscriptions[0]["TopicArn"])
+
+    def test_same_account_email_reuses_confirmed_subscription_without_new_confirmation(self):
+        existing = {
+            "vehicleId": "first-car", "userSub": "user-a",
+            "email": "shared@example.com", "emailEnabled": True,
+            "emailConfirmed": True, "recipientKey": "legacy-key",
+            "emailSubscriptionArn": "arn:confirmed",
+        }
+        module, preference, sns = load_module(query_items=[existing])
+        sns.subscription_attributes["arn:confirmed"] = {
+            "PendingConfirmation": "false",
+            "FilterPolicy": json.dumps({"recipientKey": ["legacy-key"]}),
+        }
+        result = module.handler(event("PUT", {
+            "enabled": False, "threshold": 80, "emailEnabled": True,
+            "email": "shared@example.com",
+        }, vehicle_id="second-car"), None)
+        self.assertEqual(200, result["statusCode"])
+        self.assertTrue(preference.item["emailConfirmed"])
+        self.assertEqual("arn:confirmed", preference.item["emailSubscriptionArn"])
+        self.assertEqual([], sns.subscriptions)
+        self.assertEqual([], sns.created_topics)
+        self.assertEqual("legacy-key", preference.item["recipientKey"])
+
+    def test_other_account_records_are_not_reused(self):
+        other = {
+            "vehicleId": "other-car", "userSub": "user-b",
+            "email": "shared@example.com", "emailConfirmed": True,
+            "emailSubscriptionArn": "arn:other",
+        }
+        module, preference, sns = load_module(query_items=[other])
+        result = module.handler(event("PUT", {
+            "enabled": False, "threshold": 80, "emailEnabled": True,
+            "email": "shared@example.com",
+        }), None)
+        self.assertEqual(200, result["statusCode"])
+        self.assertFalse(preference.item["emailConfirmed"])
+        self.assertEqual(1, len(sns.created_topics))
+        self.assertEqual(1, len(sns.subscriptions))
+        self.assertNotEqual("arn:other", preference.item["emailSubscriptionArn"])
 
     def test_old_client_preserves_opt_in_until_email_channel_is_disabled(self):
         previous = {

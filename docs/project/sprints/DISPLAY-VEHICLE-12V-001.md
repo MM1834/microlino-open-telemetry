@@ -1,5 +1,10 @@
 # DISPLAY-VEHICLE-12V-001 — Tyre pressure and 12-V board-network pages
 
+REV69 adds the qualified current BM6 temperature to the productive chain. It
+uses an additive encrypted BLE characteristic so the established 51-byte
+board-network packet remains byte-compatible. BM2 and all monitor history
+remain outside the temperature contract.
+
 > **Status:** Controlled B.025 end-to-end pilot; broader physical acceptance open
 >
 > **Reserved:** 2026-10-20

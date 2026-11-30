@@ -16,8 +16,11 @@ not duplicated in the current working tree.
 - [Architecture](architecture/README.md)
 - [Authentication architecture](architecture/authentication.md)
 - [Benutzer-, Fahrzeug- und Adapter-Onboarding](user/onboarding.md)
+- [MOT Benutzerhandbuch](user/benutzerhandbuch.md)
 - [API reference](api/README.md)
 - [Firmware overview](firmware/overview.md)
+- [MOT Display product and compatibility](hardware/mot-display.md)
+- [Local 12-V battery and tyre-pressure sensors](hardware/local-vehicle-sensors.md)
 - [ESP32-WROOM beta guide](beta/esp32-wroom-guide.md)
 - [AWS IoT roadmap](roadmap/aws-iot.md)
 - [Documentation standard](DOCUMENTATION_STANDARD.md)
@@ -29,6 +32,7 @@ not duplicated in the current working tree.
 - [Active work packages](project/sprints/README.md)
 - [v1.0.0-rc.1 release notes](release-notes/v1.0.0-rc.1.md)
 - [Project poster and website summary](marketing/project-poster.md)
+- [MOT product sheet](assets/images/branding/mot-product-sheet-2026-10.svg)
 - [Public landing page](marketing/landing-page.md)
 
 ## Documentation lifecycle

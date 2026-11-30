@@ -10,9 +10,53 @@
 
 ## Active implementation work
 
+- [REMOTE-OTA-001 — portal-authorized adapter and display updates](REMOTE-OTA-001.md)
+  opens an isolated, default-disabled AWS control plane and separate N16/display
+  firmware path. The adapter will download signed releases for itself or relay a
+  separately downloaded image to its bonded 1.85C display without embedding the
+  display application; productive firmware changes continue until a later
+  reconciliation and integration gate.
+
+- [AUTH-RECOVERY-001 — verified pilot email recovery](AUTH-RECOVERY-001.md)
+  corrected the invitation path, migrated all 18 confirmed pilot accounts and
+  restored normal Cognito password-reset delivery on 2026-11-03.
+
+- [TRIP-RESET-001 — period since detected Microlino Trip reset](TRIP-RESET-001.md)
+  is implemented in REV62, AWS and the portal; B.025 passed physical USB and
+  cloud acceptance on 2026-11-03. Hosted portal upload remains maintainer-owned.
+
+- [ECU-SW-001 — passive vehicle software versions](ECU-SW-001.md) implements
+  REV49 decoder, local/cloud telemetry, responsive dashboard and the additive
+  MOT Display screens on all three maintained targets; physical end-to-end
+  acceptance remains open.
+
+- [AWS-ABRP-001 — vehicle-scoped AWS-to-ABRP SOC bridge](AWS-ABRP-001.md)
+  is an isolated, default-disabled repository candidate for `ml-pilot-027`.
+  Secret creation, deployment and live ABRP acceptance remain open.
+- [DISPLAY-VEHICLE-12V-001 — tyre pressure and 12-V board-network display
+  pages](DISPLAY-VEHICLE-12V-001.md) now has its additive encrypted BLE record,
+  locally assigned BM2/BM6 source, four assigned TPMS wheel slots, Display,
+  AWS/local-MQTT publication, portal settings and a daily email-only alarm pilot.
+  Fresh mounted-wheel presentation, portal deployment and drive/accuracy
+  acceptance remain open.
+- [DISPLAY-SPEED-001 — manual speed warning on the 1.85-inch touch display](DISPLAY-SPEED-001.md)
+- [DISPLAY-BLE-OTA-001 — display-initiated local update over bonded BLE](DISPLAY-BLE-OTA-001.md)
+- [DISPLAY-S3-LONG-001 — LILYGO T-Display-S3 Long PROD REV01](DISPLAY-S3-LONG-001.md)
+- [DISPLAY-S3-LONG-002 — adaptive home presentation, PROD REV02](DISPLAY-S3-LONG-002.md)
+- [DISPLAY-POSITION-001 — position and elevation on MOT Display](DISPLAY-POSITION-001.md)
+- [OFFLINE-ACT-001 — offline charging and driving reconciliation](OFFLINE-ACT-001.md)
+- [AWS-MQTT-001 — authorized AWS snapshot to private MQTT bridge](AWS-MQTT-001.md)
+- [TEL-ENV-001 — bundled AWS telemetry state](TEL-ENV-001.md)
+- [DASH-LITE-001 — MOT Lite Dashboard](DASH-LITE-001.md)
+- [MOT-LITE-12V-001 — 12-V-Bordnetzspannung und Unterspannungswarnung](MOT-LITE-12V-001.md)
+- [MOT-LITE-WICAN-001 — MOT Lite for original WiCAN](MOT-LITE-WICAN-001.md)
 - [CHG-BAL-001 — kumulierte Ladebilanz zwischen Fahrten](CHG-BAL-001.md)
 - [CHG-DASH-001 — letzte Ladeenergie im Haupt- und Fahrdashboard](CHG-DASH-001.md)
 - [CHG-COV-001 — transparent charging energy and data coverage](CHG-COV-001.md)
+
+## Proposed additive work
+
+- [DISPLAY-RANGE-001 — vehicle-owned learned range on MOT Display](DISPLAY-RANGE-001.md)
 - [CHG-SUM-001 — email-only charging summary](CHG-SUM-001.md)
 - [WEBFLASH-001 — controlled portal Web Flasher](WEBFLASH-001.md)
 - [RNG-SET-001 — personal range settings](RNG-SET-001.md)
@@ -31,6 +75,41 @@
 
 ## Current work
 
+- [NAV-STATE-001 — Gemeinsamer Portalzustand](NAV-STATE-001.md) synchronizes the
+  authorized vehicle across Dashboard/Fahrt and MOT Lite/Fahrt and restores only
+  the last of those four screens once per new browser session.
+- [DASH-LAYOUT-001 — Persönliche Dashboard-Anordnung](DASH-LAYOUT-001.md) adds a
+  browser-local, user-scoped SortableJS edit mode with separate desktop/mobile
+  orders, reset/cancel and no resizing.
+
+- [JNY-REGEN-PEAK-001 — Rekuperationsleistung pro Fahrt und Fahrzeug](JNY-REGEN-PEAK-001.md)
+  adds a charging-excluded peak to the existing C6 journey checkpoint, offline
+  journal and Notification session. Each qualified journey retains its peak and
+  the bounded session keeps the vehicle maximum without a new table or power
+  time series. The narrow code-only backend deployment is healthy with immutable
+  rollback versions. Existing firmware now produces explicitly labelled
+  AWS-observed peaks; an optional local firmware counter takes priority for
+  higher resolution and offline coverage. The first maintainer-hosted portal
+  upload and source-label follow-up were both verified byte-for-byte. Physical
+  data acceptance remains open.
+- [FLEET-STAT-001 — dauerhafte anonymisierte Nutzungsstatistik](FLEET-STAT-001.md)
+  extends the existing monthly fleet aggregate with fixed journey distributions,
+  short-lived pseudonymous vehicle-day totals, bounded quartiles and explicit
+  energy/altitude coverage. Repository implementation is a candidate; deployment
+  and the first monthly close remain open.
+- [NTF-EMAIL-002 — Account-isolierte E-Mail-Bestätigung](NTF-EMAIL-002.md)
+  makes confirmation specific to account plus notification address, reuses it
+  across that account's vehicles and uses account-isolated SNS topics for new
+  address confirmations without cross-account endpoint lookup.
+- [JNY-OFFLINE-001 — Offline-Fahrtenjournal und nachträgliche Verarbeitung](JNY-OFFLINE-001.md)
+  adds a separate bounded C6 journey journal and an idempotent AWS replay path
+  for delayed journey email, daily corrections, dashboards and statistics. The
+  existing cache flag controls both local journals; rollout follows firmware
+  distribution and AWS has one global, default-off kill switch rather than a
+  vehicle allowlist.
+- [DRV-WAKE-001 — Bildschirm im Fahrt-Screen aktiv halten](DRV-WAKE-001.md)
+  adds a localized, resilient Screen Wake Lock control only to the dedicated
+  journey view.
 - [GPS-ALT-001 — GNSS altitude telemetry](GPS-ALT-001.md) adds the raw
   `location/altitude_m` topic to the C6 and maintained LilyGO publishers. Builds
   and physical C6 publication through AWS and secure local MQTT pass; the
@@ -38,8 +117,8 @@
   exceeded 4 MB OTA-slot budget.
 - [JNY-ALT-001 — Höhenmeter in Fahrten und Zusammenfassungen](JNY-ALT-001.md)
   derives noise-bounded ascent/descent for journey and daily emails and adds one
-  compact line to the current/last-journey screen. Backend deployment and smoke
-  checks pass; MOTbeta upload and road acceptance remain open.
+  compact line to the current/last-journey screen. Backend deployment, smoke
+  checks and hosted portal acceptance pass; the sprint is complete.
 - [CHG-MAIL-001 — Ruhige Ladezusammenfassung bei oberen Nachladungen](CHG-MAIL-001.md)
   suppresses only the individual email for minimal high-SOC top-ups while
   retaining the event for daily summaries and dashboard charge accounting.
@@ -64,10 +143,36 @@
 
 ## Completed predecessors
 
+- [DISPLAY-DEMO-001](DISPLAY-DEMO-001.md) provides the independent two-S3-CAM
+  exhibition environment. A full power-off/on test restored three displays on
+  one hub and the S3 Long on the second hub; all four maintained variants ran
+  the endless local demo without a productive adapter or cloud service.
+
+- [DISPLAY-WEBFLASH-001](DISPLAY-WEBFLASH-001.md) provides the accepted,
+  target-bound factory-install and marker-gated application-update paths for the
+  Waveshare ESP32-C6-LCD-1.28-B MOT Display. Both private catalogs serve
+  `MOT-DISPLAY-1.2.0-RC6`; browser and physical acceptance pass.
+
+- [UNIT-UK-001](UNIT-UK-001.md) adds an independent per-user/per-vehicle
+  metric/UK preference while keeping firmware, AWS telemetry and statistics
+  canonical metric. Dashboard, Fahrt, speed History and journey/daily emails
+  convert only at presentation time; repository tests, rollback-protected AWS
+  deployment and hosted acceptance passed on 2026-09-29.
+
+- [DASH-SCROLL-001](DASH-SCROLL-001.md) makes the sticky desktop sidebar an
+  independent scroll region so Safari can reach Administration and the lower
+  information block in short viewports; hosted desktop and smartphone
+  acceptance passed on 2026-09-28.
 - [DRV-CHG-001](DRV-CHG-001.md) adds journey distance, current odometer,
   backend-derived average consumption and conservative SOC projections from the
   latest qualified charging completion; hosted production road acceptance
   passed on 2026-09-22.
+- [HIS-HOVER-001](HIS-HOVER-001.md) adds synchronized mouse/trackpad tooltips
+  across all four History diagrams; hosted production desktop acceptance passed
+  on 2026-09-21 without changing touch behavior or backend data.
+- [HIS-HOVER-002](HIS-HOVER-002.md) prevents synchronized History tooltips from
+  carrying nearest or previous values into intervals without a real measurement;
+  repository validation and hosted desktop acceptance passed on 2026-11-06.
 - [USB-DIAG-001](USB-DIAG-001.md) provides an independent expiring grant and a
   strictly filtered, read-only USB status log; AWS deployment and hosted
   acceptance with two users passed on 2026-09-17.
@@ -78,6 +183,9 @@
 - [DRV-001](DRV-001.md) delivers the authenticated smartphone-first live and
   retained-last-journey view; backend deployment, active/completed transition,
   reload continuity and productive browser acceptance passed on 2026-09-10.
+- [DRV-THEME-001](DRV-THEME-001.md) adds a persisted page-local light theme to
+  the smartphone journey view; multilingual controls, chart recolouring and
+  hosted smartphone acceptance passed on 2026-09-25.
 - [ADM-GRANT-001](ADM-GRANT-001.md) provides the administrator-only active
   WebFlash/password-recovery inventory; portal and AWS backend acceptance passed
   on 2026-09-09.
@@ -137,6 +245,9 @@
   qualification on 2026-08-06.
 - [WEB-001](WEB-001.md) delivered the repository-owned public landing page and
   completed hosted desktop/smartphone acceptance on 2026-08-05.
+- [WEB-002](WEB-002.md) refreshed the public product-family presentation for
+  MOT Platform, MOT Lite, secure local MQTT and the local journey journal; hosted
+  desktop/smartphone acceptance completed on 2026-09-24.
 - REL-001 established and validated the accepted portal pilot baseline now carried
   by `v1.0.0-rc.1`.
 - DOC-001 established the source-based documentation baseline.

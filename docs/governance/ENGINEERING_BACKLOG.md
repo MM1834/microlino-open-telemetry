@@ -8,7 +8,7 @@
 
 **Governance Version:** 1.0
 
-**Last reviewed:** 2026-09-10
+**Last reviewed:** 2026-11-09
 
 This backlog contains relevant work that is not part of the immediate active
 delivery. Moving an item into `WORK_ORDER` requires an explicit priority decision.
@@ -45,6 +45,19 @@ period and availability state; SOC and battery capacity remain excluded.
 
 ## Cloud-managed firmware updates
 
+The accepted product boundary, target identities, rollout order and release gates
+are defined in [Remote device management and product firmware targets](../architecture/remote-device-management.md).
+New platform work targets MOT/C6 N16, MOT Pro/LilyGO S3 N16 and MOT Lite/WiCAN;
+WROOM, XIAO and the older 4 MB LilyGO are excluded from this new scope.
+
+[REMOTE-OTA-001](../project/sprints/REMOTE-OTA-001.md) is now the active first
+implementation slice. It is limited to one controlled MOT/C6 N16 reference unit
+and its bonded A/B-capable 1.85C display. AWS control-plane resources remain an
+isolated, default-disabled element, while device work proceeds under separate
+experimental build identities until a later integration gate. This moves the
+N16 mechanism into `WORK_ORDER`; expansion to MOT Lite, MOT Pro or fleet rollout
+remains backlog scope.
+
 [FW-CHECK-001](../project/sprints/FW-CHECK-001.md) is a proposed, not-started
 informational portal check. It would add an exact platform/board/firmware-target
 identity contract and compare the installed version with a target-specific,
@@ -52,11 +65,10 @@ versioned release manifest. It deliberately excludes downloads, portal-triggered
 updates and remote OTA. Start requires a separate prioritization decision and a
 defined owner/generation step for the manifest.
 
-Evaluate OTA distribution through the portal or AWS after beta onboarding is
-stable. The firmware already supports local WebUI OTA, but remote OTA additionally
+The firmware already supports local WebUI OTA, but remote OTA additionally
 requires signed artifacts, integrity verification, rollout controls, rollback,
-device status reporting and recovery procedures. AWS IoT Jobs is a candidate, not
-an approved implementation.
+device status reporting and recovery procedures. REMOTE-OTA-001 evaluates AWS
+IoT Jobs without authorizing a productive rollout.
 
 ## AWS IoT fleet operations
 
@@ -106,6 +118,51 @@ AWS continues to bill the project account. NTF-001 may retain provider message I
 delivery counts and actual SMS costs so later allocation remains possible, but it
 must not imply that end-user billing is implemented.
 
+### Offline journey completion and delayed delivery
+
+[JNY-OFFLINE-001](../project/sprints/JNY-OFFLINE-001.md) is an active
+firmware/backend reliability sprint. It addresses journeys that occur while the
+C6 adapter has CAN data but no Internet connection. A separate bounded local
+journey journal would upload compact completed summaries after reconnect; an
+idempotent AWS path would then apply current authorization and notification
+preferences before updating journey email, daily corrections, dashboards and
+long-term statistics exactly once.
+
+The existing `CACHE-001` SOC/Speed Backfill remains History-only and must not be
+replayed through the live notification state machine. The existing local cache
+flag controls both internally separate journals. Rollout follows firmware
+distribution; AWS distinguishes versioned topics/schemas and uses one global,
+default-off Journey-backfill kill switch without a vehicle allowlist.
+
+## Local-first adapter and display product scope
+
+**Priority:** Medium.
+
+Evaluate which MOT core functions are useful and feasible in a self-contained
+product consisting only of the vehicle adapter and a local MOT Display. Review
+which functions currently calculated or coordinated in AWS could instead run
+authoritatively on the adapter and be supplied to the display over the existing
+encrypted local connection. The evaluation must distinguish live vehicle
+functions, bounded local history and derived values, settings, alarms and
+functions that inherently require cloud identity, cross-device aggregation or
+remote administration.
+
+Define a credible product boundary in which the adapter and display remain
+useful without continuous AWS or MOT Portal access. As an optional reduced-cloud
+variant, assess whether AWS and the MOT Portal are needed only for configuring
+and sending alarms through channels such as SMS and email. Document the required
+local storage, time source, calculation ownership, recovery and update behavior,
+resource limits, privacy implications and user-visible degradation during an
+Internet outage. Avoid duplicating competing calculations across adapter and
+cloud without an explicit authority, versioning and reconciliation contract.
+
+The result should be a prioritized function matrix for local-only, optional-cloud
+and cloud-required operation, together with the adapter/display resource and
+protocol impact and a recommendation for a bounded implementation work package.
+Do not weaken the existing receive-only CAN boundary, authenticated local
+administration, encrypted display link or notification destination verification
+and rate/spend controls.
+
 ## Portal user and administrator settings
 
 Build a coherent authenticated portal settings area as user-configurable services
@@ -135,6 +192,32 @@ formula unchanged while gathering evidence. After the cross-vehicle review,
 decide explicitly whether small segments need stronger weighting limits, whether
 confidence should increase more slowly, or whether the learned value needs a
 vehicle/battery-specific bound relative to the configured basis.
+
+### Cloud-derived range profile on MOT Display
+
+Return the optional learned range forecast to an AWS-connected adapter as a
+small vehicle-scoped profile rather than repeatedly sending one SOC-specific
+kilometre value. The versioned payload should contain an effective kilometres
+per SOC point, target/reserve SOC, confidence, calculation timestamp, expiry and
+monotonic revision. The adapter validates vehicle identity, bounds, revision and
+age, persists only a last-known-good profile, and combines it with the current
+local SOC. Missing, expired or rejected cloud state falls back immediately to
+the current fixed local calculation.
+
+The portal resolves these values through the active OWNER-to-vehicle mapping,
+but the resulting operational profile belongs to that vehicle and adapter, not
+to a display. The adapter therefore persists the last validated profile in its
+own NVS and supplies it to whichever compatible display is currently bonded.
+The display keeps only the fresh BLE record in RAM. AWS Device Shadows remain a
+candidate for a later general remote-configuration model; this bounded first
+increment uses one retained, vehicle-scoped topic instead.
+
+Carry the accepted result to displays in a new optional BLE record instead of
+changing fixed `TelemetryV1`. Include range, target SOC, source and bounded age.
+New displays prefer a fresh cloud record and render its fine `bis N%` source
+label in green; older displays and mixed-version pairs continue using the local
+estimate. This work needs cloud/adapter/BLE/display tests and is independent of
+the portal OTA transport sprint.
 
 Add a canonical vehicle profile for technical metadata that survives claims,
 owner changes and adapter replacement. Its first field should be the declared
@@ -332,6 +415,60 @@ effective AWS state rather than trusting stale stack parameters. Destructive
 actions must resolve exact records first and must not offer an unrestricted
 free-form DynamoDB deletion surface.
 
+### Portal-led adapter management and self-service claim
+
+Replace static portal mappings such as `vehicleId -> Thing name` with one
+authoritative server-side adapter registry. This is the missing management layer
+between the existing user/vehicle authorization, physical inventory and AWS IoT
+identity. It must represent the relationship between `deviceId`, `vehicleId`,
+Thing, certificate, hardware/firmware target and lifecycle state, and permit at
+most one active operational adapter per vehicle. Portal APIs resolve the active
+Thing from the authorized `vehicleId`; browsers must not supply or authorize a
+Thing name. Adapter replacement, loss, recovery, revocation and ownership
+transfer remain conditional, audited lifecycle operations.
+
+Use that registry to make onboarding of a prepared adapter as portal-led and
+self-service as possible. Factory or provisioning work may establish the device
+identity, individual certificate, inventory record, supported product profile
+and a sealed, expiring, single-use activation proof in advance. After account
+confirmation, the user should be able to enter or scan that proof, select or
+create the permitted vehicle, complete local network and vehicle setup, and
+consume the claim without a routine administrator action or a separate message
+between normal steps. The backend must atomically verify unused proof, inventory
+state, Thing/certificate binding and ownership uniqueness before creating the
+OWNER assignment. An administrator is required only for exceptional states,
+policy approval, conflict, transfer, loss/recovery or failed security checks.
+Do not place a reusable credential, private key or non-expiring ownership token
+on a device label or in the portal.
+
+Adapter management should also provide a versioned settings synchronization
+model instead of moving every local setting unconditionally into the cloud:
+
+- adapters without MOT Portal/AWS remain fully usable and locally configurable;
+- local administrator and WiFi secrets, device private keys, certificates and
+  unrestricted endpoints never synchronize through the portal;
+- approved non-secret settings are classified as local-only, portal-syncable or
+  centrally managed, with explicit authority and deterministic conflict rules;
+- syncable settings use desired/applied/reported revisions, validation, an
+  acknowledgement and a previous-known-good value; offline local changes remain
+  valid and reconcile after a later connection rather than blocking operation;
+- the portal shows last applied revision, freshness, source and conflicts, and
+  never implies that an offline or local-only adapter has accepted a change;
+- ownership/Thing reassignment and certificate provisioning are lifecycle
+  operations, not ordinary settings synchronization.
+
+Initial sync candidates may include bounded reporting intervals, optional-service
+choices, cache limits, release channel, display preferences and validated vehicle
+metadata. WiFi credentials, the local admin credential, ABRP/MQTT secrets and
+other sensitive local configuration stay local unless a later separately
+reviewed encrypted provisioning design explicitly adds them. Align this work
+with the remote-configuration contract in
+[Remote device management and product firmware targets](../architecture/remote-device-management.md)
+and the unified onboarding administration tool above. Delivery should be split
+into bounded increments: registry/read API, portal resolution and removal of
+static mappings; prepared-device self-service claim; then optional settings
+synchronization and lifecycle administration.
+
 ### User-controlled vehicle deactivation and deletion lifecycle
 
 Add an authenticated owner workflow that clearly separates reversible visibility
@@ -366,15 +503,16 @@ unexpected emails or remain visible through an existing WebSocket connection.
 
 ## Portal roles and vehicle sharing
 
-After basic ownership enforcement, evaluate support/operator roles, multiple users
-per vehicle, temporary sharing and least-privilege support access. Avoid encoding
-vehicle ownership solely in Cognito attributes.
+The first controlled `VIEWER` sharing slice is implemented in the repository:
+REST and WebSocket read paths accept only explicit active `OWNER` or `VIEWER`
+roles, while a guarded administrator tool atomically grants/revokes viewer access
+with an audit record and preserves exactly one owner. Deployment and the first
+hosted two-vehicle acceptance remain open.
 
-Concrete pilot request: allow an owner to grant a second existing portal user
-read-only `VIEWER` access to one vehicle without creating a second owner. The
-implementation must preserve the single-`OWNER` invariant, enforce roles in REST
-and WebSocket paths, provide explicit grant/revoke operations and retain an audit
-record. Manual duplicate ACTIVE assignments are not an accepted interim solution.
+Later evaluate owner self-service, temporary sharing and least-privilege support
+access. Avoid encoding vehicle ownership solely in Cognito attributes.
+
+Manual duplicate ACTIVE owner assignments remain prohibited.
 
 ## Authentication session lifecycle
 
@@ -424,6 +562,23 @@ rate, signedness, invalid values and confidence, and validate it against control
 charging, rest, driving and regeneration traces on more than one compatible
 vehicle where possible. Keep Display-CAN SOC explicitly separate from internal
 BMS SOC and do not silently replace the current standard telemetry contract.
+
+### ECU-SW-001 — passive VCU, IPC and BDU software versions
+
+**Status:** Implemented in the repository for REV49; physical end-to-end
+acceptance remains open. Add the
+passively broadcast software versions for the tested Pioneer: confirmed VCU
+`7.23.1885` from Standard-CAN `0x700`/Display-CAN `0x606`, IPC candidate `1.3.0`
+from the stable trailing bytes of Display-CAN `0x604`, and BDU candidate `1.1.0`
+from Display-CAN `0x0AC`. Preserve bus, CAN ID and raw bytes as evidence and keep
+candidate confidence explicit until IPC and BDU are independently compared with
+the vehicle display or a second software level. Do not send OBD, UDS, PID or any
+other CAN request.
+
+The external `0x105` temperature layout is excluded from this increment. A fresh
+powered-vehicle B.025 capture received more than 28,000 error-free Standard-CAN
+frames without a single `0x105` occurrence, so no temperature field, telemetry
+contract or display value may be added from that candidate.
 
 ### Consent-bound remote CAN diagnostic capture
 
@@ -481,6 +636,23 @@ remains the rollout gate because all three current C6 boards are deployed. The
 XIAO remains a 4 MB compatibility target and still lacks N16-equivalent vehicle/AWS
 qualification.
 
+### C6 Home-WiFi startup latency
+
+Preserve the field-tested Home/Mobile/fallback-AP switching logic for the current
+pilot. At boot the C6 immediately attempts the preferred Home profile for up to
+15 seconds. If that attempt fails it connects to the configured Mobile profile;
+while Mobile is active, the first asynchronous Home scan occurs approximately
+60 seconds after boot and later scans retain the 60-second interval. Consequently
+a temporarily slow Home association can make the adapter appear to prefer Mobile
+for about one minute even though Home remains the configured priority.
+
+If field evidence later justifies optimization, evaluate one early retry or Home
+scan roughly 15 seconds after Mobile connects, followed by the existing
+60-second interval. Do not change this timing without repeating the tested
+Home-to-Mobile, Mobile-to-Home, no-uplink hotspot, fallback-AP, weak Home link and
+mesh-node transition scenarios. Runtime diagnostics must remain sufficient to
+identify the sequence through `profile`, `reason`, `transitions`, BSSID and RSSI.
+
 ### Pilot-adapter power and status indication
 
 Evaluate a low-current indicator for the next ESP32-C6 adapter carrier or custom
@@ -520,6 +692,81 @@ transition debounce, maximum wake duration and a fail-safe mode for missing or
 contradictory CAN signals. Verify that sleep/wake transitions preserve
 configuration, do not create CAN traffic, do not lose completed telemetry and do
 not cause reconnect storms.
+
+### Optional local BLE vehicle sensors
+
+The nanoESP32-C6-N16 now has a controlled, explicit local-device workflow. One
+BM2/BM6-family 12-V monitor and, on the B.025 pilot image, four real TPMS sensors
+can be discovered, assigned and removed in the authenticated local UI. Wheel
+assignments are persistent and bounded to front-left, front-right, rear-left and
+rear-right. Fresh assigned values are available to MOT Display, AWS and local
+MQTT; the portal exposes state, History and separate notification settings.
+
+Keep assignment local and authenticated, keep unassigned nearby devices ignored,
+and preserve freshness/unavailable semantics. Before general TPMS release,
+complete fresh mounted-wheel presentation, drive acceptance and broader sensor/
+vehicle qualification. The daily email pilot may send at most one qualifying
+red-pressure notification per user, vehicle and Europe/Zurich day; SMS remains
+a separate opt-in. Evidence and boundaries are documented in [Local vehicle
+sensors](../hardware/local-vehicle-sensors.md) and [Vehicle board-network power
+and 12-V battery monitoring](../hardware/vehicle-board-power.md#optional-ble-battery-monitor).
+
+### MOT Display vehicle information and 12-V board-network pages
+
+[DISPLAY-VEHICLE-12V-001](../project/sprints/DISPLAY-VEHICLE-12V-001.md) is the
+active cross-layer sprint for the optional MOT Display pages. Its first
+repository increment adds the encrypted record, the diagnostic BM2/BM6 12-V
+source and one combined 1.85C page. Do not enlarge or reinterpret any released
+telemetry, status, extended or driving record.
+
+- **Vehicle information:** show four individually validity-gated, locally
+  assigned tyre pressures and the current 12-V board-network voltage. Do not
+  substitute traction-pack voltage for the separate 12-V system. B.025 is the
+  controlled TPMS pilot; broader qualification remains a release gate.
+- **12-V board network:** show current, most recent bounded minimum and maximum
+  voltage plus a compact history graph. Source it only from the explicitly
+  enabled BM2/BM6 integration after its history format, freshness, sample order
+  and coexistence with MOT Display BLE are accepted.
+- Keep the adapter authoritative for acquisition and summary generation. Send a
+  bounded display-ready history rather than the monitor's complete raw history;
+  old adapters omit the new characteristic and old displays ignore it.
+- Reuse the same canonical 12-V summary in the authenticated portal only after
+  the local opt-in, privacy, freshness and unavailable-state contract is
+  defined. The display must remain fully useful without AWS.
+
+This remains a separate cross-layer sprint because the controlled B.025 sensor
+path is not yet a general adapter release. Placeholder-only presentation is no
+longer the current state: real assigned sensor values traverse the complete
+local and cloud path, while the remaining physical acceptance gates stay open.
+
+### Original WiCAN/MOT Lite local sleep mode
+
+Track the original WiCAN separately from the ESP32-C6 power-mode work. After
+`MOT-LITE-12V-001` has qualified GPIO4 supply-voltage measurement, prototype a
+bounded local sleep state for the ESP32-C3 adapter:
+
+- enter only after completed setup and approximately 30 minutes without CAN
+  reception; do not sleep during OTA, active local administration or setup AP;
+- stop AWS/ABRP/WiFi work cleanly, disable the status LEDs and preserve the
+  listen-only CAN safety boundary;
+- wake periodically at a configurable multi-hour interval, measure the 12-V
+  supply, publish `system/supply_voltage`, `system/supply_undervoltage` and a
+  heartbeat when connectivity is available, then return quickly to sleep;
+- require wake on vehicle/CAN activity. First qualify Light-sleep by temporarily
+  routing CAN RX GPIO3 to an edge-counting wake source, then restore TWAI after
+  wake. The triggering frame may be lost and must be followed by sufficient
+  repeated vehicle traffic;
+- keep timer wake bounded when neither WiFi profile is reachable and never start
+  the fallback AP merely for an unattended report;
+- retain CAN wake in the qualified undervoltage state while reducing expensive
+  network retries. A critical hardware cutoff remains outside firmware scope.
+
+Measure complete-adapter current rather than ESP32-C3 data-sheet current,
+including regulator, ADC divider, transceiver and LEDs. Record repeated sleep,
+timer-wake, CAN-wake, charging and brownout cycles before enabling the feature by
+default. Deep sleep remains a later option only if the existing raw CAN-RX path
+can wake reliably; short 500-kbit/s CAN pulses must not be assumed to satisfy a
+deep-sleep GPIO wake requirement.
 
 ## Vehicle adapter position and cable layout
 
@@ -583,11 +830,13 @@ policy above; an efficient converter alone does not provide battery protection.
 
 ## Optional local power display
 
-Evaluate a small local display on the ESP32-C6 pilot module as a non-essential
-enthusiast extension. The initial use case is a directly visible signed power
-display for traction consumption, regeneration and charging power, using the
-already decoded Pioneer Standard-CAN battery/vehicle power values without another
-CAN interface or cloud dependency.
+Evaluate a small local ESP32 display as a non-essential enthusiast extension. The
+initial use case is a directly visible signed power display for traction
+consumption, regeneration and charging power, using the already decoded Pioneer
+Standard-CAN battery/vehicle power values without another CAN interface or cloud
+dependency. Prefer a separately powered display unit coupled to the N16 over a
+bounded, read-only BLE stream instead of adding display wiring and load to the
+vehicle adapter.
 
 Prefer a small SPI TFT for a responsive display at a bounded refresh rate. An
 ePaper display may be reconsidered for slow-changing parked or charging summaries,
@@ -599,6 +848,224 @@ strain relief and enclosure placement. Keep display updates cooperative so CAN,
 GPS, WiFi, AWS and local services do not regress. Treat the nanoESP32-C6-N16 as
 the likely evaluation target; do not assume the pin-constrained XIAO can support
 the same option.
+
+Prototype update 2026-10-10: a Waveshare `ESP32-C6-LCD-1.28-B` with GC9A01A,
+16 MB flash and CNC enclosure passed USB, chip/flash, factory-display and first
+custom-firmware bring-up. Its complete original flash was backed up locally before
+the separate `firmware/mot-display-c6` prototype was installed. The first screen
+uses simulated signed power, a segmented state-coloured power ring, SOC, distance
+to target SOC and an explicit consumption/regeneration/charging/ready label. The
+current build uses 347,868 bytes of application flash and 16,376 bytes of static
+RAM. A full-screen RGB565 canvas avoids visible clear/redraw flicker; runtime
+reported 314,548 bytes free after its allocation. A first bounded BLE test
+candidate now uses a separate N16 build environment and a read-only 5 Hz GATT
+notification: its 16-byte protocol-v1 packet carries sequence, canonical signed
+power, state, SOC, target range, source age and CRC-16. The display discovers and
+reconnects automatically, rejects stale/invalid packets and retains about 228 kB
+free heap with framebuffer plus BLE active. The B.025 N16 test adapter and display
+now pass the physical BLE transport test: service discovery, connection,
+subscription, CRC-valid packets, automatic sequence progression and 5 Hz delivery
+all run continuously; observed display receive age was about 100--200 ms with
+232,888 bytes free heap. With both CAN inputs disconnected, the adapter correctly
+sent invalid-data flags and the display retained its explicit no-data state. Live
+CAN-to-display presentation now also passes in the Microlino. Field feedback
+keeps traction consumption positive, driving regeneration negative and changes
+charging to a positive display magnitude without changing the canonical BLE
+sign. Extended reconnect/range testing remains open. This is not yet a production
+display.
+
+Display-role decision 2026-10-13: the speed, direction-indicator, power, SOC and
+range page is the standard driving page for the round 1.28-inch C6 display. A
+future larger touch display should use that complete page only as a user-selected
+emergency fallback for a failed Microlino instrument. Its normal operating page
+must omit speed and direction indicators so they do not distract from the native
+vehicle display. Define the touch selection, persistence and safe return to
+normal mode when that hardware work package starts.
+
+### MOT Display dimming and standby policy
+
+Define one shared, configurable power/display policy for charging and parked or
+adapter-standby operation across the maintained MOT Display variants. Evaluate
+reduced backlight, panel sleep and full display standby separately; BLE pairing,
+telemetry reception and state detection should remain available unless a deeper
+sleep mode is explicitly selected. Wake must be deterministic through touch or
+key input and immediately when the adapter changes back to driving. Consider
+panel burn-in, vehicle-night brightness, USB power use and variant-specific
+backlight hardware.
+
+The intended state contract is:
+
+- **Driving:** display and backlight remain on; no automatic blanking while the
+  vehicle is driving.
+- **Emergency mode:** display remains on continuously, independent of the normal
+  inactivity policy.
+- **Charging:** optionally reduce the backlight first and, after a configurable
+  period without a relevant value or state change, allow the panel to become
+  fully black. A relevant charging or vehicle-state change must wake it again.
+- **Parked/idle:** allow a configurable inactivity timeout followed by dimming,
+  a black panel or supported display standby, without losing the bounded BLE
+  state required for deterministic wake-up.
+
+Expose the feature in the local display settings. At minimum, make automatic
+display sleep enable/disable, inactivity timeout and charging brightness or
+blanking configurable. Defaults and available depth may vary by display hardware,
+but driving-always-on and emergency-always-on are safety invariants and must not
+be weakened by user configuration.
+
+The LILYGO Long PROD REV01, 1.85C and DualEye candidates already implement a
+two-minute charging-backlight reduction with wake-only first touch and automatic
+restore on return to driving. Treat this as accepted initial behavior, not yet
+as the final cross-display standby contract. Remaining work includes parked or
+adapter-standby detection, user-selectable timeout/brightness, true panel sleep
+where supported, and physical regression on every released display variant.
+
+### S3 Long MOT Status swipe reliability
+
+Improve touch gesture handling on the LILYGO T-Display-S3 Long specifically on
+the **MOT Status** page. Physical use on 2026-11-09 found that a swipe is often
+not recognized or is executed only after a noticeable delay. The behavior is
+intermittent but occurs in most attempts on this page; equivalent swipes in the
+main menu normally respond as expected and provide the comparison baseline.
+
+Before changing global touch thresholds, reproduce both paths with bounded
+touch-down, movement, release and page-render timing diagnostics. Check whether
+the status page's periodic BLE/network value refresh, redraw work, service-hold
+detection for pairing/OTA or page-specific hit handling delays or consumes the
+gesture. Preserve short taps, the three-second re-pair action and the ten-second
+OTA action. Acceptance requires prompt, repeatable swiping on MOT Status without
+accidental page selection, pairing reset or OTA start, plus a regression check of
+the existing main-menu swipe behavior.
+
+### 1.85C speed-warning speaker output
+
+Keep the visual speed warning and its current mute interaction accepted, but
+qualify the physical speaker path separately before claiming audible warning
+support. On the Waveshare ESP32-S3-Touch-LCD-1.85C V2 the ES8311 responds and
+firmware startup reports `Speed warning audio: ready`; the warning state and
+beep call are reached, including a test with PA GPIO15 held high for the queued
+I2S playback interval, but the attached speaker remains silent. Verify the
+exact BOX/speaker hardware, speaker connection and impedance, ES8311 clock and
+DAC routing, NS4150B amplifier enable timing and codec volume registers against
+the matching Waveshare V2 example. Add a local explicit speaker-test action and
+serial diagnostics before revisiting user-adjustable volume. Audio failure must
+remain fail-soft and must not affect the visual warning.
+
+### MOT Display BLE advertising recovery
+
+Investigate and correct a REV44 adapter state in which Display BLE remains
+reported as enabled but the adapter no longer advertises the MOT Display service.
+On 2026-10-15 the 1.85-inch S3 display could see adapter `MOT-B0A2D9` at normal
+signal strength, but only the unrelated service
+`0140802a-d440-82e1-7000-000000000000`; it therefore could not reconnect. A
+controlled adapter restart restored advertising as `MOT-MOT-B0A2D9`, the display
+connected immediately and notification counters advanced normally. Confirm the
+trigger around disconnects, prior clients and extended runtime, then make the
+adapter re-establish the service and advertising without requiring a reboot.
+Add a health check that distinguishes enabled, advertising and connected states,
+plus a bounded self-recovery path that does not disturb CAN, WiFi or cloud work.
+
+### MOT Display warning-code interpretation
+
+Preserve the locally decoded Display-CAN warning byte and warning bits as raw,
+bounded emergency-instrument evidence. Field testing confirms that distinct
+vehicle faults produce distinct displayed codes, but their meanings are not yet
+qualified. Before replacing generic warning text with detailed diagnoses,
+capture controlled examples, identify the responsible arbitration ID/bit or byte
+combination, document invalid and recovery states and confirm the mapping on
+more than one compatible Microlino where practical. Keep these values local to
+the adapter/display link; do not add them to AWS or MQTT merely for discovery.
+
+### MOT Display light-position and high-beam decoding
+
+Complete the local Display-CAN light decoder from controlled captures. Physical
+testing on 2026-10-14 established that the first current raw state corresponds
+to the vehicle switch label `Licht 0`. The second decoded state is active for
+both higher switch positions, so the present two bits cannot distinguish those
+positions. Operating Fernlicht produced no change in either decoded bit. Locate
+and validate the missing position and high-beam signals before assigning semantic
+icons or names. Until then retain only the raw local `LICHT 0`, `LICHT 2` and
+combined presentation, and keep these candidates out of AWS and local MQTT.
+
+The same test increment adds a separate 1 Hz adapter-status packet and second
+screen for bounded WiFi 1/2 names and configured/active state, RSSI, active local
+station or fallback-AP IP, setup-AP state and MOT Cloud/AWS connection state; no password or credential
+material is included.
+The onboard QMI8658 is physically detected and sampled without interrupt pins.
+A provisional two-knock gesture selects the status screen and returns to the
+power screen. Physical desk acceptance confirms that screen switching works and
+that typography, layout and colours are suitable; WiFi correctly transitions
+from the explicit `BEREIT, NICHT AKTIV` reserve state to active with RSSI. The
+original detector reacted more readily to a short movement than to a distinct
+knock, so false positives under road vibration remain an explicit field-test
+item for its calibrated replacement.
+The new firmware candidate replaces the software movement classifier with the
+QMI8658 hardware tap engine at 250 Hz. Dedicated peak, quiet and double-tap
+windows are configured through the sensor's CTRL9 protocol and tap status is
+polled without an interrupt GPIO. Matching display and N16 display-BLE adapter candidates were
+installed successfully on the USB-connected development devices on 2026-10-10;
+serial acceptance confirms ready IMU, connected BLE and fresh packets.
+The first hardware-engine test produced no tap events on the received board. A
+follow-up candidate keeps that path for diagnostics while using a 250 Hz raw
+sample-edge fallback for the actual gesture decision.
+Live serial acceptance confirms that the fallback recognizes enclosure taps and
+switches pages. The calibrated roughly 0.098 g edge and 120 ms minimum gap
+exclude the measured 0.087 g after-ring while accepting two deliberate
+double-knock sequences exactly. An extended test sequence also exercised pairing
+reset and automatic reconnect. Its confirmation is held visibly for two seconds
+while BLE reconnects in the background. Road-vibration false-positive acceptance
+remains open.
+The current pre-release candidate now uses bonded encrypted BLE Secure
+Connections and a fixed adapter address. First boot exposes a two-minute pairing
+window; a triple knock on the status page deliberately clears the assignment and
+reopens that window. The capability-v1 record requires protocol v1 telemetry,
+status and bonded-encryption support while ignoring future additive bits. Both
+firmware targets compile; physical first-pair, reboot/reconnect, wrong-neighbour
+rejection and triple-knock reset acceptance remain open. As the boards have no
+pairing I/O, this is BLE `Just Works` encryption without MITM authentication and
+initial pairing must occur near the intended adapter.
+
+The pilot self-installation path has been promoted into the planned
+[DISPLAY-WEBFLASH-001](../project/sprints/DISPLAY-WEBFLASH-001.md) work package.
+It adds a separate authenticated portal flow for a complete first installation
+on a factory-state board and marker-gated application-only updates thereafter.
+Its isolated AWS catalog and private factory artifact are deployed without
+replacement; XIAO/N16 releases and grants remain unchanged. The hosted portal
+read-back is byte-identical to the reviewed candidate. PRE2 has replaced PRE1 in
+the active catalog and its marker-bearing factory flow is physically accepted on
+both Waveshare displays, including restart and BLE connection to the existing
+MOT test adapter. PRE3 is implemented locally as a separate application-update
+target. Its browser guard checks the exact marker, schema, base target,
+self-hash and live partition-table SHA-256 before any write. The 844,720-byte
+candidate was written at `0x10000` on one marker-bearing display, read back
+byte-identical and left the marker unchanged. AWS activation is complete without
+resource replacement and preserves XIAO REV36, N16 REV38 and factory PRE2.
+Shared-hosting upload/read-back and a second-display portal acceptance remain
+open.
+
+After display firmware release 1, treat its BLE data and screen behavior as a
+supported compatibility baseline. Every later MOT value, screen or protocol
+extension requires an old-display/new-adapter compatibility check. Extensions
+remain additive; release-1 displays ignore or reject unsupported values and
+screens until compatible display firmware is installed, while retaining their
+known release-1 functions.
+
+The PRE4 road-test candidate adds an optional extended-data characteristic and
+three pages: traction battery (SOH for V2, pack voltage/current and cell delta),
+active journey (distance, duration, net average and recuperation maximum), and
+charging (power and integrated energy). Do not expose individual cell voltages.
+Target SOC and remaining charge time remain blank until authoritative adapter
+inputs exist. PRE4.2 implements and physically confirms the state-aware page
+order, 15-second return to the SOC/drive or charging home page, and direct
+status-page check for pairing reset. The rejected cross-page
+`pairingResetArmed` latch is removed. Road vibration nevertheless produced 53
+false double-knocks and 11 pairing resets on one return drive, so status-only
+authorization is not an adequate physical guard. Disable gesture navigation in
+the mounted release or replace it with touch/another explicit input; a future
+stationary-only gesture would require independently reliable stationary evidence.
+Keep alternating range to zero versus a configured target SOC open until the
+adapter has an authoritative target and can carry both values without inference.
+Do not promote PRE4 to WebFlash before this input decision and renewed physical
+acceptance.
 
 ## Decoder profiles and compatibility data
 
@@ -750,15 +1217,68 @@ Required migration work:
   optional groups;
 - payload-size guard below one AWS IoT 5-KB metering unit;
 - adaptive cadence for moving/charging versus parked/unchanged state;
-- backend dual-read or bounded compatibility window for existing scalar devices;
-- one WebSocket envelope fan-out and portal-side unpacking;
+- automatic backend format detection by exact topic: existing scalar topics and
+  `telemetry/state/v1` must coexist without a per-vehicle operator switch. The
+  maintainer can coordinate early envelope firmware only for owned adapters and
+  B027; other pilot adapters may remain scalar for an extended period;
+- normalize both formats behind the existing authorized Vehicle REST snapshot,
+  History and live-consumer contracts so the portal and API clients do not depend
+  on the firmware transport representation. Internal DynamoDB layout may evolve,
+  but the external JSON contract requires an explicit versioned change if it ever
+  changes;
+- initially normalize envelope input to the existing WebSocket live-event
+  contract so the deployed portal remains unchanged. A later WebSocket envelope
+  requires an explicit versioned client migration rather than an implicit format
+  change;
 - retained-state, offline/stale-data and out-of-order semantics;
 - publish, Rule, Lambda, DynamoDB and WebSocket counters before/after rollout;
-- per-device fallback to scalar topics during migration, disabled after validation.
+- no productive dual-publish or device-side scalar fallback in the new firmware;
+  rollback uses the previous signed firmware while AWS continues to accept both
+  topic formats automatically.
 
-Do not enable both scalar and envelope publication indefinitely: that doubles
-traffic and makes state precedence ambiguous. Decide this contract before the
-first persistent C6 AWS pilot deployment if practical.
+Before selecting the envelope design, quantify the productive roaming case that
+exhausted a nominal 1 GB German/EU allowance in roughly five to six days while
+AWS and secure local MQTT were both enabled. First exclude other hotspot clients,
+then record over identical bounded intervals the provider/router byte delta and
+each firmware transport's `publishCount`, `payloadBytes`, `mqttPublishBytes`,
+connect and disconnect counters. The firmware counter excludes TLS, TCP/IP and
+lower-layer mobile overhead and therefore must not be compared as if it were the
+provider billable total.
+
+The current five-second scalar cycle can produce roughly 18–30 publishes per
+enabled transport, or approximately 311,000–518,000 MQTT publishes per day before
+Birth, heartbeat, reconnect and backfill traffic. Treat simultaneous AWS and
+local-MQTT scalar publication as a credible data-volume multiplier. Evaluate, in
+this order, separate per-transport cadence, publish-on-change with bounded refresh,
+adaptive parked/moving/charging intervals, and the versioned envelope. Preserve
+immediate safety-neutral state transitions and freshness semantics. A cloud-side
+REST/WebSocket-to-Smart-Home bridge may remove the duplicate roaming uplink, but
+must not be selected until Cognito refresh/revocation, API rate/cost, supported
+signal coverage and bridge ownership are defined.
+
+Implementation update 2026-09-26: AWS-MQTT-001 promotes that bridge question to
+an active pull-based work package. The ioBroker node fetches the existing
+authorized Vehicle API and publishes unchanged envelopes to its private broker;
+it does not expose the broker to AWS or store broker secrets there. The first
+repository slice defines refresh/revocation, rate/cost, signal/Location and
+ownership boundaries. Physical and 24-hour acceptance remain in the sprint.
+
+Do not enable both scalar and envelope publication indefinitely on the same
+adapter: that doubles traffic and makes state precedence ambiguous. A short
+comparison build may dual-publish, after which each firmware instance emits one
+format. The backend may need to retain scalar ingestion much longer for adapters
+whose upgrades cannot be coordinated. Route by received topic rather than
+guessing from firmware version; record the last accepted format and reject or
+deterministically resolve mixed-format overlap using sequence/sample time. Remove
+scalar ingestion only after inventory evidence shows that no active adapter still
+depends on it.
+
+Implementation update 2026-09-26: REV35 implements the envelope without a
+device-side scalar mode for both AWS and secure local MQTT. The transports have
+separate base intervals and share the adaptive moving/charging/parked state
+machine. AWS legacy acceptance remains backend-only for older adapters. The
+remaining backlog is physical cadence/migration measurement and the separately
+owned ioBroker envelope-unpacking consumer.
 
 ## Cloud cost controls
 

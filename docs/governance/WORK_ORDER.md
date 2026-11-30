@@ -8,15 +8,662 @@
 
 **Governance Version:** 1.0
 
-**Last reviewed:** 2026-09-15
+**Last reviewed:** 2026-11-05
 
 ## High priority
+
+### Build isolated portal-authorized remote OTA
+
+**Completed controlled-reference sprint:** [REMOTE-OTA-001 — Portal-authorized adapter and
+display updates](../project/sprints/REMOTE-OTA-001.md).
+
+**Objective:** Let one controlled N16 adapter download a signed immutable release
+for its own inactive slot or relay a separately downloaded compatible image to
+its bonded 1.85C display. The adapter firmware must no longer embed the display
+application.
+
+**Current status:** PRE6 physically passes release-signature enforcement on
+B.025. PRE13 passes inactive-slot writing plus complete post-write flash
+readback. PRE12 had correctly exposed an
+interrupted transfer after 243,147 bytes; PRE13 adds bounded retry and prioritizes
+OTA status ahead of the expanded productive telemetry/backfill work. The exact
+PRE8 image matched both the device-side readback and an independent ROM full-slot
+comparison. PRE14 now also passes controlled activation: a durable activation
+record survives the reboot, ESP-IDF keeps the new image pending, and the image
+is marked valid only after reconnecting to AWS. Job
+`mot-remote-ota-f0be29cbfd26427f8c18` completed as `SUCCEEDED` /
+`activated_boot_confirmed` with the exact PRE14 identity. Independent ROM
+verification of active `app1` matched SHA-256
+`eb28c075bd488fc5300467ffdd333302370694905505ec0c2aaa575b07149d24`, and a
+subsequent reboot retained PRE14. Job creation is disabled. The isolated stack owns a
+non-exportable KMS P-256 key; its Lambda signs
+the canonical exact release binding and the adapter verifies with its embedded
+public key before download. A valid signed PRE4 job completed download/digest
+verification. A one-byte-mutated signature was rejected by PRE6 before download
+and reached terminal `FAILED` / `signature_verification_failed`. Job creation is
+disabled again. The experimental adapter contains no embedded display bundle.
+PRE16 now passes forced failed-validation rollback: the pending image marked
+itself invalid, the bootloader returned to the prior slot and AWS recorded
+`FAILED` / `boot_rollback_detected`. USB application recovery then restored
+PRE14 with WLAN, AWS credentials, vehicle identity and NVS retained. The
+isolated stack also now has a deployed Cognito/OWNER/exact-vehicle/exact-Thing
+portal boundary and an automatic final IoT-status reconciler. Negative live
+tests reject missing/invalid token, wrong owner, vehicle or Thing, missing
+confirmation and expired prepared release without creating a job. The audit
+table contains matching PRE14 success and PRE16 rollback failure details.
+PRE17 also passes a physical transfer/write interruption: B.025 restarted after
+262,598 staged bytes, retried from a freshly erased slot and completed the exact
+PRE14 target. PRE19 observed the new target and pending-verify boot states, but
+PRE20 explicitly ended with `confirmation_interruption_not_observed`; therefore
+the pre-confirmation interruption gate remains open and is not represented as a
+pass. Application-only recovery restored exact PRE14 with configuration and
+credentials retained. The isolated stack is `UPDATE_COMPLETE`, job creation is
+disabled, its Lambda alarm is `OK`, and no remote-OTA job is active or scheduled.
+PRE24 now also passes the physical pending-confirmation interruption itself: an
+external serial watcher detected PENDING_VERIFY and asserted RTS before stable
+AWS confirmation; the exact PRE24 image booted again and its job succeeded.
+PRE29 closes the remaining audit defect. The watcher again detected
+PENDING_VERIFY and asserted RTS; the second boot reported `SUCCEEDED` /
+`activated_boot_confirmed_after_interruption` for job
+`mot-remote-ota-79fdc3defe99ebb1e89e`. The physical confirmation-interruption
+case and its device/AWS classification therefore agree. The broader combined
+interruption gate remains open only for the controlled network-loss cases.
+B.025 was restored to exact PRE14 afterward.
+PRE30 then fixed a Jobs-response race exposed on an iPhone hotspot by servicing
+`start-next/accepted` within the request window; a non-writing probe completed
+as `manifest_probe_valid`. PRE31 passes the controlled network-loss case. Its
+first transfer stopped after 1,235,398 bytes and remained deferred without
+activation while the hotspot was off. After reconnection it initialized a fresh
+transfer, verified all 2,022,112 PRE14 bytes and completed job
+`mot-remote-ota-5c10da30f93b559ba032` as `SUCCEEDED` /
+`activated_boot_confirmed`. The controlled adapter network-loss gate is closed.
+PRE32 now binds chip, flash size and predecessor into signed schema V2. Five
+live control-plane cases rejected wrong target, board, chip, flash size and
+partition schema without creating a job. The one device-side case rejected a
+validly signed wrong predecessor as `FAILED` / `predecessor_mismatch` before
+download. Exact PRE14 was restored on B.025 and the isolated job gate is closed.
+The default-disabled portal-management candidate is repository-complete. It adds
+owner-authorized prepared-release and audit-history reads plus a separate
+Software-Updates page with exact release presentation, explicit confirmation
+and a server-controlled start gate. The replacement-free AWS Change Set is
+deployed. OWNER catalog/history reads passed with one release and 20 bounded
+audit entries; a confirmed start was rejected 409 by the closed gate, and the
+alarm is `OK`. The candidate enables the link only under `/motbeta/`; the
+maintainer uploaded it and confirmed the management page plus audit history in
+the authenticated browser. `/dashboard/` and job creation stay disabled. The
+closed-gate browser interaction check is the last step before a bounded B.025
+pilot window. The downloaded display relay status is detailed below. The
+canonical production firmware path is unchanged and later reconciliation with
+intervening fixes remains mandatory.
+PRE33 now implements the first downloaded-display relay slice in a separate
+build: exact display hardware/predecessor validation, authenticated staging into
+LittleFS, atomic verified-file publication, dynamic encrypted BLE-v2 serving
+and completion only after the display reports the requested running identity.
+The candidate contains no embedded display image, is installed on B.025 and
+builds with 21 focused contracts passing. Display-side KMS release verification is now implemented in
+the separate PRE43 receiver. Its compact signed manifest stays below the
+accepted BLE PDU boundary and is checked before flash opening; the complete
+artifact is checked again before activation. Physical job
+`mot-remote-ota-4df9988459dd582a1657` passed PRE43-to-PRE44 on the 1.85C:
+1,597,792 signed bytes transferred, both complete hashes passed, PRE44 booted
+and the bonded characteristic path returned. The BLE transfer took tens of
+minutes and becomes a fallback; the next data transport is a temporary private
+adapter-to-display WiFi channel controlled over bonded BLE, with no direct
+display portal access. First correct the observed audit defect: AWS reported
+`FAILED` / `display_stage_commit_failed` despite the usable staged file and
+successful display activation. Then exercise display interruption cases.
+PRE45 now verifies the durable committed destination instead of trusting only
+the filesystem rename return and adds the private channel in separate builds.
+An encrypted bonded-BLE record carries random 15-minute AP credentials and a
+one-session token; HTTP serves only the exact staged file. The display still
+validates the KMS signature and both complete hashes before activation and uses
+BLE when no valid WiFi grant exists. The physical B.025-to-1.85C run transferred
+and activated exact signed PRE46 successfully in seconds and restored bonded
+telemetry. Its AWS job nevertheless ended `FAILED` / `predecessor_mismatch`
+after an adapter maintenance reboot: the display was already on the target, so
+the old predecessor check misclassified recovery. The adapter now releases its
+private AP/cloud pause when the peer reconnects and treats an exact already
+running target as idempotent success only after normal signed-job validation.
+Build and 12 focused contracts pass. Job
+`mot-remote-ota-ec9ebe429da8bdd0af20` now also passes the first physical display
+interruption/retry: the interrupted target slot did not displace PRE47, and the
+next complete 2,215,392-byte private-WiFi transfer booted exact PRE48. AWS agrees
+with `SUCCEEDED` / `display_booted_reported_target_version`; job creation is
+disabled again.
+The 1.85C transport work package is closed without an OTA-only micro-firmware.
+S3 Long followed with its own signed hardware contract, build/memory checks and
+physical interruption acceptance.
+The Long normal-transfer and warm-restart slice now passes. PRE3 and PRE5
+showed that firmware activation and BLE recovery were healthy while the lit
+AXS15231B remained black. The accepted receiver therefore starts OTA
+automatically at the ten-second hold threshold, and PRE6 resets the controller
+over initialized QSPI before sleep-out/display-on. B.025 transferred all
+2,107,328 bytes, exact PRE6 booted, BLE/cloud/telemetry returned, AWS job
+`mot-remote-ota-dc404f63c5a7715eeea7` ended `SUCCEEDED`, and the maintainer
+confirmed that the panel recovered without a power cycle. The separate Long
+interruption/retry gate now also passes. The S3-specific first-block deadlock
+was reproduced at exactly 4,080 bytes and corrected by availability-driven
+1,024-byte reads. A
+physical power cut at 33% retained the exact predecessor and a clean retry
+booted exact PRE8. AWS job `mot-remote-ota-49ecd94278cd11f917c9` records
+`SUCCEEDED` / `display_booted_reported_target_version`; job creation is again
+disabled. DualEye transport qualification is deliberately deferred. The
+repository side of the administrator/user portal-management boundary is
+implemented and passes focused contracts. The closed-gate `/motbeta/`
+interaction check and explicitly confirmed B.025 portal probe both pass. The
+probe job `mot-remote-ota-529f472dbd960ae2e06a` completed
+`SUCCEEDED` / `manifest_probe_valid` against exact PRE45 without download,
+writing or reboot. A pagination defect found during final audit ingestion is
+fixed and deployed; portal audit and IoT Jobs now agree. The gate is again
+`false`. Controlled reconciliation with the productive firmware path is next.
+Canary and rollout approval remain later gates.
+
+The controlled reconciliation now also passes. A separate REV62 integrated
+B.025/S3-Long environment builds without an embedded display image while
+retaining the current productive feature sources. Exact RC1 was started in
+`/motbeta/`, and job `mot-remote-ota-b8f710e5ef7c204af463` completed
+`SUCCEEDED` / `activated_boot_confirmed`; live AWS state reports RC1 and
+unchanged display PRE8. The portal's target-specific button and local ten-second
+display-start instruction are hosted and byte-verified. The single-unit
+REMOTE-OTA-001 implementation/integration package is complete. Explicit
+production profiles now promote that implementation as adapter REV63, 1.85C
+0.5.0 and S3 Long 1.0.0. Their exact private artifacts are uploaded and REV63
+is prepared for B.025 with the AWS start gate still closed. The scoped
+production-portal delta is ready for maintainer upload; FileZilla remains a
+maintainer-only operation. The maintainer uploaded it on 2026-11-05 and observed
+the function from at least two MOT accounts. Complete hosted verification is
+temporarily pending during a reported DDoS incident at the web host; the AWS
+start gate remains closed. Canary expansion, automatic pause behavior and fleet
+rollout approval remain separate gates.
+
+The subsequent B.001 production exercise also passes adapter activation: portal
+job `mot-remote-ota-0338709ce0085f812a32` installed exact generic multi-display
+REV65 and ended `SUCCEEDED` / `activated_boot_confirmed`. The gate is closed,
+the used adapter release is superseded, and no job remains active. Live state
+identified a paired S3 Long 1.0.0. Job
+`mot-remote-ota-ef18a44b3a1e645cc2bf` then completed the exact encrypted 1.0.1
+display update with `SUCCEEDED` / `display_booted_reported_target_version`.
+Retained state reports 1.0.1; the used release is superseded, the gate is closed
+and no job remains active. Adapter LED blinking remains limited to its artifact
+download phase and is inactive while the display shows transfer progress.
+S3 Long 1.0.2 additionally builds with a progress bar below its percentage and
+status text. The exact private artifact is prepared as `READY` from 1.0.1, but
+the maintainer deferred the physical visual acceptance. No job was created and
+the administrative gate is closed until that later test.
+
+### Add a compatible MOT Display position page
+
+**Active firmware task:** [DISPLAY-POSITION-001 — Position and elevation on MOT
+Display](../project/sprints/DISPLAY-POSITION-001.md).
+
+**Objective:** Add current altitude, journey ascent/descent and fresh local GNSS
+coordinates to all maintained display layouts without changing the existing
+5 Hz telemetry or driving records.
+
+**Current status:** The additive 20-byte `LocationV1` contract and capability
+boundary are defined. Adapter publication, common display reception and physical
+layout/build acceptance are in progress. Existing altitude consumers and older
+adapter/display pairs remain compatible.
+
+### Promote the physically accepted display BLE OTA candidate
+
+**Release-ready adapter/display task:** [DISPLAY-BLE-OTA-001 — Display-initiated local
+update](../project/sprints/DISPLAY-BLE-OTA-001.md).
+
+**Objective:** Preserve the accepted faster additive transport and decide its
+public WebFlash/product release promotion independently of the transport test.
+
+**Current status:** Physical transport acceptance is complete. PRE39-to-PRE40
+proved interrupted-transfer rollback and the v1 fallback. PRE41-to-PRE42 then
+selected v2 with a 224-byte data payload in each 236-byte encrypted record and
+MTU 517, transferred 1,545,888 bytes in about five minutes, passed record CRC and
+complete ESP-image SHA-256 validation, activated the inactive slot and rebooted.
+The display restored normal bonded telemetry and the maintainer confirmed PRE42
+locally. REV60 is hash-verified in both B.025 slots, embeds the byte-identical
+PRE42 target and retains AWS, TPMS and pairing state. Eleven focused contracts
+and both firmware builds pass. Public WebFlash activation and the production
+label are separate release decisions rather than OTA transport blockers.
+The product build integration is complete: the display default selects PRE42,
+and canonical `nanoesp32c6-n16` selects REV60 with the generated PRE42 bundle.
+Both build, their standalone/embedded display images compare byte-identically,
+and 12 OTA plus 21 TPMS contracts pass. Device flashing and public WebFlash
+catalog activation remain separately approved release operations.
+
+**Release operation update:** REV61 and stable
+`MOT-DISPLAY-1.85-0.4.1` are now active in the private WebFlash catalog through
+replacement-free Change Set
+`webflash-rev61-display-185-0-4-1-20261030`. Artifact read-back, stack and Lambda
+health checks pass; unrelated catalog slots were preserved. Exact-release
+grants were not migrated. Renew the N16 grant, WebFlash B.025 to REV61 and then
+exercise PRE42-to-stable local display OTA as the final physical acceptance
+sequence.
+
+### Qualify the assignment-gated TPMS production candidate
+
+**Active firmware task:** C6 REV56 TPMS production promotion.
+
+**Objective:** Keep both physically decoded BLE TPMS formats in the canonical
+N16 production profile without automatic discovery, assignment or boot values.
+Only explicitly assigned identities may reach Display, AWS or local MQTT.
+
+**Current status:** Repository promotion complete. The second-family `138 kPa`
+value was independently confirmed as `1.38 bar`, validating decoder and
+conversion. REV56 includes the guarded receiver in `nanoesp32c6-n16`; 21 focused
+tests plus canonical and B.025 builds pass at 24.3% RAM and 66.3% application
+flash. B.025 now runs the canonical image with all assignments retained and AWS
+healthy.
+Mounted-wheel driving, long-term battery evidence, accessory mechanics and public
+WebFlash activation remain separate acceptance steps.
+
+### Add passive Pioneer ECU software versions to the next C6 firmware
+
+**Planned firmware task:** `ECU-SW-001` in the engineering backlog.
+
+**Objective:** Expose the already broadcast VCU, IPC and BDU software versions
+without issuing any CAN request. The implementation must retain source bus,
+identifier and raw payload, distinguish confirmed VCU evidence from IPC/BDU
+candidates, and remain additive to the existing telemetry contract.
+
+**Current status:** Repository implementation is complete for adapter decoder,
+local UI, AWS and local-MQTT envelopes, responsive dashboard home page and the
+additive encrypted BLE/display screen. B.025 physically confirmed VCU `7.23.1885` byte-identically
+on Standard-CAN `0x700` and Display-CAN `0x606`. Display-CAN also repeatedly
+carried the IPC `1.3.0` candidate on `0x604` and the BDU `1.1.0` candidate on
+`0x0AC`. REV49 and MOT Display 1.2.0-RC9 builds pass; physical end-to-end
+acceptance and deployment remain open. The
+external `0x105` temperature candidate is explicitly excluded because a repeated
+powered-vehicle capture saw zero such frames among more than 28,000 valid CAN1
+frames.
+
+**MOT Lite follow-up:** REV14 is repository-complete for the confirmed V1 VCU
+subset. The original WiCAN now receives Standard-CAN `0x700` in listen-only
+mode, reuses the shared Pioneer decoder and exposes the version locally and in
+the retained cloud envelope. It does not add Display-CAN, MOT Display, IPC/BDU
+candidate or temperature support. The OTA image builds at 74.1% flash and 13.1%
+static RAM with 29 focused tests passing. Install it by authenticated local OTA,
+then confirm `0x700` diagnostics and `vehicle/vcu_software_version` in AWS.
+
+### Relay ml-pilot-027 SOC from AWS to ABRP
+
+**Completed special sprint:** [AWS-ABRP-001 — vehicle-scoped AWS-to-ABRP SOC
+bridge](../project/sprints/AWS-ABRP-001.md)
+
+**Objective:** Send only fresh canonical SOC for `ml-pilot-027` from the
+existing AWS VehicleState table to that vehicle's ABRP account without firmware
+changes, shared-ingestion changes or effects on another vehicle.
+
+**Current status:** The isolated stack is deployed and its schedule is enabled.
+The corrected first send selected fresh `display/soc=39`, received ABRP HTTP 200
+and stored its success checkpoint without exposing credentials. ABRP-side visual
+confirmation passed. The maintainer authorized activation; the once-per-minute
+rule is enabled and three scheduled invocations completed without errors. The
+checkpoint advanced to fresh `display/soc=40` with HTTP 200. Extended observation
+and the explicit direct-ABRP-disabled operating assumption remain ongoing.
+The accepted follow-up also relays fresh authoritative plugged/charging state as
+ABRP v2 `chargingState`. Its controlled live test sent SOC 41 plus
+`CHARGING_UNKNOWN` with HTTP 200; firmware and shared ingestion remain unchanged.
+ABRP visibly presented the charging case after the bridge also included fresh
+signed vehicle power (`-2216 W` in the acceptance point). The maintainer accepted
+active charging; plugged-idle and unplugged transitions remain field observation.
+Following the owner's decision to leave the adapter inactive after a VCU
+incident, the stack now runs in a separately flagged manual-SOC mode for this
+vehicle. Only its active Cognito OWNER can write the value; a feature-gated
+desktop/mobile menu opens a persistent form for repeated readings, and
+transmission expires after 24 hours. The backend is deployed and fails closed
+before the first entry. The maintainer uploaded and accepted the feature-gated
+desktop/smartphone menu, persistent repeated-entry page and resulting ABRP
+transfer. The special sprint is complete.
+
+### Add MOT Display vehicle and 12-V board-network data
+
+**Active adapter/display sprint:** [DISPLAY-VEHICLE-12V-001 — tyre pressure and
+12-V board-network pages](../project/sprints/DISPLAY-VEHICLE-12V-001.md)
+
+**Objective:** Add a compatibility-safe encrypted adapter record and local
+display presentation for four wheel pressures plus current and bounded historic
+12-V board-network voltage, without making AWS necessary.
+
+**Current status:** The additive record, BM2/BM6 voltage/history source,
+compatible display client, DualEye pages and one combined 1.85C candidate page
+are implemented and build-qualified. REV53 replaces the simulation in the B.025
+candidate with fresh, identity- and protocol-matched values from the four
+persisted wheel assignments. All display variants and the portal source use red
+at or below `1.70 bar`, normal through `2.00 bar` and amber above it. The compact
+1.28-inch non-touch tyre/12-V page is implemented without history. Physical
+TPMS lifetime semantics are consistent across adapter, Display and cloud: `--`
+until the first post-boot observation, current for ten minutes, visibly retained
+through one hour, then `--` again. Physical
+fresh-value presentation after waking the installed wheels, portal deployment
+and drive acceptance remain open. The 1.28-inch
+non-touch and DualEye targets were flashed with write verification on 2026-10-20;
+the DualEye display, touch/page input, GPIO0 input and BLE scan baseline passed
+physical acceptance. B.025 subsequently read `13.42 V`, and after its final
+restart `12.50 V`, repeatedly from the isolated AEG BM2 at
+`9C:1D:58:12:74:6E` while its encrypted DualEye link stayed connected and
+continued notifying. The adapter now repeats its bounded live/history capture
+60 seconds after release. Two consecutive refresh cycles passed with six
+two-minute samples, live values of `13.00–13.01 V` followed by `12.52 V`, and a
+bounded `12.50–13.37 V` history range while display notifications continued.
+The current B.025 candidate publishes the BM2 value after start, every detected
+driving/off/charging transition and at least every five minutes. Its physical
+restart test read `12.14 V` and 46 two-minute history records. AWS State and
+bounded History read-back for `ml-pilot-025` contain that voltage and the
+`bm2_ble` source; MOT Lite uses the distinct `adapter_adc` source. State-Ingest,
+Vehicle API and Notifications are deployed and healthy. The general portal
+source label and 12-V chart are repository-ready and await static upload.
+The BM6 path is additionally physically qualified on B.025: live voltage,
+temperature and charge decode correctly, and the read-only 1,438-sample,
+30-minute-cadence history completes in oldest-to-newest order. The shared source
+is part of the canonical N16 production build and feeds the existing generic
+board-network snapshot; BM6 cloud-history backfill remains outside the accepted
+BM2 two-minute backfill contract.
+
+The cloud TPMS follow-up is deployed: a fresh red tyre value (`<=1.70 bar`) now
+produces at most one email per Zurich calendar day through the existing day-end
+scheduler. It is independent of the journey daily summary, does not send for the
+`>2.00 bar` amber range and does not invoke SMS. `ml-pilot-025` is opted into
+this email-only pilot; physical receipt after the first natural red observation
+remains the acceptance gate.
+REV48 now adds the first local device-management increment. The authenticated
+adapter WebUI can start a bounded BM2/BM6 search, persist or remove exactly one
+board-battery assignment, and ignores all non-assigned monitors during normal
+capture. The common NVS registry owns four separate tyre positions and accepts
+only the two physically decoded protocol families in the B.025 candidate.
+Universal and B.025 migration builds pass. The B.025 transition image is installed and its one-time
+assignment migration, `12.94–12.95 V` live capture, one-sample History and
+uninterrupted DualEye notification stream pass physically. The maintainer also
+accepted explicit WebUI unassignment, bounded rediscovery, reassignment, DualEye
+presentation throughout the workflow and persistence across adapter and display
+restarts. Display-side administration is deliberately deferred
+to a separate encrypted management characteristic and explicit service action.
+The user then enabled notifications and physically accepted the cloud alarm
+path: a qualified `ml-pilot-025` undervoltage event at `11.36 V` was dispatched
+once, AWS records email and SMS delivery evidence, and both messages arrived.
+All SMS readiness gates now pass for `ml-pilot-025` and `pioneer`.
+
+### Reconcile offline charging and driving
+
+**Active cross-layer sprint:** [OFFLINE-ACT-001 — Offline charging and driving
+reconciliation](../project/sprints/OFFLINE-ACT-001.md)
+
+**Objective:** Infer only provable activity boundaries after telemetry gaps,
+backfill measured offline charges from N16 firmware, keep incomplete offline
+drives fail-closed and use one paired distance/energy basis in every unit system.
+
+**Current status:** AWS and dashboard deployed; general portal inspection and
+the REV38 N16 update/smoke test pass, and the guarded `ml-pilot-026` repair has
+been applied and read back. Explicit metric/UK value acceptance and the physical
+offline charge/reconnect replay remain open.
+
+### Keep consumption-since-charge distance and energy paired
+
+**Active backend sprint:** [DRV-CHG-002 — Paired distance and energy since
+charging](../project/sprints/DRV-CHG-002.md)
+
+**Objective:** Accumulate distance from the same journey measurements as energy
+and refuse a consumption result when legacy or active evidence is incomplete.
+
+**Current status:** Backend deployed. New aggregates are paired, the Vehicle API
+fails closed for legacy mismatches, and the guarded migration updated five fully
+verified aggregates while leaving incomplete evidence untouched. The live
+`ml-pilot-026` API result is 18 km, 1.212 kWh and 6.73 kWh/100 km (about
+9.23 mi/kWh). Metric/UK hosted presentation acceptance remains open.
+
+### Enable controlled read-only vehicle sharing
+
+**Active backend work package:** [SHARE-001 — Controlled read-only vehicle sharing](../project/sprints/SHARE-001.md)
+
+**Objective:** Let an existing portal user see an additional vehicle as a
+read-only `VIEWER` while preserving exactly one `OWNER` and the existing default-
+deny REST/WebSocket boundary.
+
+**Current status:** Repository candidate. Explicit role enforcement, guarded and
+audited administrator grant/revoke, documentation and focused tests are complete.
+The first live grant and revoke lifecycle is complete and audited. On 2026-10-17
+the `xruser` assignment for `pioneer` was atomically changed to
+`REVOKED/VIEWER`, leaving its owner unchanged. Exact read-back confirms
+`xrpioneer2` is now the user's only active vehicle assignment. Deployment of the
+stricter role checks remains open.
+
+### Keep portal vehicle and screen state consistent
+
+**Active portal sprint:** [NAV-STATE-001 — Gemeinsamer
+Portalzustand](../project/sprints/NAV-STATE-001.md)
+
+**Objective:** Synchronize the selected authorized vehicle across Dashboard,
+Fahrt, MOT Lite and MOT Lite Fahrt and resume only the last of those four screens
+once in a new browser session.
+
+**Current status:** Repository candidate. The shared browser-local state is
+scoped by Cognito subject, URL navigation carries the vehicle explicitly and
+every page revalidates it against the current authorized list. Focused contracts
+and syntax pass; hosted multi-vehicle and new-session acceptance remain open.
+
+### Allow explicit personal dashboard ordering
+
+**Active portal sprint:** [DASH-LAYOUT-001 — Persönliche
+Dashboard-Anordnung](../project/sprints/DASH-LAYOUT-001.md)
+
+**Objective:** Reorder the existing blocks on the same four operational screens
+through an explicit edit mode, with independent desktop/mobile layouts and no
+resizing.
+
+**Current status:** Repository candidate. SortableJS is vendored locally and
+activated only while editing; existing semantic containers remain grouped,
+preferences are user/page/breakpoint scoped and reset/cancel plus keyboard
+ordering are included. Hosted desktop, smartphone and touch-scroll acceptance
+remain open.
+
+### Capture journey and vehicle recuperation peaks
+
+**Active firmware/backend/portal sprint:** [JNY-REGEN-PEAK-001 —
+Rekuperationsleistung pro Fahrt und Fahrzeug](../project/sprints/JNY-REGEN-PEAK-001.md)
+
+**Objective:** Add a charging-excluded maximum recuperation power to each
+journey from existing AWS power samples, prefer a later higher-resolution local
+firmware counter, and retain the vehicle maximum for later V1/V2 evidence without
+storing high-frequency power history.
+
+**Current status:** The N16 counter, state envelope, offline backfill,
+Notification journey/event state and Fahrt API/presentation are implemented.
+The three narrowly patched Lambdas are deployed code-only and healthy with
+immutable rollback versions; no CloudFormation resource, IAM, table or IoT-rule
+changed. The maintainer uploaded the portal assets and public read-back matches
+the reviewed files byte-for-byte. Focused tests, language syntax and N16 build
+pass. Existing firmware can now populate future AWS-observed peaks; firmware
+rollout is optional quality/offline improvement. Physical online/offline journey
+acceptance remains open. The hybrid source-labelled portal follow-up is hosted
+and verified byte-for-byte. Exact N16 REV38 is active in WebFlash; existing
+REV37 grants were not migrated and fail closed until separately renewed.
+
+### Add optional UK presentation units
+
+**Completed portal/backend sprint:** [UNIT-UK-001 — UK display units](../project/sprints/UNIT-UK-001.md)
+
+**Objective:** Let each user choose metric or UK presentation for each vehicle,
+defaulting safely to metric and retaining canonical metric firmware/backend data.
+
+**Current status:** The delivered implementation adds the Settings preference,
+shared distance/speed/reciprocal-efficiency conversion, dashboard/Fahrt/History
+presentation and journey/daily email rendering. Focused regressions and the
+rollback-protected code-only deployment of both affected Lambdas pass. MOTbeta
+Settings/dashboard/Fahrt acceptance passes, the shared candidate is approved for
+production and the first UK pilot preference is active. The sprint is complete.
+
+### Deliver an authorized AWS-to-private-MQTT pull bridge
+
+**Active work package:** [AWS-MQTT-001 — Authorized AWS snapshot to private MQTT bridge](../project/sprints/AWS-MQTT-001.md)
+
+**Objective:** Run a fetch service on the ioBroker node so the private broker
+needs no inbound Internet exposure and AWS stores no broker secret. Fetch only
+server-authorized Vehicle API snapshots, relay the unchanged state envelope and
+compose it with the existing local expander to preserve scalar object, History
+and flow contracts.
+
+**Current status:** The first repository slice implements bounded Cognito token
+renewal, API/local vehicle authorization intersection, default-off location,
+persisted ordering, QoS-1 retained publication, revocation tombstones, TLS broker
+authentication and bounded retry. Focused tests pass. No productive service or
+credential was created. Secure initial token enrollment plus physical broker,
+ioBroker, revocation, reconnect, stale-data and 24-hour cost acceptance remain
+open and will be run later by the maintainer.
+
+The downstream local envelope expander is now physically accepted independently
+with REV36/Pioneer and ioBroker `mqtt.2`: verified TLS, allowlist, enabled
+systemd startup, duplicate suppression and continuing expansion into 31 scalar
+objects pass. ioBroker server mode must forward `ack=true` states to continuously
+connected subscribers. Its conversion of empty retained payloads into persistent
+`NaN` means automatic revocation/omission tombstones remain an open compatibility
+gate; use a standards-compliant broker where guaranteed cleanup is required.
+
+### Bundle periodic C6 telemetry and adapt its cadence
+
+**Active firmware/backend sprint:** [TEL-ENV-001 — bundled telemetry state and
+adaptive transmission](../project/sprints/TEL-ENV-001.md)
+
+**Objective:** Replace C6 scalar bursts on AWS and secure local MQTT with one
+bounded versioned state envelope per transport, use independent base intervals
+and a shared adaptive cadence, while AWS automatically accepts both new and
+legacy firmware and preserves the existing portal/API/live/notification
+contracts.
+
+**Current status:** REV35 is being qualified. Firmware and both AWS ingestion
+paths are implemented. The
+backend was deployed narrowly and accepted on 2026-09-26: valid/invalid Envelope,
+productive IoT Rule processing, unchanged scalar ingestion, canonical State
+normalization and clean logs pass. Versioned encrypted rollback artifacts exist.
+Real AWS coexistence was also confirmed with Pioneer on envelope firmware and a
+legacy adapter. Firmware remains unreleased; physical adaptive-cadence and local
+Envelope/reconnect/migration acceptance, the separate ioBroker unpacker and
+byte-counter comparison remain open.
+
+### Port envelope and scheduler to WiCAN Lite
+
+**Active firmware/backend sprint:** [MOT-LITE-WICAN-001 — REV13 envelope and
+adaptive cadence](../project/sprints/MOT-LITE-WICAN-001.md)
+
+**Current status:** WiCAN AWS envelope, power-based cadence and ABRP scheduler
+integration are implemented and build-qualified. The 12-V envelope allowlist is
+deployed code-only with encrypted/versioned rollback artifacts. An isolated
+State/Notification smoke test passed and its rows were deleted. Physical REV13
+testing and ABRP/AWS reconnect-volume measurement remain open.
+
+### Add MOT Lite 12-V board-network monitoring
+
+**Active cross-layer sprint:** [MOT-LITE-12V-001 — 12-V-Bordnetzspannung und
+Unterspannungswarnung](../project/sprints/MOT-LITE-12V-001.md)
+
+**Objective:** Qualify the original WiCAN GPIO4 vehicle-supply ADC, publish a
+decoder-independent voltage and sustained undervoltage state, show it under
+Fahrzeug-Informationen, add the present value to the daily report and deliver
+optional event-driven email/SMS warnings without polling.
+
+**Current status:** REV12 is a repository candidate. Firmware, local diagnostics,
+both retained topics, backward-compatible Settings presentation, daily-report
+context and the event-driven email/SMS path are implemented. WiCAN builds at
+73.6% application flash and 13.0% static RAM; 135 Notification and 71 focused
+portal/firmware tests pass. Change Set `mot-lite-12v-001-20260925` deployed both
+Lambdas and the Notification IoT Rule in place without deletion or replacement;
+the stack and Lambda read-backs are healthy, and the dashboard is hosted.
+External-meter calibration, firmware installation, physical threshold/transient
+validation and controlled email/SMS acceptance remain open. Temperature is not
+part of the WiCAN contract.
+
+### Accept the bounded MOT Lite dashboard
+
+**Completed portal sprint:** [DASH-LITE-001 — MOT Lite Dashboard](../project/sprints/DASH-LITE-001.md)
+
+The repository candidate adds an authenticated, responsive four-language page
+under `build/dashboard/current/lite/` and links it from the main dashboard. It
+shows only values published by WiCAN REV11 plus adapter reachability and
+configuration. Repository contracts pass; the desktop detail layout and the
+separate Screen-Wake-Lock-enabled smartphone Fahrt view are accepted. The 12-V
+board-network field remains isolated in MOT-LITE-12V-001.
+
+### Complete MOT Lite REV11 acceptance
+
+**Active firmware sprint:** [MOT-LITE-WICAN-001 — MOT Lite for WiCAN](../project/sprints/MOT-LITE-WICAN-001.md)
+
+The independent `firmware/wican-lite` ESP32-C3 image is repository- and
+field-qualified through REV10. V1 vehicle SOC, power, plugged, charging, AWS and
+ABRP v2 are physically accepted. Build and OTA-install REV11, then confirm its
+expanded decoder topics plus retained DeviceId, Board, Firmware, CAN1, disabled
+CAN2 and IP fields in the MOT Lite and adapter-information cards.
+OTA rollback and physical V2 vehicle acceptance remain separate open gates.
+
+### Preserve anonymous multi-month usage distributions
+
+**Active backend sprint:** [FLEET-STAT-001 — dauerhafte anonymisierte
+Nutzungsstatistik](../project/sprints/FLEET-STAT-001.md)
+
+**Objective:** Keep active vehicle-day counts, bounded distance/consumption
+quartiles and energy/altitude coverage after individual journey events expire,
+without retaining durable vehicle, journey, route or raw telemetry records.
+
+**Current status:** Repository candidate. The existing idempotent monthly fleet
+aggregate now carries fixed journey histograms and evidence coverage. A new
+encrypted 93-day TTL table holds only hashed Zurich vehicle-day totals until
+month close, when the finalizer writes anonymous day histograms and bounded
+P25/median/P75 bin-edge estimates. Deployment, historical backfill policy and
+the first natural monthly-close validation remain open.
+
+### Recover completed journeys after Internet outages
+
+**Active firmware/backend sprint:** [JNY-OFFLINE-001 — Offline-Fahrtenjournal
+und nachträgliche Verarbeitung](../project/sprints/JNY-OFFLINE-001.md)
+
+**Objective:** Preserve compact completed C6 journeys locally during Internet
+gaps and process them exactly once after reconnect for journey email, daily
+correction, since-charge totals, the journey view and efficiency statistics.
+
+**Current status:** Implementation is under way in repository candidate REV33.
+The existing local cache flag controls the unchanged History journal and the new
+internally separate journey journal. Firmware rollout selects participating
+adapters; AWS uses separate versioned topics/schemas and a global default-off
+kill switch without a vehicle allowlist. N16 builds and focused backend,
+  isolation and contract tests pass. The backward-compatible Notification code
+  is staged in AWS with the global switch explicitly `false`; the stack and
+  Lambda are healthy and a send-free smoke test passes. Topic/IAM activation and
+  physical outage/restart field acceptance remain open.
+
+### Add an authorized read-only USB diagnosis
+
+**Completed portal/backend sprint:** [USB-DIAG-001 — Freigegebene lokale
+Adapterdiagnose](../project/sprints/USB-DIAG-001.md)
+
+**Objective:** Give support a bounded local view of adapter profile, WiFi, AWS
+and offline-cache status without exposing credentials or changing configuration.
+
+**Current status:** Repository implementation, focused validation and the
+reviewed no-replacement AWS deployment are complete. Change Set
+`usb-diag-001-20260917` added only the five JWT routes and updated the existing
+Lambda/integration; stack and authorization smoke checks pass. Hosted physical
+grant/read/copy acceptance initially passed with two users on 2026-09-17. A later
+macOS Chrome/Edge retest reproduced a CH343/C6 reset caused by the portal's
+post-open DTR/RTS request. The correction leaves both signals untouched, matching
+a stable independent Web Serial terminal. Physical retesting passed with a stable
+adapter and the requested filtered support data; the sprint is complete again.
+
+### Keep the journey screen awake
+
+**Active portal sprint:** [DRV-WAKE-001 — Bildschirm im Fahrt-Screen aktiv
+halten](../project/sprints/DRV-WAKE-001.md)
+
+**Objective:** Prevent supported mobile browsers from dimming or locking while
+the visible journey screen is being used.
+
+**Current status:** Repository implementation is complete. The journey-only
+control requests Screen Wake Lock, supports explicit release/retry, reacquires
+after returning to the visible tab and degrades safely when unavailable. All 18
+focused portal tests pass. Hosted iPhone Safari behavior, including release on a
+tab change, is accepted; Android acceptance remains open. The access-state chip
+uses the selected vehicle ID to distinguish vehicle locking from screen locking.
 
 ### Publish GNSS altitude and derive journey elevation
 
 **Completed firmware sprint:** [GPS-ALT-001 — GNSS altitude telemetry](../project/sprints/GPS-ALT-001.md)
 
-**Active backend/portal sprint:** [JNY-ALT-001 — Höhenmeter in Fahrten und
+**Completed backend/portal sprint:** [JNY-ALT-001 — Höhenmeter in Fahrten und
 Zusammenfassungen](../project/sprints/JNY-ALT-001.md)
 
 **Objective:** Publish raw `location/altitude_m` for C6/local integrations and
@@ -25,13 +672,38 @@ the compact journey screen.
 
 **Current status:** GPS-ALT-001 is complete: C6 N16, XIAO and both maintained
 LilyGO AWS builds pass, and physical C6 publication of plausible altitude through
-AWS and secure local MQTT is accepted. The Notification and Vehicle API suites
-plus dashboard syntax checks pass. WROOM is excluded because its existing 4 MB
-AWS image is already over the OTA slot. The exact NotificationRule-only Change
-Set and both Lambda code updates are deployed and healthy; the post-deployment
-concurrency correction passed a clean live-log window, send-free probe and API
-authorization check. Hosted portal upload and filtered road ascent/descent
-plausibility validation remain open for JNY-ALT-001.
+AWS and secure local MQTT is accepted. A second indoor observation showed that
+REV21 could still accept five-satellite multipath. REV22 then proved too strict
+on a road test despite confirmed vehicle motion and a strong later fix. REV23
+restored moving altitude, but REV24 still accepted a severe drop before the
+vehicle reached zero speed in the garage. REV25 adds a six-satellite minimum and
+a stateful horizontal-distance/grade plausibility filter without publishing a
+validity flag. Its first field test exposed an unconditional initial-anchor path;
+REV26 now requires two plausible moving points before the first publication. Its
+short-drive and subsequent stationary-garage test passed on 2026-09-16, closing
+firmware field acceptance. The
+Notification and Vehicle API suites plus dashboard syntax checks pass. WROOM is
+excluded because its existing 4 MB AWS image is already over the OTA slot. The
+exact NotificationRule-only Change Set and both Lambda code updates are deployed
+and healthy; the post-deployment concurrency correction passed a clean live-log
+window, send-free probe and API authorization check. The hosted portal
+presentation is accepted, including the high-contrast live altitude label in the
+journey power card. JNY-ALT-001 is complete.
+
+### Suppress repetitive high-SOC top-up emails
+
+**Active backend sprint:** [CHG-MAIL-001 — Ruhige Ladezusammenfassung bei oberen
+Nachladungen](../project/sprints/CHG-MAIL-001.md)
+
+**Objective:** Keep plugged-in standby/BMS top-ups near full charge from sending
+charging-summary emails every few hours without losing their accounting data.
+
+**Current status:** Repository implementation is complete. The individual email
+is suppressed for starts at 98 percent or higher, or starts above 96 percent
+with a gain below 2 SOC points. Events, daily summaries and dashboard charge
+balance remain unchanged. All 127 Notification tests pass. The isolated
+Notification-Lambda update is deployed and healthy; natural field acceptance
+remains open.
 
 ### Fill the Vehicle trip values since the last charge
 
@@ -156,6 +828,24 @@ segment. The reviewed broad Change Set was rejected; an isolated code-only updat
 of the two existing Lambdas is deployed and healthy without resource replacement.
 Hosted preference persistence and productive account updates passed technical
 acceptance. Native-language copy review is a non-blocking editorial follow-up.
+
+### Isolate notification email confirmation by account
+
+**Completed backend sprint:** [NTF-EMAIL-002 — Account-isolierte
+E-Mail-Bestätigung](../project/sprints/NTF-EMAIL-002.md)
+
+**Objective:** Confirm an independently selected notification address once per
+portal account, reuse it for additional vehicles of that account, require a new
+confirmation for a different address and never infer confirmation from another
+account using the same endpoint.
+
+**Current status:** Complete. An account/email GSI,
+account-isolated SNS topics for new confirmations, same-account subscription
+reuse and per-preference topic delivery retain legacy central subscriptions.
+All 137 Notification tests pass. The isolated AWS deployment is healthy and the
+controlled repair of `mot-lite-c429d6` reused the already confirmed address from
+the same account without modifying its existing notification switches. Encrypted
+pre-deployment Lambda and IAM backups provide the rollback path.
 
 ### Add a dedicated current-journey live view
 
@@ -343,6 +1033,27 @@ controlled `xruser` grant/access/start/result/revoke smoke test succeeded and le
 the temporary grant revoked. Productive acceptance passed on 2026-09-07 with a
 real password change, accepted GUI and successful administrator grant revocation;
 the password-recovery extension is complete.
+
+### Add controlled portal installation for MOT Display
+
+**Completed portal/firmware sprint:** [DISPLAY-WEBFLASH-001 — Portal installation
+for MOT Display](../project/sprints/DISPLAY-WEBFLASH-001.md)
+
+**Objective:** Let an authenticated pilot install approved MOT Display firmware
+on a self-purchased Waveshare ESP32-C6-LCD-1.28-B over USB from Chrome or Edge,
+without PlatformIO or a locally selected binary.
+
+**Current status:** Complete. The controlled factory-install and marker-gated
+application-update paths are deployed and physically accepted on the supported
+Waveshare ESP32-C6-LCD-1.28-B. Both active catalog paths serve the reviewed
+`MOT-DISPLAY-1.2.0-RC6` build through private immutable artifacts and exact
+target-bound grants. First installation writes the complete reviewed layout at
+`0x0`; later updates write only at `0x10000` after the browser verifies the MOT
+layout marker and partition-table hash. The adapter WebFlash contracts remain
+unchanged. Later display releases retain the release-1 compatibility baseline:
+new records and screens are additive, older display firmware ignores or rejects
+unsupported extensions, and incompatible fixed-record changes require a reviewed
+paired rollout.
 
 ### Reject OTA images built for incompatible adapter hardware
 
@@ -559,6 +1270,22 @@ desktop and smartphone. The live Vehicle API runs at 256 MB/25 seconds, a direct
 authorized 30-day request passed with 51 points, and the reviewed CloudFormation
 reconciliation reached `UPDATE_COMPLETE`. The sprint is closed.
 
+### Add synchronized History hover tooltips
+
+**Completed portal sprint:** [HIS-HOVER-001 — Gekoppelte History-Tooltips](../project/sprints/HIS-HOVER-001.md)
+
+**Objective:** Expose exact chart values on mouse-operated dashboards while
+keeping all History diagrams aligned to one selected timestamp and leaving
+touch-only devices unchanged.
+
+**Current status:** The portal synchronizes SoC, speed, net-power and combined
+charging/cable guide lines and tooltips from any hovered diagram. Numeric values
+use the nearest real point, binary states remain explicit `Ein/Aus`, and
+synthetic gap-closing points are excluded. JavaScript syntax and 44 focused and
+existing dashboard contracts pass. The maintainer uploaded the assets to the
+production dashboard and accepted the desktop behavior on 2026-09-21. The
+sprint is closed; no backend, AWS or firmware change was required.
+
 ### Complete Cognito SES sender rollout
 
 **Active work package:** [SES-001 — Cognito Domain Email Delivery](../project/sprints/SES-001.md)
@@ -762,7 +1489,7 @@ is required by fleet growth.
 
 ### Restore secure local MQTT and Smart-Home integration
 
-**Prepared work package:** [MQTT-001 — Secure Local MQTT Integration](../project/sprints/MQTT-001.md)
+**Completed private-pilot work package:** [MQTT-001 — Secure Local MQTT Integration](../project/sprints/MQTT-001.md)
 
 Restore local MQTT as an optional transport only with verified TLS and dedicated
 broker authentication. Plaintext MQTT, anonymous access, trust bypass and reuse
@@ -783,8 +1510,16 @@ C6 completion gate. The first C6 repository slice now implements default-off
 TLS-only MQTT, dedicated username/password or mTLS authentication, separate
 credential storage, canonical retained telemetry and local owner-controlled
 location consent. All 60 focused C6 tests and both maintained C6 builds pass; the
-XIAO compatibility image remains below its 85% gate. Broker/ioBroker, physical
-security-negative and soak acceptance remain open.
+XIAO compatibility image remains below its 85% gate. The first real
+username/password connection through verified TLS to an ioBroker broker and
+receipt of vehicle telemetry passed on 2026-09-15. Adapter restart, broker
+stop/start, online/retained/freshness inspection, wrong-credential/trust negative
+checks and automatic reconnect subsequently passed. Full topic/location consumer
+acceptance for the private ioBroker/MySQL/Grafana workflow was accepted on
+2026-09-16, closing the bounded sprint scope. Exact namespace denial, mTLS,
+location-consent cleanup, certificate/OTA recovery, extended outage isolation,
+Home Assistant mapping and soak acceptance remain deferred follow-up gates. The
+LilyGO/mobile extension remains parked.
 
 ### Execute the bounded LilyGO mobile dual-CAN pilot
 
@@ -821,6 +1556,9 @@ against the exact commit and environment.
 
 ## Completed reference
 
+- [DASH-SCROLL-001](../project/sprints/DASH-SCROLL-001.md) keeps the desktop
+  sidebar fully reachable in short Safari viewports through an independent
+  scroll region; hosted desktop and smartphone acceptance passed on 2026-09-28.
 - [NTF-FIX-001](../project/sprints/NTF-FIX-001.md) reconciled the stored
   notification email-confirmation state with SNS and passed hosted portal
   acceptance on 2026-08-20.
@@ -843,6 +1581,10 @@ against the exact commit and environment.
 - [WEB-001](../project/sprints/WEB-001.md) delivered the repository-owned public
   landing page; the maintainer deployed and validated it on desktop and smartphone
   on 2026-08-05.
+- [WEB-002](../project/sprints/WEB-002.md) refreshed that public landing page and
+  poster for the MOT Platform/MOT Lite product family, secure local MQTT and the
+  local journey journal; manual deployment and desktop/smartphone acceptance
+  completed on 2026-09-24.
 - [`v1.0.0-rc.1`](../project/sprints/V1.0.0-RC.1.md) completed the repository and
   documentation consolidation and was published on 2026-08-04.
 - REL-001 is complete and forms the validated predecessor baseline for

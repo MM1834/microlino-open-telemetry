@@ -149,6 +149,24 @@ def load_handler():
     module.FIRMWARE_SECONDARY_VERSION = ""
     module.FIRMWARE_SECONDARY_SHA256 = ""
     module.FIRMWARE_SECONDARY_SIZE = 0
+    module.FIRMWARE_TERTIARY_ARTIFACT_KEY = ""
+    module.FIRMWARE_TERTIARY_TARGET = ""
+    module.FIRMWARE_TERTIARY_FLASH_SIZE_BYTES = 0
+    module.FIRMWARE_TERTIARY_VERSION = ""
+    module.FIRMWARE_TERTIARY_SHA256 = ""
+    module.FIRMWARE_TERTIARY_SIZE = 0
+    module.FIRMWARE_QUATERNARY_ARTIFACT_KEY = ""
+    module.FIRMWARE_QUATERNARY_TARGET = ""
+    module.FIRMWARE_QUATERNARY_FLASH_SIZE_BYTES = 0
+    module.FIRMWARE_QUATERNARY_VERSION = ""
+    module.FIRMWARE_QUATERNARY_SHA256 = ""
+    module.FIRMWARE_QUATERNARY_SIZE = 0
+    module.FIRMWARE_QUINARY_ARTIFACT_KEY = ""
+    module.FIRMWARE_QUINARY_TARGET = ""
+    module.FIRMWARE_QUINARY_FLASH_SIZE_BYTES = 0
+    module.FIRMWARE_QUINARY_VERSION = ""
+    module.FIRMWARE_QUINARY_SHA256 = ""
+    module.FIRMWARE_QUINARY_SIZE = 0
     module.FIRMWARE_URL_TTL_SECONDS = 300
     module.COGNITO_USER_POOL_ID = "pool"
     module.cognito_client = CognitoClient({"pilot@example.com": "pilot-sub"})
@@ -302,6 +320,25 @@ class ClaimHandlerTests(unittest.TestCase):
         self.assertEqual({"S": "nanoesp32c6-n16"}, stored["target"])
         self.assertEqual({"S": "a" * 64}, stored["sha256"])
 
+        default_grant = self.module.handler(event(
+            "POST /api/firmware/grants",
+            {"username": "pilot@example.com", "target": "nanoesp32c6-n16"},
+            subject="admin-sub", groups=["mot-beta-admins"],
+        ), None)
+        self.assertEqual(200, default_grant["statusCode"])
+        stored_default = self.client.transactions[-1][0]["Put"]["Item"]
+        self.assertEqual(
+            240 * 3600,
+            int(stored_default["expiresAt"]["N"]) - int(stored_default["grantedAt"]["N"]),
+        )
+
+        too_long = self.module.handler(event(
+            "POST /api/firmware/grants",
+            {"username": "pilot@example.com", "expiresInHours": 241},
+            subject="admin-sub", groups=["mot-beta-admins"],
+        ), None)
+        self.assertEqual(400, too_long["statusCode"])
+
     def test_active_grant_list_is_admin_only_and_filters_expired_or_stale_records(self):
         now = 2_000_000_000
         self.module.time.time = lambda: now
@@ -383,6 +420,95 @@ class ClaimHandlerTests(unittest.TestCase):
         self.assertEqual("nanoesp32c6-n16", json.loads(n16["body"])["release"]["target"])
         self.assertEqual("xiao-esp32c6", json.loads(xiao["body"])["release"]["target"])
         self.assertNotIn("artifactKey", json.loads(xiao["body"])["release"])
+
+    def test_display_factory_release_is_independent_and_can_be_selected_explicitly(self):
+        self.module.FIRMWARE_TERTIARY_ARTIFACT_KEY = "releases/display/factory.bin"
+        self.module.FIRMWARE_TERTIARY_TARGET = "waveshare-esp32-c6-lcd-128-b"
+        self.module.FIRMWARE_TERTIARY_FLASH_SIZE_BYTES = 16 * 1024 * 1024
+        self.module.FIRMWARE_TERTIARY_VERSION = "MOT-DISPLAY-0.2"
+        self.module.FIRMWARE_TERTIARY_SHA256 = "c" * 64
+        self.module.FIRMWARE_TERTIARY_SIZE = 900000
+        expires = int(self.module.time.time()) + 100
+        self.module.dynamodb = Resource({"firmware-grants": {
+            ("user-a", "nanoesp32c6-n16"): {
+                "status": "ACTIVE", "expiresAt": expires,
+                "version": self.module.FIRMWARE_VERSION,
+                "sha256": self.module.FIRMWARE_SHA256,
+            },
+            ("user-a", "waveshare-esp32-c6-lcd-128-b"): {
+                "status": "ACTIVE", "expiresAt": expires,
+                "version": self.module.FIRMWARE_TERTIARY_VERSION,
+                "sha256": self.module.FIRMWARE_TERTIARY_SHA256,
+            },
+        }})
+        request = event("GET /api/firmware/access", {})
+        request["queryStringParameters"] = {"target": "waveshare-esp32-c6-lcd-128-b"}
+        result = self.module.handler(request, None)
+        release = json.loads(result["body"])["release"]
+        self.assertEqual("factory-install", release["installMode"])
+        self.assertEqual(0, release["offset"])
+        self.assertIn("Waveshare", release["boardModel"])
+
+        download = self.module.handler(event(
+            "POST /api/firmware/download",
+            {"target": "waveshare-esp32-c6-lcd-128-b"},
+        ), None)
+        self.assertEqual(200, download["statusCode"])
+        self.assertEqual(
+            "waveshare-esp32-c6-lcd-128-b",
+            json.loads(download["body"])["release"]["target"],
+        )
+
+    def test_display_update_release_is_separate_and_marker_gated(self):
+        self.module.FIRMWARE_QUATERNARY_ARTIFACT_KEY = "releases/display-update/pre3.bin"
+        self.module.FIRMWARE_QUATERNARY_TARGET = "waveshare-esp32-c6-lcd-128-b-update"
+        self.module.FIRMWARE_QUATERNARY_FLASH_SIZE_BYTES = 16 * 1024 * 1024
+        self.module.FIRMWARE_QUATERNARY_VERSION = "MOT-DISPLAY-0.2-PRE3"
+        self.module.FIRMWARE_QUATERNARY_SHA256 = "d" * 64
+        self.module.FIRMWARE_QUATERNARY_SIZE = 500000
+        expires = int(self.module.time.time()) + 100
+        target = self.module.FIRMWARE_QUATERNARY_TARGET
+        self.module.dynamodb = Resource({"firmware-grants": {
+            ("user-a", target): {
+                "status": "ACTIVE", "expiresAt": expires,
+                "version": self.module.FIRMWARE_QUATERNARY_VERSION,
+                "sha256": self.module.FIRMWARE_QUATERNARY_SHA256,
+            },
+        }})
+        request = event("GET /api/firmware/access", {})
+        request["queryStringParameters"] = {"target": target}
+        release = json.loads(self.module.handler(request, None)["body"])["release"]
+        self.assertEqual("application-update", release["installMode"])
+        self.assertEqual(0x10000, release["offset"])
+        self.assertEqual(0x8C00, release["requiredLayoutMarker"]["offset"])
+        self.assertEqual(
+            self.module.DISPLAY_PARTITION_TABLE_SHA256,
+            release["requiredLayoutMarker"]["partitionTableSha256"],
+        )
+
+    def test_touch_185_factory_release_is_exact_s3_target(self):
+        self.module.FIRMWARE_QUINARY_ARTIFACT_KEY = "releases/display-185/pre18.bin"
+        self.module.FIRMWARE_QUINARY_TARGET = "waveshare-esp32-s3-touch-lcd-185c-v2"
+        self.module.FIRMWARE_QUINARY_FLASH_SIZE_BYTES = 16 * 1024 * 1024
+        self.module.FIRMWARE_QUINARY_VERSION = "MOT-DISPLAY-1.85-0.4.1-PRE18"
+        self.module.FIRMWARE_QUINARY_SHA256 = "e" * 64
+        self.module.FIRMWARE_QUINARY_SIZE = 1600000
+        expires = int(self.module.time.time()) + 100
+        target = self.module.FIRMWARE_QUINARY_TARGET
+        self.module.dynamodb = Resource({"firmware-grants": {
+            ("user-a", target): {
+                "status": "ACTIVE", "expiresAt": expires,
+                "version": self.module.FIRMWARE_QUINARY_VERSION,
+                "sha256": self.module.FIRMWARE_QUINARY_SHA256,
+            },
+        }})
+        request = event("GET /api/firmware/access", {})
+        request["queryStringParameters"] = {"target": target}
+        release = json.loads(self.module.handler(request, None)["body"])["release"]
+        self.assertEqual("ESP32-S3", release["chipFamily"])
+        self.assertEqual("factory-install", release["installMode"])
+        self.assertEqual(0, release["offset"])
+        self.assertIn("1.85C V2", release["boardModel"])
 
     def test_firmware_download_requires_grant_and_returns_only_short_lived_url(self):
         self.module.dynamodb = Resource({})

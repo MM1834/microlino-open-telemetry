@@ -1,7 +1,13 @@
 # Account login
 
-> **Status:** Historical placeholder; portal login is implemented, controlled beta onboarding is planned.
+> **Status:** Current controlled-beta login and recovery boundary.
 
-The project now has the Cognito login endpoint required for browser authentication. The dashboard login screen and the complete redirect flow are implemented in a later increment.
+The portal uses Amazon Cognito for browser authentication. Public
+self-registration is disabled; an administrator creates and invites beta
+accounts.
 
-When login is enabled, users will sign in with their verified email address and password. Public self-registration remains disabled; an administrator creates or invites accounts.
+Users sign in with their email address and password. Cognito stores the email
+login alias and `email_verified` as separate attributes. The invitation-based
+administrator path must set both, otherwise login can work while password
+recovery fails. A later email-address change still requires normal Cognito
+verification before it becomes the recovery channel.

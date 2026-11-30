@@ -1,0 +1,133 @@
+--- Terminal on /dev/cu.usbmodem5C833995601 | 115200 8-N-1
+--- Available filters and text transformations: debug, default, direct, esp32_exception_decoder, hexlify, log2file, nocontrol, printable, send_on_enter, time
+--- More details at https://bit.ly/pio-monitor-filters
+--- Quit: Ctrl+C | Menu: Ctrl+T | Help: Ctrl+T followed by Ctrl+H
+ESP-ROM:esp32c6-20220919
+Build:Sep 19 2022
+rst:0x1 (POWERON),boot:0x2f (SPI_FAST_FLASH_BOOT)
+SPIWP:0xee
+mode:DIO, clock div:2
+load:0x40875730,len:0x1278
+load:0x4086b910,len:0xdd0
+load:0x4086e610,len:0x3154
+entry 0x4086b910
+
+MOT ESP32-C6 dual-CAN qualification firmware
+Board: nanoESP32-C6-N16
+Chip: ESP32-C6 rev 2, 160 MHz
+Flash: 16777216 bytes
+CAN1: RX GPIO0 / TX GPIO1
+CAN2: RX GPIO2 / TX GPIO3
+GPS:  RX GPIO20 / TX GPIO21 @ 9600 baud
+[  1021][E][Preferences.cpp:506] getString(): nvs_get_str len fail: mqttHost NOT_FOUND
+[  1037][E][Preferences.cpp:506] getString(): nvs_get_str len fail: mqttVehicle NOT_FOUND
+[  1045][E][Preferences.cpp:506] getString(): nvs_get_str len fail: mqttPrefix NOT_FOUND
+[  1053][E][Preferences.cpp:506] getString(): nvs_get_str len fail: mqttUser NOT_FOUND
+CAN configuration: CAN1=Standard-CAN V1 - Pioneer / Gen1 Mid-Range, CAN2=Microlino Display CAN
+Journey energy: N16 RAM counter enabled
+CAN1 started: controller=0 RX=0 TX=1 profile=Standard-CAN V1 - Pioneer / Gen1 Mid-Range
+CAN2 started: controller=1 RX=2 TX=3 profile=Microlino Display CAN
+MotGps: UART1 RX=20 TX=21 baud=9600
+ESP32-C6 GPS: optional receiver configured
+WiFi: trying home profile (SSID length=7), reason=preferred retry
+Local authenticated WebUI started
+AWS IoT certificate SHA-256: bda23ed03591d72f17450c9664312d25ae68d09a197c7e0bf80b5cfae15d0ef8
+AWS IoT: configured thing=mot-ml-841eda vehicle=ml-pilot-027
+ABRP: disabled
+Drive capture reset and recording
+LOCK discovery is available only in the dedicated diagnostic build
+Console: support status | profiles | profile <1|2> <display|v1|v2|disabled> | wifi status | wifi/wifi2 set <ssid>|<password> | wifi/wifi2 clear | setup status | admin recover | aws status | aws enable | aws disable | mqtt status | mqtt enable | mqtt disable | cache status | cache enable | cache disable | cache purge | abrp status | abrp send | abrp enable | abrp disable | abrp clear
+WiFi: home connected ip=192.168.11.188 rssi=-71 dBm
+CAN1 frames=0 errors=0 | CAN2 frames=0 errors=0 | GPS=GPS_DETECTED
+GPS UART: seen=yes chars=1061 detected=yes fix=no message=GNSS module detected, waiting for fix
+WiFi=connected profile=home ip=192.168.11.188 rssi=-71 dBm reason=home connected | AWS=disconnected credentials=yes publishes=0 attempts=0 failures=0 totalFailures=0 lastConnectMs=0 retryMs=10000 tlsCode=0 tls=none message=AWS IoT waiting for network | Local MQTT={"enabled":false,"connected":false,"credentialsReady":false,"authentication":"username-password","locationEnabled":false,"locationCleanupPending":false,"mqttState":-1,"connectAttempts":0,"publishCount":0,"retryMs":5000,"tlsError":"","message":"disabled; credentials retained"}
+CAN1 frames=0 errors=0 | CAN2 frames=0 errors=0 | GPS=GPS_DETECTED
+GPS UART: seen=yes chars=2441 detected=yes fix=no message=GNSS module detected, waiting for fix
+WiFi=connected profile=home ip=192.168.11.188 rssi=-68 dBm reason=home connected | AWS=disconnected credentials=yes publishes=0 attempts=0 failures=0 totalFailures=0 lastConnectMs=0 retryMs=10000 tlsCode=0 tls=none message=AWS IoT waiting for network | Local MQTT={"enabled":false,"connected":false,"credentialsReady":false,"authentication":"username-password","locationEnabled":false,"locationCleanupPending":false,"mqttState":-1,"connectAttempts":0,"publishCount":0,"retryMs":5000,"tlsError":"","message":"disabled; credentials retained"}
+AWS IoT: connecting endpoint=a32x3tekpwot1t-ats.iot.eu-north-1.amazonaws.com port=8883 clientId=mot-ml-841eda freeHeap=267692
+AWS IoT: connected freeHeap=224356 will=mot/ml-pilot-027/status/online
+CAN1 frames=0 errors=0 | CAN2 frames=0 errors=0 | GPS=GPS_DETECTED
+GPS UART: seen=yes chars=3688 detected=yes fix=no message=GNSS module detected, waiting for fix
+WiFi=connected profile=home ip=192.168.11.188 rssi=-69 dBm reason=home connected | AWS=connected credentials=yes publishes=15 attempts=1 failures=0 totalFailures=0 lastConnectMs=1700 retryMs=10000 tlsCode=0 tls=none message=AWS IoT connected | Local MQTT={"enabled":false,"connected":false,"credentialsReady":false,"authentication":"username-password","locationEnabled":false,"locationCleanupPending":false,"mqttState":-1,"connectAttempts":0,"publishCount":0,"retryMs":5000,"tlsError":"","message":"disabled; credentials retained"}
+CAN1 frames=0 errors=0 | CAN2 frames=0 errors=0 | GPS=GPS_DETECTED
+GPS UART: seen=yes chars=5068 detected=yes fix=no message=GNSS module detected, waiting for fix
+WiFi=connected profile=home ip=192.168.11.188 rssi=-68 dBm reason=home connected | AWS=connected credentials=yes publishes=16 attempts=1 failures=0 totalFailures=0 lastConnectMs=1700 retryMs=10000 tlsCode=0 tls=none message=AWS IoT connected | Local MQTT={"enabled":false,"connected":false,"credentialsReady":false,"authentication":"username-password","locationEnabled":false,"locationCleanupPending":false,"mqttState":-1,"connectAttempts":0,"publishCount":0,"retryMs":5000,"tlsError":"","message":"disabled; credentials retained"}
+CAN1 frames=0 errors=0 | CAN2 frames=0 errors=0 | GPS=GPS_DETECTED
+GPS UART: seen=yes chars=6448 detected=yes fix=no message=GNSS module detected, waiting for fix
+WiFi=connected profile=home ip=192.168.11.188 rssi=-68 dBm reason=home connected | AWS=connected credentials=yes publishes=17 attempts=1 failures=0 totalFailures=0 lastConnectMs=1700 retryMs=10000 tlsCode=0 tls=none message=AWS IoT connected | Local MQTT={"enabled":false,"connected":false,"credentialsReady":false,"authentication":"username-password","locationEnabled":false,"locationCleanupPending":false,"mqttState":-1,"connectAttempts":0,"publishCount":0,"retryMs":5000,"tlsError":"","message":"disabled; credentials retained"}
+CAN1 frames=0 errors=0 | CAN2 frames=0 errors=0 | GPS=GPS_DETECTED
+GPS UART: seen=yes chars=7828 detected=yes fix=no message=GNSS module detected, waiting for fix
+WiFi=connected profile=home ip=192.168.11.188 rssi=-68 dBm reason=home connected | AWS=connected credentials=yes publishes=18 attempts=1 failures=0 totalFailures=0 lastConnectMs=1700 retryMs=10000 tlsCode=0 tls=none message=AWS IoT connected | Local MQTT={"enabled":false,"connected":false,"credentialsReady":false,"authentication":"username-password","locationEnabled":false,"locationCleanupPending":false,"mqttState":-1,"connectAttempts":0,"publishCount":0,"retryMs":5000,"tlsError":"","message":"disabled; credentials retained"}
+CAN1 frames=0 errors=0 | CAN2 frames=0 errors=0 | GPS=GPS_DETECTED
+GPS UART: seen=yes chars=9208 detected=yes fix=no message=GNSS module detected, waiting for fix
+WiFi=connected profile=home ip=192.168.11.188 rssi=-70 dBm reason=home connected | AWS=connected credentials=yes publishes=19 attempts=1 failures=0 totalFailures=0 lastConnectMs=1700 retryMs=10000 tlsCode=0 tls=none message=AWS IoT connected | Local MQTT={"enabled":false,"connected":false,"credentialsReady":false,"authentication":"username-password","locationEnabled":false,"locationCleanupPending":false,"mqttState":-1,"connectAttempts":0,"publishCount":0,"retryMs":5000,"tlsError":"","message":"disabled; credentials retained"}
+CAN1 frames=0 errors=0 | CAN2 frames=0 errors=0 | GPS=GPS_DETECTED
+GPS UART: seen=yes chars=10588 detected=yes fix=no message=GNSS module detected, waiting for fix
+WiFi=connected profile=home ip=192.168.11.188 rssi=-68 dBm reason=home connected | AWS=connected credentials=yes publishes=20 attempts=1 failures=0 totalFailures=0 lastConnectMs=1700 retryMs=10000 tlsCode=0 tls=none message=AWS IoT connected | Local MQTT={"enabled":false,"connected":false,"credentialsReady":false,"authentication":"username-password","locationEnabled":false,"locationCleanupPending":false,"mqttState":-1,"connectAttempts":0,"publishCount":0,"retryMs":5000,"tlsError":"","message":"disabled; credentials retained"}
+CAN1 frames=0 errors=0 | CAN2 frames=0 errors=0 | GPS=GPS_DETECTED
+GPS UART: seen=yes chars=11968 detected=yes fix=no message=GNSS module detected, waiting for fix
+WiFi=connected profile=home ip=192.168.11.188 rssi=-69 dBm reason=home connected | AWS=connected credentials=yes publishes=22 attempts=1 failures=0 totalFailures=0 lastConnectMs=1700 retryMs=10000 tlsCode=0 tls=none message=AWS IoT connected | Local MQTT={"enabled":false,"connected":false,"credentialsReady":false,"authentication":"username-password","locationEnabled":false,"locationCleanupPending":false,"mqttState":-1,"connectAttempts":0,"publishCount":0,"retryMs":5000,"tlsError":"","message":"disabled; credentials retained"}
+CAN1 frames=0 errors=0 | CAN2 frames=0 errors=0 | GPS=GPS_DETECTED
+GPS UART: seen=yes chars=13348 detected=yes fix=no message=GNSS module detected, waiting for fix
+WiFi=connected profile=home ip=192.168.11.188 rssi=-69 dBm reason=home connected | AWS=connected credentials=yes publishes=23 attempts=1 failures=0 totalFailures=0 lastConnectMs=1700 retryMs=10000 tlsCode=0 tls=none message=AWS IoT connected | Local MQTT={"enabled":false,"connected":false,"credentialsReady":false,"authentication":"username-password","locationEnabled":false,"locationCleanupPending":false,"mqttState":-1,"connectAttempts":0,"publishCount":0,"retryMs":5000,"tlsError":"","message":"disabled; credentials retained"}
+CAN1 frames=0 errors=0 | CAN2 frames=0 errors=0 | GPS=GPS_DETECTED
+GPS UART: seen=yes chars=14728 detected=yes fix=no message=GNSS module detected, waiting for fix
+WiFi=connected profile=home ip=192.168.11.188 rssi=-69 dBm reason=home connected | AWS=connected credentials=yes publishes=24 attempts=1 failures=0 totalFailures=0 lastConnectMs=1700 retryMs=10000 tlsCode=0 tls=none message=AWS IoT connected | Local MQTT={"enabled":false,"connected":false,"credentialsReady":false,"authentication":"username-password","locationEnabled":false,"locationCleanupPending":false,"mqttState":-1,"connectAttempts":0,"publishCount":0,"retryMs":5000,"tlsError":"","message":"disabled; credentials retained"}
+CAN1 frames=0 errors=0 | CAN2 frames=0 errors=0 | GPS=GPS_DETECTED
+GPS UART: seen=yes chars=16108 detected=yes fix=no message=GNSS module detected, waiting for fix
+WiFi=connected profile=home ip=192.168.11.188 rssi=-68 dBm reason=home connected | AWS=connected credentials=yes publishes=25 attempts=1 failures=0 totalFailures=0 lastConnectMs=1700 retryMs=10000 tlsCode=0 tls=none message=AWS IoT connected | Local MQTT={"enabled":false,"connected":false,"credentialsReady":false,"authentication":"username-password","locationEnabled":false,"locationCleanupPending":false,"mqttState":-1,"connectAttempts":0,"publishCount":0,"retryMs":5000,"tlsError":"","message":"disabled; credentials retained"}
+CAN1 frames=0 errors=0 | CAN2 frames=0 errors=0 | GPS=GPS_DETECTED
+GPS UART: seen=yes chars=17488 detected=yes fix=no message=GNSS module detected, waiting for fix
+WiFi=connected profile=home ip=192.168.11.188 rssi=-70 dBm reason=home connected | AWS=connected credentials=yes publishes=26 attempts=1 failures=0 totalFailures=0 lastConnectMs=1700 retryMs=10000 tlsCode=0 tls=none message=AWS IoT connected | Local MQTT={"enabled":false,"connected":false,"credentialsReady":false,"authentication":"username-password","locationEnabled":false,"locationCleanupPending":false,"mqttState":-1,"connectAttempts":0,"publishCount":0,"retryMs":5000,"tlsError":"","message":"disabled; credentials retained"}
+ESP-ROM:esp32c6-20220919
+Build:Sep 19 2022
+rst:0x1 (POWERON),boot:0x6f (SPI_FAST_FLASH_BOOT)
+SPIWP:0xee
+mode:DIO, clock div:2
+load:0x40875730,len:0x1278
+load:0x4086b910,len:0xdd0
+load:0x4086e610,len:0x3154
+entry 0x4086b910
+
+MOT ESP32-C6 dual-CAN qualification firmware
+Board: nanoESP32-C6-N16
+Chip: ESP32-C6 rev 2, 160 MHz
+Flash: 16777216 bytes
+CAN1: RX GPIO0 / TX GPIO1
+CAN2: RX GPIO2 / TX GPIO3
+GPS:  RX GPIO20 / TX GPIO21 @ 9600 baud
+[  1021][E][Preferences.cpp:506] getString(): nvs_get_str len fail: mqttHost NOT_FOUND
+[  1037][E][Preferences.cpp:506] getString(): nvs_get_str len fail: mqttVehicle NOT_FOUND
+[  1045][E][Preferences.cpp:506] getString(): nvs_get_str len fail: mqttPrefix NOT_FOUND
+[  1053][E][Preferences.cpp:506] getString(): nvs_get_str len fail: mqttUser NOT_FOUND
+CAN configuration: CAN1=Standard-CAN V1 - Pioneer / Gen1 Mid-Range, CAN2=Microlino Display CAN
+Journey energy: N16 RAM counter enabled
+CAN1 started: controller=0 RX=0 TX=1 profile=Standard-CAN V1 - Pioneer / Gen1 Mid-Range
+CAN2 started: controller=1 RX=2 TX=3 profile=Microlino Display CAN
+MotGps: UART1 RX=20 TX=21 baud=9600
+ESP32-C6 GPS: optional receiver configured
+WiFi: trying home profile (SSID length=7), reason=preferred retry
+Local authenticated WebUI started
+AWS IoT certificate SHA-256: bda23ed03591d72f17450c9664312d25ae68d09a197c7e0bf80b5cfae15d0ef8
+AWS IoT: configured thing=mot-ml-841eda vehicle=ml-pilot-027
+ABRP: disabled
+Drive capture reset and recording
+LOCK discovery is available only in the dedicated diagnostic build
+Console: support status | profiles | profile <1|2> <display|v1|v2|disabled> | wifi status | wifi/wifi2 set <ssid>|<password> | wifi/wifi2 clear | setup status | admin recover | aws status | aws enable | aws disable | mqtt status | mqtt enable | mqtt disable | cache status | cache enable | cache disable | cache purge | abrp status | abrp send | abrp enable | abrp disable | abrp clear
+Support system: firmware=C6-001-REV28-AWS device=MOT-841EDA board=nanoESP32-C6-N16 uptimeSec=1 reset=power_on freeHeap=273104 minFreeHeap=271548 largestBlock=253940
+Support network: state=connecting profile=none transportReady=no ip= rssi=0 channel=0 weak=no transitions=1 disconnects=1 lastDisconnect=AUTH_FAIL lastDisconnectAgeMs=76 managerInitiated=no
+Support AWS: disconnected credentials=yes publishes=0 attempts=0 failures=0 totalFailures=0 lastConnectMs=0 retryMs=10000 tlsCode=0 tls=none message=AWS IoT waiting for network
+Support cache: {"enabled":true,"cloudPaused":false,"mounted":true,"maxBytes":262144,"usedBytes":0,"pending":0,"oldestAgeSec":0,"dropped":0,"corrupt":0,"replayed":0,"duplicates":0,"rejected":0,"waitingForAck":false,"replayBlocked":false,"lastReplayResult":"none"}
+Support time: valid=no epoch=1
+Support CAN1: started=yes profile=standard-can-v1-pioneer-gen1-midrange frames=0 errors=0 lastFrameAgeMs=never
+Support CAN2: started=yes profile=display-can frames=0 errors=0 lastFrameAgeMs=never
+Profiles: CAN1=Standard-CAN V1 - Pioneer / Gen1 Mid-Range (standard-can-v1-pioneer-gen1-midrange), CAN2=Microlino Display CAN (display-can)
+WiFi: connecting profile=none reason=preferred retry
+Profiles configured: home=yes mobile=yes
+WiFi profiles: home="IOTM326" mobile="MM44"
+AWS IoT: disconnected credentials=yes publishes=0 attempts=0 failures=0 totalFailures=0 lastConnectMs=0 retryMs=10000 tlsCode=0 tls=none message=AWS IoT waiting for network
+Offline cache: {"enabled":true,"cloudPaused":false,"mounted":true,"maxBytes":262144,"usedBytes":0,"pending":0,"oldestAgeSec":0,"dropped":0,"corrupt":0,"replayed":0,"duplicates":0,"rejected":0,"waitingForAck":false,"replayBlocked":false,"lastReplayResult":"none"}
+WiFi: home connected ip=192.168.11.188 rssi=-68 dBm
+CAN1 frames=0 errors=0 | CAN2 frames=0 errors=0 | GPS=GPS_DETECTED
+GPS UART: seen=yes chars=1104 detected=yes fix=no message=GNSS module detected, waiting for fix
+WiFi=connected profile=home ip=192.168.11.188 rssi=-68 dBm reason=home connected | AWS=disconnected credentials=yes publishes=0 attempts=0 failures=0 totalFailures=0 lastConnectMs=0 retryMs=10000 tlsCode=0 tls=none message=AWS IoT waiting for network | Local MQTT={"enabled":false,"connected":false,"credentialsReady":false,"authentication":"username-password","locationEnabled":false,"locationCleanupPending":false,"mqttState":-1,"connectAttempts":0,"publishCount":0,"retryMs":5000,"tlsError":"","message":"disabled; credentials retained"}

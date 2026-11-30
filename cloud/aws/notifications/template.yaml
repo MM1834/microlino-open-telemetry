@@ -28,6 +28,16 @@ Parameters:
     Default: "false"
     AllowedValues: ["true", "false"]
     Description: Fail-closed deployment kill switch for notification SMS delivery.
+  JourneyBackfillEnabled:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: Global fail-closed switch for versioned offline journey replay.
+  FleetStatisticsStartMonth:
+    Type: String
+    Default: "2026-10"
+    AllowedPattern: "^[0-9]{4}-(0[1-9]|1[0-2])$"
+    Description: First complete Zurich calendar month included in durable distributions.
   SmsVerifiedDestinationNumberArn:
     Type: String
     Default: ""
@@ -59,9 +69,16 @@ Resources:
       AttributeDefinitions:
         - {AttributeName: vehicleId, AttributeType: S}
         - {AttributeName: userSub, AttributeType: S}
+        - {AttributeName: email, AttributeType: S}
       KeySchema:
         - {AttributeName: vehicleId, KeyType: HASH}
         - {AttributeName: userSub, KeyType: RANGE}
+      GlobalSecondaryIndexes:
+        - IndexName: user-email-index
+          KeySchema:
+            - {AttributeName: userSub, KeyType: HASH}
+            - {AttributeName: email, KeyType: RANGE}
+          Projection: {ProjectionType: ALL}
       SSESpecification: {SSEEnabled: true}
       Tags:
         - {Key: project, Value: !Ref ProjectName}
@@ -278,6 +295,24 @@ Resources:
         - {Key: environment, Value: !Ref Environment}
         - {Key: component, Value: personal-efficiency}
 
+  FleetVehicleDayTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${ProjectName}-${Environment}-fleet-vehicle-days"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: month, AttributeType: S}
+        - {AttributeName: vehicleDayKey, AttributeType: S}
+      KeySchema:
+        - {AttributeName: month, KeyType: HASH}
+        - {AttributeName: vehicleDayKey, KeyType: RANGE}
+      TimeToLiveSpecification: {AttributeName: expiresAt, Enabled: true}
+      SSESpecification: {SSEEnabled: true}
+      Tags:
+        - {Key: project, Value: !Ref ProjectName}
+        - {Key: environment, Value: !Ref Environment}
+        - {Key: component, Value: fleet-statistics-temporary}
+
   EmailTopic:
     Type: AWS::SNS::Topic
     Properties:
@@ -334,6 +369,7 @@ Resources:
                   - !GetAtt FleetJourneyMarkerTable.Arn
                   - !GetAtt FleetEfficiencyTable.Arn
                   - !GetAtt UserEfficiencyTable.Arn
+                  - !GetAtt FleetVehicleDayTable.Arn
 
   FleetEfficiencyFunction:
     Type: AWS::Lambda::Function
@@ -350,6 +386,8 @@ Resources:
           FLEET_MARKER_TABLE_NAME: !Ref FleetJourneyMarkerTable
           FLEET_AGGREGATE_TABLE_NAME: !Ref FleetEfficiencyTable
           USER_EFFICIENCY_TABLE_NAME: !Ref UserEfficiencyTable
+          FLEET_VEHICLE_DAY_TABLE_NAME: !Ref FleetVehicleDayTable
+          FLEET_STATISTICS_START_MONTH: !Ref FleetStatisticsStartMonth
       Code: .
 
   FleetEfficiencyEventSource:
@@ -417,7 +455,7 @@ Resources:
             Version: "2012-10-17"
             Statement:
               - Effect: Allow
-                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:Scan]
+                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:Scan]
                 Resource: !GetAtt SessionTable.Arn
               - Effect: Allow
                 Action: [dynamodb:Query, dynamodb:Scan]
@@ -438,7 +476,9 @@ Resources:
                 Resource: !GetAtt VehicleProfileTable.Arn
               - Effect: Allow
                 Action: [sns:Publish]
-                Resource: !Ref EmailTopic
+                Resource:
+                  - !Ref EmailTopic
+                  - !Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:${ProjectName}-${Environment}-user-notifications-*"
               - Effect: Allow
                 Action: [sqs:SendMessage, sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes]
                 Resource: !GetAtt ChargingStopQueue.Arn
@@ -456,6 +496,11 @@ Resources:
               - Effect: Allow
                 Action: [cloudwatch:DescribeAlarms]
                 Resource: "*"
+              - Effect: Allow
+                Action: [iot:Publish]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/mot/*/journey/backfill/ack/v1"
+                  - !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/mot/*/charge/backfill/ack/v1"
 
   NotificationFunction:
     Type: AWS::Lambda::Function
@@ -484,6 +529,7 @@ Resources:
           SMS_CONFIGURATION_SET: mot-dev-sms
           SMS_SPEND_ALARM_NAME: mot-dev-sms-monthly-spend-warning
           SMS_EXPECTED_SPEND_LIMIT_USD: "10"
+          JOURNEY_BACKFILL_ENABLED: !Ref JourneyBackfillEnabled
       Code: .
 
   ChargingStopEventSource:
@@ -519,14 +565,21 @@ Resources:
         RuleDisabled: false
         Sql: >-
           SELECT topic() AS mqttTopic, timestamp() AS receivedAt,
-          encode(*, 'base64') AS payloadBase64 FROM 'mot/+/+/+'
+          encode(*, 'base64') AS payloadBase64 FROM 'mot/+/#'
           WHERE
           (topic(3) = 'charging' AND topic(4) IN ['plugged', 'is_charging', 'power_signed'])
-          OR (topic(3) = 'display' AND topic(4) IN ['soc', 'odometer_km', 'speed_kmh'])
+          OR (topic(3) = 'display' AND topic(4) IN ['soc', 'odometer_km', 'speed_kmh', 'trip_km'])
           OR (topic(3) = 'bms' AND topic(4) = 'vehicle_power_w')
+          OR (topic(3) = 'location' AND topic(4) = 'altitude_m')
           OR (topic(3) = 'status' AND topic(4) = 'online')
+          OR (topic(3) = 'system' AND topic(4) IN ['supply_voltage', 'supply_undervoltage', 'supply_overvoltage'])
+          OR (topic(3) = 'vehicle' AND topic(4) IN ['tyre_pressure_front_left', 'tyre_pressure_front_right', 'tyre_pressure_rear_left', 'tyre_pressure_rear_right', 'tyre_pressure_alarm'])
+          OR (topic(3) = 'telemetry' AND topic(4) = 'state' AND topic(5) = 'v1')
           OR (topic(3) = 'journey' AND topic(4) IN
-          ['energy_counter_id', 'energy_drawn_wh', 'energy_regen_wh', 'energy_net_wh'])
+          ['energy_counter_id', 'energy_drawn_wh', 'energy_regen_wh', 'energy_net_wh', 'regen_peak_w'])
+          OR (topic(3) = 'journey' AND topic(4) = 'backfill' AND topic(5) = 'v1')
+          OR (topic(3) = 'charge' AND topic(4) = 'backfill' AND topic(5) = 'v1')
+          OR (topic(3) = 'history' AND topic(4) = 'backfill' AND topic(5) = 'v1')
         Actions:
           - Lambda: {FunctionArn: !GetAtt NotificationFunction.Arn}
 
@@ -602,8 +655,16 @@ Resources:
                 Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem]
                 Resource: !GetAtt PreferenceTable.Arn
               - Effect: Allow
+                Action: [dynamodb:Query]
+                Resource: !Sub "${PreferenceTable.Arn}/index/user-email-index"
+              - Effect: Allow
                 Action: [sns:Subscribe, sns:GetSubscriptionAttributes]
-                Resource: !Ref EmailTopic
+                Resource:
+                  - !Ref EmailTopic
+                  - !Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:${ProjectName}-${Environment}-user-notifications-*"
+              - Effect: Allow
+                Action: [sns:CreateTopic, sns:TagResource]
+                Resource: !Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:${ProjectName}-${Environment}-user-notifications-*"
 
   PreferenceApiFunction:
     Type: AWS::Lambda::Function
@@ -619,6 +680,7 @@ Resources:
           PREFERENCE_TABLE_NAME: !Ref PreferenceTable
           ACCESS_TABLE_NAME: !Ref AccessTableName
           EMAIL_TOPIC_ARN: !Ref EmailTopic
+          USER_EMAIL_TOPIC_PREFIX: !Sub "${ProjectName}-${Environment}-user-notifications"
           READ_ONLY_VEHICLE_IDS: !Ref ReadOnlyVehicleIds
       Code: .
 
@@ -863,6 +925,7 @@ Outputs:
   FleetJourneyMarkerTableName: {Value: !Ref FleetJourneyMarkerTable}
   FleetEfficiencyFunctionName: {Value: !Ref FleetEfficiencyFunction}
   UserEfficiencyTableName: {Value: !Ref UserEfficiencyTable}
+  FleetVehicleDayTableName: {Value: !Ref FleetVehicleDayTable}
   SessionTableName: {Value: !Ref SessionTable}
   ChargingStopQueueUrl: {Value: !Ref ChargingStopQueue}
   SmsApprovalTableName: {Value: !Ref SmsApprovalTable}

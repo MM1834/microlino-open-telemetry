@@ -14,9 +14,9 @@ TEMPLATE = (ROOT / "cloud/aws/cache-test/template.yaml").read_text()
 
 
 class C6OfflineCacheContractTests(unittest.TestCase):
-    def test_feature_is_default_off_and_persistent(self):
-        self.assertIn("bool offlineCacheEnabled = false;", CONFIG_H)
-        self.assertIn('preferences.getBool("cacheEn", false)', CONFIG_CPP)
+    def test_feature_is_default_on_and_persistent(self):
+        self.assertIn("bool offlineCacheEnabled = true;", CONFIG_H)
+        self.assertIn('preferences.getBool("cacheEn", true)', CONFIG_CPP)
         self.assertIn('preferences.putBool("cacheEn", c6Config.offlineCacheEnabled)', CONFIG_CPP)
         self.assertIn('doc["offlineCacheEnabled"]', CONFIG_CPP)
 
@@ -25,9 +25,15 @@ class C6OfflineCacheContractTests(unittest.TestCase):
         self.assertIn("MOT_OFFLINE_CACHE_MAX_BYTES=262144", PLATFORMIO)
         self.assertIn("used + sizeof(CacheRecord) > MOT_OFFLINE_CACHE_MAX_BYTES", CACHE)
 
-    def test_only_soc_and_speed_are_serialized(self):
-        self.assertIn('CachedSignal : uint8_t { Soc = 1, Speed = 2 }', CACHE)
-        self.assertIn('? "soc" : "speed"', CACHE)
+    def test_only_bounded_history_signals_are_serialized(self):
+        self.assertIn("SupplyVoltageBm2 = 3", CACHE)
+        self.assertIn("SupplyVoltageBm6 = 5", CACHE)
+        self.assertIn('? "trip" : "supplyVoltage"', CACHE)
+        self.assertIn('"bm2-history-backfill-v1"', CACHE)
+        self.assertIn('"bm6-history-backfill-v1"', CACHE)
+        self.assertIn('? "supplyBm6" : "supplyCursor"', CACHE)
+        self.assertIn("? 1800U : 120U", CACHE)
+        self.assertIn('records[position - 1].sampledAtMs > candidate.sampledAtMs', CACHE)
         for forbidden in ('"latitude"', '"longitude"', '"odometer"', '"power"'):
             self.assertNotIn(forbidden, CACHE)
 
@@ -48,15 +54,15 @@ class C6OfflineCacheContractTests(unittest.TestCase):
         self.assertIn("state.waitingForAck || state.replayBlocked", CACHE)
 
     def test_live_publish_precedes_replay_and_ack_is_subscribed(self):
-        self.assertIn("freshLivePublished = publishTelemetry() || freshLivePublished", AWS)
+        self.assertIn("freshLivePublished = published || freshLivePublished", AWS)
         self.assertIn("c6OfflineCacheLoop(client, client.connected(), freshLivePublished)", AWS)
         self.assertIn('client.subscribe("history/backfill/ack/v1", 1)', CACHE)
         self.assertIn('client.publish("history/backfill/v1", payload, false)', CACHE)
 
     def test_authenticated_web_ui_exposes_bounded_control_and_diagnostics(self):
         self.assertIn("name='offlineCacheEnabled'", WEB)
-        self.assertIn("Default: disabled", WEB)
-        self.assertIn("No GPS/location is stored", WEB)
+        self.assertIn("Default: enabled", WEB)
+        self.assertIn("No GPS/location or WiFi identity is stored", WEB)
         self.assertIn("c6OfflineCacheStatusJson()", WEB)
         self.assertIn('normalized == "cache enable"', MAIN)
         self.assertIn('normalized == "cache purge"', MAIN)

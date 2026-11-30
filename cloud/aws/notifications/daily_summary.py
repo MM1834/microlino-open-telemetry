@@ -56,6 +56,12 @@ def aggregate(items, start_ms, end_ms):
     drawn = sum(_number(item.get("energyDrawnKwh")) for item in journeys)
     regen = sum(_number(item.get("energyRegenKwh")) for item in journeys)
     net = sum(_number(item.get("energyNetKwh")) for item in journeys)
+    altitude_journeys = [item for item in journeys if item.get("altitudeAscentM") is not None]
+    odometer_anomaly_journeys = [
+        item for item in journeys if _number(item.get("odometerAnomalyCount")) > 0
+    ]
+    ascent = sum(_number(item.get("altitudeAscentM")) for item in altitude_journeys)
+    descent = sum(_number(item.get("altitudeDescentM")) for item in altitude_journeys)
     charge_duration = sum(int(_number(item.get("durationMinutes"))) for item in charges)
     charged = sum(_number(item.get("energyChargedKwh")) for item in charges)
     soc_delta = sum(_number(item.get("socDelta")) for item in charges)
@@ -67,6 +73,10 @@ def aggregate(items, start_ms, end_ms):
         "energyRegenKwh": regen,
         "energyNetKwh": net,
         "netKwhPer100Km": net / distance * 100 if distance > 0 else None,
+        "altitudeJourneyCount": len(altitude_journeys),
+        "altitudeAscentM": ascent,
+        "altitudeDescentM": descent,
+        "odometerAnomalyJourneyCount": len(odometer_anomaly_journeys),
         "chargingCount": len(charges),
         "chargingDurationMinutes": charge_duration,
         "energyChargedKwh": charged,

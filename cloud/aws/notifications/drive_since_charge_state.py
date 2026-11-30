@@ -13,6 +13,7 @@ class DriveSinceChargeState:
     last_journey_id: Optional[str] = None
     journey_count: int = 0
     duration_minutes: int = 0
+    distance_km: Optional[float] = None
     energy_drawn_kwh: float = 0.0
     energy_regen_kwh: float = 0.0
     energy_net_kwh: float = 0.0
@@ -25,6 +26,7 @@ class DriveMeasurement:
     started_at: int
     ended_at: int
     duration_minutes: int
+    distance_km: float
     energy_drawn_kwh: float
     energy_regen_kwh: float
     energy_net_kwh: float
@@ -61,12 +63,13 @@ def measurement_from_journey(state):
         regen = state.estimated_regen_kwh
         net = drawn - regen
     return DriveMeasurement(
-        journey_id=str(state.active_id),
+        journey_id=str(state.firmware_counter_id or state.active_id),
         started_at=int(state.started_at),
         ended_at=int(state.stopped_at or state.last_moving_at),
         duration_minutes=max(
             1, round((state.last_moving_at - state.started_at) / 60_000.0)
         ),
+        distance_km=float(state.last_odometer - state.start_odometer),
         energy_drawn_kwh=float(drawn),
         energy_regen_kwh=float(regen),
         energy_net_kwh=float(net),
@@ -92,6 +95,14 @@ def accumulate(state, summary, reference_at):
         last_journey_id=journey_id,
         journey_count=current.journey_count + 1,
         duration_minutes=current.duration_minutes + int(summary.duration_minutes),
+        distance_km=(
+            float(summary.distance_km)
+            if current.journey_count == 0
+            else (
+                current.distance_km + float(summary.distance_km)
+                if current.distance_km is not None else None
+            )
+        ),
         energy_drawn_kwh=current.energy_drawn_kwh + float(summary.energy_drawn_kwh),
         energy_regen_kwh=current.energy_regen_kwh + float(summary.energy_regen_kwh),
         energy_net_kwh=current.energy_net_kwh + float(summary.energy_net_kwh),

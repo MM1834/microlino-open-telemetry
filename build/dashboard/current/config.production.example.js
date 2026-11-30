@@ -35,7 +35,14 @@ window.MOT_CONFIG = {
     apiBaseUrl: "https://q1uterm83g.execute-api.eu-north-1.amazonaws.com",
     targets: {
       "ml-pilot-025": "mot-esp32c6-4085d9",
-      "pioneer": "mot-esp32c6-daa280"
+      "pioneer": "mot-esp32c6-daa280",
+      "ml-pilot-021": "mot-ml-ec18db",
+      "ml-pilot-023": "mot-ml-a0aed9",
+      "ml-pilot-026": "mot-ml-b8f6da",
+      "ml-pilot-033": "mot-ml-78d9d9",
+      "ml-pilot-034": "mot-ml-6c9fd9",
+      "ml-pilot-035": "mot-ml-a492d9",
+      "ml-pilot-038": "mot-ml-d42edb"
     }
   },
   vehicle: {

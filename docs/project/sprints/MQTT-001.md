@@ -1,12 +1,37 @@
 # MQTT-001 — Secure Local MQTT Integration
 
-> **Status:** In progress — C6 repository slice build-qualified; first ioBroker TLS path confirmed
+> **Status:** Complete — C6/ioBroker private-pilot scope accepted; extended validation deferred
 >
 > **Prepared:** 2026-09-08
 >
 > **Started:** 2026-09-08
 >
+> **Completed:** 2026-09-16
+>
 > **Priority:** Medium
+
+## Closure decision — 2026-09-16
+
+The maintainer accepted the bounded C6/ioBroker private-pilot scope and closed
+MQTT-001 for the moment. Secure username/password MQTT over verified TLS,
+automatic reconnect, retained availability/freshness behavior, negative
+credential/trust checks and receipt of vehicle plus opted-in GPS/altitude data in
+ioBroker are physically demonstrated. The existing ioBroker MySQL history is
+usable directly from Grafana without a second MariaDB collector.
+
+The two supplied Grafana dashboards are accepted in their current layout. They
+cover vehicle overview, signed consumption/recuperation/charging power, speed,
+SOC, altitude, distance, charging energy and an interactive GPS route with a
+Microlino position image. This private visualization remains outside the public
+MOT user offering.
+
+This closure does not promote the deliberately unfinished extended gates to
+accepted. Exact cross-namespace ACL denial, mTLS operation, retained location
+cleanup after consent revocation, CA/client-certificate rotation,
+configuration-preserving OTA, extended outage isolation, Home Assistant mapping
+and the 12-hour N16 soak remain deferred follow-up work. The parked LilyGO/mobile
+extension remains outside the completed scope and requires a separate decision
+before resumption.
 
 ## Objective
 
@@ -353,3 +378,28 @@ fail-closed evidence, but does not close the broader combined gates for exact
 namespace ACL denial, certificate rotation, configuration-preserving OTA,
 location retained-topic cleanup, mTLS, extended outage isolation or the 12-hour
 soak.
+
+## Post-closure diagnostic evidence — 2026-09-21
+
+The bounded local diagnostic extension now publishes decoder-valid
+`bms/soc_internal`, `bms/soc_display`, `bms/standard_soc`, `bms/soh_percent`,
+`bms/cell_min_mv`, `bms/cell_max_mv` and `bms/cell_delta_mv` through the same
+secure C6 local-MQTT client and canonical namespace as the existing pack voltage.
+The maintainer installed and accepted this firmware increment. The private
+Grafana analysis dashboard and ioBroker SQL-history setup remain observation
+tools; collecting and interpreting a complete drive/charge series is not a
+firmware acceptance gate and does not reopen MQTT-001.
+
+## Second-vehicle provisioning evidence — 2026-09-24
+
+The same TLS CA and dedicated username/password path was provisioned for another
+vehicle. The first attempt ended with the generic incomplete-credentials response
+because the browser still presented stale configuration state after the local
+credential delete/save transition. After a full browser reload and resubmission,
+the configuration saved and secure MQTT connected successfully. The maintainer
+therefore found no repeatable CA, broker or LittleFS credential-storage defect.
+
+This does not reopen the completed private-pilot scope. As later UX hardening, the
+local configuration flow should visibly confirm credential deletion, force or
+instruct a fresh configuration load after credential mutations, and distinguish
+missing trust anchor, username and password without exposing their values.

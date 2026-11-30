@@ -23,7 +23,10 @@ VEHICLE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 DEMO_PREFIX = "demo-"
 DAY_MS = 86_400_000
 DAY_SECONDS = 86_400
-HISTORY_SIGNALS = {"soc", "odometer", "charging", "plugged", "speed", "power"}
+HISTORY_SIGNALS = {
+    "soc", "socInternal", "odometer", "charging", "plugged", "speed", "power",
+    "supplyVoltage", "supplySource",
+}
 DEMO_RESOLUTIONS = ((DAY_MS, 300), (7 * DAY_MS, 1800), (30 * DAY_MS, 7200))
 EXCLUDED_STATE_TOPICS = {
     "system/device_id",
@@ -319,6 +322,7 @@ def refresh(args, aws, now_ms=None):
             "--user-pool-id", outputs["CognitoUserPoolId"],
             "--username", email,
             "--user-attributes", f"Name=email,Value={email}",
+            "Name=email_verified,Value=true",
             "--desired-delivery-mediums", "EMAIL", "--region", args.region,
         ])
         user = created.get("User", {})

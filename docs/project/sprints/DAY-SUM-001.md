@@ -102,3 +102,18 @@ temporarily incomplete. The accepted daily-summary behaviour remains unchanged.
 If field evidence later makes this material, the preferred low-complexity
 mitigation is a general stabilization window with first delivery at 01:05 while
 retaining the existing hourly retries and 08:05 deadline.
+
+On 2026-09-23 the journey pipeline was hardened against an isolated decreasing
+odometer sample. Recovered journey events carry an anomaly counter, and the
+daily summary adds a localized data-quality note when one or more included
+journeys used that recovery. The aggregation continues to use only completed
+journey events and never estimates an omitted journey or missing distance.
+
+On 2026-10-05 live review of Pioneer's 2026-10-04 report confirmed that the
+reported 426 minutes comprise three vehicle-declared charging phases, including
+a continuous tapered 31-to-100% phase, rather than plain plugged time. The four
+localized labels now explicitly say that the duration is reported by the vehicle
+and includes regulation/top-up phases; calculations and stored events are
+unchanged. All 155 Notification tests pass. Replacement-free Change Set
+`day-sum-charge-label-20261005` changed only the Notification Lambda code and
+reached `UPDATE_COMPLETE`; an inert invocation and recent error-log check pass.

@@ -214,6 +214,11 @@ void publishLilygoTelemetry()
         "display/estimated_range_km",
         telemetry.display.estimatedRangeKm
     );
+    awsClient.publishBool("access/central_lock_valid", telemetry.access.centralLockValid);
+    if (telemetry.access.centralLockValid)
+        awsClient.publishBool("access/central_locked", telemetry.access.centralLocked);
+    if (telemetry.access.doorOpenValid)
+        awsClient.publishBool("access/door_open", telemetry.access.doorOpen);
 
     awsClient.publishBool(
         "charging/is_charging",
@@ -658,6 +663,11 @@ void publishLilygoTelemetry()
         "display/estimated_range_km",
         telemetry.display.estimatedRangeKm
     );
+    publishLegacyBool("access/central_lock_valid", telemetry.access.centralLockValid);
+    if (telemetry.access.centralLockValid)
+        publishLegacyBool("access/central_locked", telemetry.access.centralLocked);
+    if (telemetry.access.doorOpenValid)
+        publishLegacyBool("access/door_open", telemetry.access.doorOpen);
 
     publishLegacyBool(
         "charging/is_charging",

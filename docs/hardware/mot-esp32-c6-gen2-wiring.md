@@ -68,6 +68,51 @@ Die Standardkonfiguration ist CAN1 = Standard-CAN V1 Pioneer und CAN2 =
 Display-CAN. Die Firmware kann grundsätzlich jeden registrierten Decoder einem
 der beiden Controller zuweisen.
 
+### As-built-Abweichung der aktuellen Nano-C6-Pilotadapter
+
+**Festgehalten am 2026-10-14:** Bei den aktuell aufgebauten MOT-Adaptern auf
+Basis des nanoESP32-C6-N16 ist die gemeinsame GND-Schiene der nicht isolierten
+SN65HVD230-Transceiver nicht über den vorgesehenen Fahrzeug-/OBD-Pin mit der
+Fahrzeug-Signalmasse verbunden. Diese Abweichung wurde beim Aufbau bewusst
+gewählt, um mögliche Kriech- beziehungsweise Ausgleichsströme über eine zweite
+Masseverbindung zu vermeiden. Sie ersetzt die Sollverdrahtung in der Tabelle
+oben nicht.
+
+Der direkt am OBD-Anschluss montierte und über einen Fahrzeug-USB-Anschluss
+versorgte Pilotaufbau funktioniert damit im bisherigen Betrieb. Daraus folgt
+jedoch keine allgemeine Freigabe: CAN-H/CAN-L übertragen zwar ein
+differenzielles Signal, der nicht isolierte Transceiver muss mit seiner
+Common-Mode-Spannung dennoch innerhalb des zulässigen Bereichs bleiben. Bei
+OBD-Verlängerungen, zusätzlichen Adaptern, längeren Stichleitungen oder einer
+anders bezogenen USB-Versorgung können fehlender Massebezug und eingekoppelte
+Störungen den Empfang am MOT beeinflussen und potentiell auch den Fahrzeugbus
+belasten.
+
+Vor einer Serien- oder Nutzerfreigabe ist deshalb eine Hardwareprüfung offen:
+
+- verwendetes SN65HVD230-Modul und dessen tatsächliche Terminierung erfassen;
+- Massepotential zwischen USB-GND, Adapter-GND und Fahrzeug-Signalmasse in den
+  vorgesehenen Versorgungsvarianten messen;
+- CAN-Common-Mode und Empfang mit direktem Anschluss sowie der vorgesehenen
+  Verlängerung prüfen;
+- anschließend ausdrücklich zwischen gemeinsamem Fahrzeug-GND und einem
+  galvanisch isolierten CAN-Aufbau entscheiden.
+
+Eine Schaltplan-Sichtung vom 2026-10-14 zeigt drei unterschiedlich geführte
+Massebezüge am untersuchten Fahrzeuganschluss. `Pin 5` ist als GND zur VCU.01
+geführt; da die VCU.01 mit den drei CAN-Bussen verbunden ist, ist dieser Pin der
+plausibelste Kandidat für die CAN-Signalmasse. `Pin 4` erscheint als allgemeiner
+GND mit einer dazwischenliegenden Sicherungs-/Steckverbindung zur Fahrzeugmasse.
+`Pin 12` ist als Logic GND bei einer RX/TX-Verbindung zu PWT.01 eingezeichnet und
+ist derzeit nicht als CAN-Bezug zu behandeln. Diese Zuordnung ist
+Schaltplan-Evidenz, noch keine Anschlussfreigabe. Pin 4 und Pin 5 dürfen durch
+den MOT-Aufbau insbesondere nicht ungeprüft gebrückt werden.
+
+Vor einer Verbindung von Pin 5 sind am konkreten Fahrzeug bei ausgeschaltetem
+und eingeschaltetem System dessen Bezug zu VCU/CAN, die Potentialdifferenz zu
+USB-GND sowie die resultierende CAN-Common-Mode-Spannung zu prüfen. Widerstands-
+oder Durchgangsmessungen erfolgen nur am spannungsfreien Fahrzeuganschluss.
+
 DA37+DA10 ist das bevorzugte C6-Pilot-GPS. Die getrennte Antenne kann außerhalb
 des Gehäuses mit geeigneter Himmelsicht platziert werden, während Empfänger und
 Backup-Batterie geschützt im Gehäuse bleiben. PPS wird von MOT nicht benötigt.
@@ -165,6 +210,10 @@ Automotive-Wandler von 12 V auf 5 V mit mindestens 1 A vorgesehen. Dessen Ausgan
 wird über einen Schalter an den `5V`-Eingang des N16 geführt. Der interne Regler
 des N16 erzeugt daraus die gemeinsame 3,3-V-Versorgung für ESP32, beide
 CAN-Module und GPS. Nicht direkt vom Fahrzeug-Step-down in `3V3` einspeisen.
+Ein unbeaufsichtigter Betrieb an Dauerplus mit Schlaf-/Wecklogik und
+12-V-Batterieüberwachung ist eine noch zu qualifizierende Option; Anforderungen
+und Abnahmekriterien stehen in
+[Vehicle board-network power and 12-V battery monitoring](vehicle-board-power.md).
 
 **Externes 5V und USB-VBUS bis zur abgeschlossenen Rückstromprüfung niemals direkt
 parallel speisen.** Auch nominell gleiche 5-V-Quellen können gegeneinander oder

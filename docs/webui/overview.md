@@ -43,6 +43,7 @@ flowchart TD
 | [Backup/Restore](backup-restore.md) | Configuration backup, restore and factory reset |
 | [Live status](live-status.md) | Live JSON status inspection |
 | [System health](system-health.md) | Runtime and health diagnostics |
+| [Local devices](local-devices.md) | Scan and assign one 12-V monitor plus four wheel-specific TPMS sensors locally |
 
 ## Access and authentication
 

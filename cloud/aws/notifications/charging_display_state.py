@@ -8,6 +8,9 @@ START_QUALIFICATION_MS = 45_000
 MAX_POWER_GAP_MS = 30_000
 MOVEMENT_CONFIRMATION_MS = 60_000
 ODOMETER_MOVEMENT_KM = 0.05
+OFFLINE_GAP_MS = 10 * 60_000
+OFFLINE_CHARGE_SOC_GAIN = 5.0
+OFFLINE_STABLE_ODOMETER_KM = 0.2
 
 
 @dataclass(frozen=True)
@@ -57,6 +60,11 @@ class ChargingDisplayState:
     last_finalized_at: int = 0
     last_reference_soc: Optional[float] = None
     last_reference_odometer: Optional[float] = None
+    last_charge_source: Optional[str] = None
+    last_charge_incomplete: bool = False
+    offline_activity_status: Optional[str] = None
+    offline_activity_at: int = 0
+    offline_distance_km: Optional[float] = None
 
 
 def _is_number(value):
@@ -169,9 +177,14 @@ def snapshot(state, at, finalized=False):
         return state
     duration = max(1, at - state.block_started_at)
     coverage = min(100.0, max(0.0, state.block_covered_ms * 100.0 / duration))
+    end_soc = (
+        state.block_peak_soc
+        if finalized and state.block_peak_soc is not None
+        else state.last_soc
+    )
     soc_delta = (
-        state.last_soc - state.block_start_soc
-        if state.last_soc is not None and state.block_start_soc is not None
+        end_soc - state.block_start_soc
+        if end_soc is not None and state.block_start_soc is not None
         else None
     )
     estimate = (
@@ -188,15 +201,17 @@ def snapshot(state, at, finalized=False):
         last_coverage_percent=coverage,
         last_start_soc=state.block_start_soc,
         last_peak_soc=state.block_peak_soc,
-        last_end_soc=state.last_soc,
+        last_end_soc=end_soc,
         last_session_count=state.block_session_count,
         last_charge_at=(state.block_last_charge_at or at),
         last_finalized_at=(at if finalized else 0),
-        last_reference_soc=(state.last_soc if finalized else state.last_reference_soc),
+        last_reference_soc=(end_soc if finalized else state.last_reference_soc),
         last_reference_odometer=(
             state.block_reference_odometer if finalized
             else state.last_reference_odometer
         ),
+        last_charge_source=("measured_live" if finalized else state.last_charge_source),
+        last_charge_incomplete=(coverage < 95.0 if finalized else state.last_charge_incomplete),
     )
 
 
@@ -233,6 +248,124 @@ def attach_capacity(state, capacity_kwh):
     ):
         return state
     return replace(state, block_capacity_kwh=float(capacity_kwh))
+
+
+def reconcile_offline_snapshot(state, soc, odometer, at, capacity_kwh=None):
+    """Conservatively classify a reconnect gap from its bounding snapshot.
+
+    A large SOC rise with an unchanged odometer is sufficient to establish a
+    new charge boundary, but never sufficient to claim measured charge energy.
+    Odometer movement without paired journey evidence is retained as an
+    incomplete gap so consumers can fail closed.  A gap where both values move
+    is deliberately ambiguous until a firmware backfill supplies ordering.
+    """
+    if (
+        not _is_number(soc) or not 0 <= float(soc) <= 100
+        or not _is_number(odometer) or float(odometer) < 0 or at <= 0
+        or state.block_open or state.is_charging is True or state.plugged
+        or state.last_soc is None or state.last_odometer is None
+    ):
+        return state
+    previous_at = max(int(state.last_soc_at or 0), int(state.last_odometer_at or 0))
+    if previous_at <= 0 or at - previous_at < OFFLINE_GAP_MS:
+        return state
+    soc_gain = float(soc) - float(state.last_soc)
+    distance = float(odometer) - float(state.last_odometer)
+    if distance < -OFFLINE_STABLE_ODOMETER_KM:
+        return replace(
+            state, offline_activity_status="odometer_reset", offline_activity_at=at,
+            offline_distance_km=None,
+        )
+    if soc_gain >= OFFLINE_CHARGE_SOC_GAIN and abs(distance) <= OFFLINE_STABLE_ODOMETER_KM:
+        estimate = (
+            float(capacity_kwh) * soc_gain / 100.0
+            if _is_number(capacity_kwh) and float(capacity_kwh) > 0 else None
+        )
+        return replace(
+            state,
+            last_energy_kwh=None,
+            last_discharged_kwh=None,
+            last_net_kwh=None,
+            last_soc_estimate_kwh=estimate,
+            last_coverage_percent=0.0,
+            last_start_soc=float(state.last_soc),
+            last_peak_soc=float(soc),
+            last_end_soc=float(soc),
+            last_session_count=1,
+            last_charge_at=at,
+            last_finalized_at=at,
+            last_reference_soc=float(soc),
+            last_reference_odometer=float(odometer),
+            last_charge_source="inferred_offline",
+            last_charge_incomplete=True,
+            offline_activity_status="offline_charge",
+            offline_activity_at=at,
+            offline_distance_km=0.0,
+        )
+    if distance > OFFLINE_STABLE_ODOMETER_KM:
+        status = "ambiguous_charge_and_drive" if soc_gain >= OFFLINE_CHARGE_SOC_GAIN else "offline_drive"
+        return replace(
+            state, offline_activity_status=status, offline_activity_at=at,
+            offline_distance_km=distance,
+        )
+    return state
+
+
+def apply_backfilled_charge(state, *, started_at, ended_at, start_soc, end_soc,
+                            odometer, energy_kwh=None, coverage_percent=None,
+                            capacity_kwh=None):
+    """Install a validated firmware charge record as the newest reference."""
+    if ended_at <= started_at or ended_at <= state.last_charge_at:
+        return state
+    estimate = (
+        float(capacity_kwh) * (float(end_soc) - float(start_soc)) / 100.0
+        if _is_number(capacity_kwh) and float(capacity_kwh) > 0 else None
+    )
+    measured = float(energy_kwh) if _is_number(energy_kwh) and energy_kwh >= 0 else None
+    coverage = (
+        min(100.0, max(0.0, float(coverage_percent)))
+        if _is_number(coverage_percent) else 0.0
+    )
+    return replace(
+        state,
+        last_energy_kwh=measured,
+        last_discharged_kwh=0.0 if measured is not None else None,
+        last_net_kwh=measured,
+        last_soc_estimate_kwh=estimate,
+        last_coverage_percent=coverage,
+        last_start_soc=float(start_soc),
+        last_peak_soc=float(end_soc),
+        last_end_soc=float(end_soc),
+        last_session_count=1,
+        last_charge_at=int(ended_at),
+        last_finalized_at=int(ended_at),
+        last_reference_soc=float(end_soc),
+        last_reference_odometer=float(odometer),
+        last_charge_source="firmware_backfill",
+        last_charge_incomplete=coverage < 95.0,
+        offline_activity_status="offline_charge_backfill",
+        offline_activity_at=int(ended_at),
+        offline_distance_km=0.0,
+    )
+
+
+def apply_backfilled_journey(state, *, started_at, ended_at, distance_km):
+    """Mark a previously detected offline drive as resolved by its journal."""
+    if (
+        state.offline_activity_status != "offline_drive"
+        or not _is_number(distance_km) or float(distance_km) <= 0
+        or not state.offline_activity_at or ended_at > state.offline_activity_at
+        or started_at < state.last_charge_at
+        or not _is_number(state.offline_distance_km)
+        or abs(float(distance_km) - float(state.offline_distance_km)) > 0.25
+    ):
+        return state
+    return replace(
+        state,
+        offline_activity_status="offline_drive_backfill",
+        offline_activity_at=int(ended_at),
+        offline_distance_km=0.0,
+    )
 
 
 def apply(state, suffix, value, at):

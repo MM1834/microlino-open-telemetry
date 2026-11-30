@@ -45,7 +45,11 @@ cat > "$POLICY_JSON" <<EOF
       "Action": "iot:Subscribe",
       "Resource": [
         "arn:aws:iot:${REGION}:${ACCOUNT_ID}:topicfilter/mot/${VEHICLE_ID}/commands/*",
-        "arn:aws:iot:${REGION}:${ACCOUNT_ID}:topicfilter/mot/${VEHICLE_ID}/configuration/*"
+        "arn:aws:iot:${REGION}:${ACCOUNT_ID}:topicfilter/mot/${VEHICLE_ID}/configuration/*",
+        "arn:aws:iot:${REGION}:${ACCOUNT_ID}:topicfilter/mot/${VEHICLE_ID}/history/backfill/ack/v1",
+        "arn:aws:iot:${REGION}:${ACCOUNT_ID}:topicfilter/mot/${VEHICLE_ID}/journey/backfill/ack/v1",
+        "arn:aws:iot:${REGION}:${ACCOUNT_ID}:topicfilter/mot/${VEHICLE_ID}/charge/backfill/ack/v1",
+        "arn:aws:iot:${REGION}:${ACCOUNT_ID}:topicfilter/mot/${VEHICLE_ID}/range/profile/v1"
       ]
     },
     {
@@ -53,12 +57,47 @@ cat > "$POLICY_JSON" <<EOF
       "Action": "iot:Receive",
       "Resource": [
         "arn:aws:iot:${REGION}:${ACCOUNT_ID}:topic/mot/${VEHICLE_ID}/commands/*",
-        "arn:aws:iot:${REGION}:${ACCOUNT_ID}:topic/mot/${VEHICLE_ID}/configuration/*"
+        "arn:aws:iot:${REGION}:${ACCOUNT_ID}:topic/mot/${VEHICLE_ID}/configuration/*",
+        "arn:aws:iot:${REGION}:${ACCOUNT_ID}:topic/mot/${VEHICLE_ID}/history/backfill/ack/v1",
+        "arn:aws:iot:${REGION}:${ACCOUNT_ID}:topic/mot/${VEHICLE_ID}/journey/backfill/ack/v1",
+        "arn:aws:iot:${REGION}:${ACCOUNT_ID}:topic/mot/${VEHICLE_ID}/charge/backfill/ack/v1",
+        "arn:aws:iot:${REGION}:${ACCOUNT_ID}:topic/mot/${VEHICLE_ID}/range/profile/v1"
       ]
     }
   ]
 }
 EOF
+
+CURRENT_POLICY="$(aws iot get-policy \
+  --region "$REGION" \
+  --policy-name "$POLICY_NAME" \
+  --query policyDocument \
+  --output text)"
+if [[ "$(jq -S -c . <<<"$CURRENT_POLICY")" == "$(jq -S -c . "$POLICY_JSON")" ]]; then
+  echo "Policy already current: $POLICY_NAME"
+  exit 0
+fi
+
+VERSION_COUNT="$(aws iot list-policy-versions \
+  --region "$REGION" \
+  --policy-name "$POLICY_NAME" \
+  --query 'length(policyVersions)' \
+  --output text)"
+if [[ "$VERSION_COUNT" -ge 5 ]]; then
+  OLDEST_INACTIVE="$(aws iot list-policy-versions \
+    --region "$REGION" \
+    --policy-name "$POLICY_NAME" \
+    --query 'sort_by(policyVersions[?isDefaultVersion==`false`], &createDate)[0].versionId' \
+    --output text)"
+  if [[ -z "$OLDEST_INACTIVE" || "$OLDEST_INACTIVE" == "None" ]]; then
+    echo "No inactive policy version can be removed: $POLICY_NAME" >&2
+    exit 1
+  fi
+  aws iot delete-policy-version \
+    --region "$REGION" \
+    --policy-name "$POLICY_NAME" \
+    --policy-version-id "$OLDEST_INACTIVE"
+fi
 
 aws iot create-policy-version \
   --region "$REGION" \

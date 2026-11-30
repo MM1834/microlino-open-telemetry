@@ -59,7 +59,7 @@
     const reason = job.statusDetails?.reason;
     return reason === 'display_artifact_staged_verified'
       ? 'Schritt 1 abgeschlossen · Schritt 2 am Display starten'
-      : 'Display-Update läuft · Schritt 1 oder 2 ausstehend';
+      : 'Schritt 1 von 2 läuft · Firmware wird auf den MOT Adapter geladen';
   };
 
   function renderRelease(result) {

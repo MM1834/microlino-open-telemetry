@@ -145,15 +145,21 @@ class AccessTable:
     def query(self, **kwargs):
         user_sub = kwargs["KeyConditionExpression"][1]
         return {"Items": [
-            {"vehicleId": vehicle_id, "status": status}
-            for (subject, vehicle_id), status in self.assignments.items()
+            {"vehicleId": vehicle_id, **self._item(value)}
+            for (subject, vehicle_id), value in self.assignments.items()
             if subject == user_sub
         ]}
 
     def get_item(self, **kwargs):
         key = kwargs["Key"]
-        status = self.assignments.get((key["userSub"], key["vehicleId"]))
-        return {"Item": {"status": status}} if status else {}
+        value = self.assignments.get((key["userSub"], key["vehicleId"]))
+        return {"Item": self._item(value)} if value else {}
+
+    @staticmethod
+    def _item(value):
+        if isinstance(value, tuple):
+            return {"status": value[0], "role": value[1]}
+        return {"status": value, "role": "OWNER"}
 
 
 class VehicleStateTable:
@@ -166,6 +172,30 @@ class VehicleStateTable:
             "value": True, "receivedAt": 10, "valueType": "boolean",
             "payloadBytes": 4,
         }]}
+
+
+class MutableVehicleStateTable:
+    def __init__(self):
+        self.items = {}
+
+    def update_item(self, Key, **kwargs):
+        key = (Key["vehicleId"], Key["topicSuffix"])
+        previous = self.items.get(key)
+        values = kwargs["ExpressionAttributeValues"]
+        if previous and previous.get("receivedAt", 0) > values[":r"]:
+            raise FakeClientError("ConditionalCheckFailedException", 400)
+        self.items[key] = {
+            "vehicleId": Key["vehicleId"],
+            "topicSuffix": Key["topicSuffix"],
+            "value": values[":v"],
+            "valueType": values[":t"],
+            "receivedAt": values[":r"],
+            "fullTopic": values[":f"],
+            "category": values[":c"],
+            "payloadBytes": values[":b"],
+            "payloadText": values[":p"],
+        }
+        return {"Attributes": dict(previous)} if previous else {}
 
 
 class VehicleHistoryTable:
@@ -243,10 +273,12 @@ def rest_event(path, subject=None, vehicle_id=None):
 
 class VehicleApiAuthorizationTests(unittest.TestCase):
     def setUp(self):
-        access = AccessTable({
+        self.access = AccessTable({
             ("user-a", "alpha"): "ACTIVE",
             ("user-a", "beta"): "REVOKED",
             ("user-b", "beta"): "ACTIVE",
+            ("viewer", "alpha"): ("ACTIVE", "VIEWER"),
+            ("unknown-role", "alpha"): ("ACTIVE", "SUPPORT"),
         })
         self.history = VehicleHistoryTable([{
             "vehicleId": "alpha", "sampleKey": "soc#1700000000",
@@ -257,7 +289,7 @@ class VehicleApiAuthorizationTests(unittest.TestCase):
         self.module = load_lambda(
             "VehicleApiFunction",
             {
-                "state": VehicleStateTable(), "access": access,
+                "state": VehicleStateTable(), "access": self.access,
                 "history": self.history, "journeys": self.journeys,
             },
             {
@@ -276,6 +308,24 @@ class VehicleApiAuthorizationTests(unittest.TestCase):
         result = self.module.handler(rest_event("/api/vehicles", "user-a"), None)
         body = json.loads(result["body"])
         self.assertEqual(["alpha"], [item["vehicleId"] for item in body["vehicles"]])
+
+    def test_viewer_can_list_and_read_shared_vehicle(self):
+        listed = self.module.handler(rest_event("/api/vehicles", "viewer"), None)
+        self.assertEqual(["alpha"], [
+            item["vehicleId"] for item in json.loads(listed["body"])["vehicles"]
+        ])
+        snapshot = self.module.handler(
+            rest_event("/api/vehicles/alpha/snapshot", "viewer", "alpha"), None
+        )
+        self.assertEqual(200, snapshot["statusCode"])
+
+    def test_unknown_active_role_is_denied(self):
+        listed = self.module.handler(rest_event("/api/vehicles", "unknown-role"), None)
+        self.assertEqual([], json.loads(listed["body"])["vehicles"])
+        snapshot = self.module.handler(
+            rest_event("/api/vehicles/alpha/snapshot", "unknown-role", "alpha"), None
+        )
+        self.assertEqual(404, snapshot["statusCode"])
 
     def test_snapshot_of_unassigned_vehicle_is_not_disclosed(self):
         result = self.module.handler(
@@ -317,6 +367,14 @@ class VehicleApiAuthorizationTests(unittest.TestCase):
         result = self.module.handler(event, None)
         self.assertEqual(400, result["statusCode"])
 
+    def test_viewer_can_read_assigned_vehicle_history(self):
+        event = rest_event("/api/vehicles/alpha/history", "viewer", "alpha")
+        event["queryStringParameters"] = {"hours": "24"}
+        result = self.module.handler(event, None)
+        body = json.loads(result["body"])
+        self.assertEqual(200, result["statusCode"])
+        self.assertEqual(55, body["points"][0]["soc"])
+
     def test_range_forecast_is_loaded_through_separate_route(self):
         event = rest_event(
             "/api/vehicles/alpha/range-forecast", "user-a", "alpha"
@@ -327,6 +385,51 @@ class VehicleApiAuthorizationTests(unittest.TestCase):
         self.assertEqual("alpha", body["vehicleId"])
         self.assertEqual(30, body["windowDays"])
         self.assertIn("rangeForecast", body)
+        self.assertFalse(body["adapterProfilePublished"])
+        self.assertEqual(1, len(self.module.iot_data.publications))
+        publication = self.module.iot_data.publications[0]
+        self.assertEqual("mot/alpha/range/profile/v1", publication["topic"])
+        self.assertEqual(1, publication["qos"])
+        self.assertTrue(publication["retain"])
+        profile = json.loads(publication["payload"])
+        self.assertEqual("alpha", profile["vehicleId"])
+        self.assertFalse(profile["valid"])
+
+    def test_viewer_cannot_publish_adapter_range_profile(self):
+        event = rest_event(
+            "/api/vehicles/alpha/range-forecast", "viewer", "alpha"
+        )
+        result = self.module.handler(event, None)
+        self.assertEqual(200, result["statusCode"])
+        self.assertEqual([], self.module.iot_data.publications)
+
+    def test_owner_publishes_valid_vehicle_profile_from_history(self):
+        self.history.items.extend([
+            {"vehicleId": "alpha", "sampleKey": "odometer#1700000000",
+             "signal": "odometer", "sampledAt": 1_700_000_000_000,
+             "value": 100.0},
+            {"vehicleId": "alpha", "sampleKey": "odometer#1700000060",
+             "signal": "odometer", "sampledAt": 1_700_000_060_000,
+             "value": 110.0},
+            {"vehicleId": "alpha", "sampleKey": "soc#1700000001",
+             "signal": "soc", "sampledAt": 1_700_000_000_000,
+             "value": 80.0},
+            {"vehicleId": "alpha", "sampleKey": "soc#1700000060",
+             "signal": "soc", "sampledAt": 1_700_000_060_000,
+             "value": 75.0},
+        ])
+        result = self.module.handler(rest_event(
+            "/api/vehicles/alpha/range-forecast", "user-a", "alpha"
+        ), None)
+        body = json.loads(result["body"])
+        self.assertTrue(body["adapterProfilePublished"])
+        profile = json.loads(self.module.iot_data.publications[0]["payload"])
+        self.assertTrue(profile["valid"])
+        self.assertEqual(0, profile["targetSocPercent"])
+        self.assertEqual(10, profile["confidencePercent"])
+        self.assertAlmostEqual(1.46, profile["effectiveKmPerSoc"], places=2)
+        self.assertEqual(7 * 24 * 3600,
+                         profile["expiresAt"] - profile["calculatedAt"])
 
     def test_current_journey_returns_inactive_without_session(self):
         result = self.module.handler(
@@ -435,6 +538,7 @@ class VehicleApiAuthorizationTests(unittest.TestCase):
                 "last_journey_id": "journey-2",
                 "journey_count": 2,
                 "duration_minutes": 48,
+                "distance_km": 30.0,
                 "energy_drawn_kwh": 2.7,
                 "energy_regen_kwh": 0.3,
                 "energy_net_kwh": 2.4,
@@ -459,6 +563,7 @@ class VehicleApiAuthorizationTests(unittest.TestCase):
             "consumptionKwhPer100Km": 8.0,
             "journeyCount": 2,
             "provisional": False,
+            "distanceComplete": True,
         }, body["driveSinceCharge"])
 
     def test_current_journey_adds_active_values_without_persisting_them(self):
@@ -474,12 +579,14 @@ class VehicleApiAuthorizationTests(unittest.TestCase):
                 "last_journey_id": "journey-1",
                 "journey_count": 1,
                 "duration_minutes": 20,
+                "distance_km": 18.0,
                 "energy_net_kwh": 1.2,
             },
             "journey": {
                 "active_id": "journey-2",
                 "started_at": 1_700_000_000_000,
                 "last_moving_at": 1_700_000_060_000,
+                "start_odometer": 1218.0,
                 "last_odometer": 1220.0,
                 "estimated_drawn_kwh": 0.4,
                 "estimated_regen_kwh": 0.1,
@@ -497,6 +604,104 @@ class VehicleApiAuthorizationTests(unittest.TestCase):
         self.assertAlmostEqual(7.5, body["consumptionKwhPer100Km"])
         self.assertEqual(2, body["journeyCount"])
         self.assertTrue(body["provisional"])
+        self.assertTrue(body["distanceComplete"])
+
+    def test_current_journey_does_not_mix_legacy_energy_with_odometer_distance(self):
+        reference_at = 1_699_999_000_000
+        self.journeys.items["alpha"] = {"chargingSummary": {
+            "last_charge_soc": 80,
+            "last_charge_odometer": 1200.0,
+            "last_charge_at": reference_at,
+        }}
+        self.journeys.items["journey#alpha"] = {
+            "driveSinceCharge": {
+                "reference_at": reference_at,
+                "last_journey_id": "journey-1",
+                "journey_count": 1,
+                "duration_minutes": 20,
+                "energy_net_kwh": 1.2,
+            },
+            "journey": {"latest_odometer": 1233.0},
+        }
+        result = self.module.handler(
+            rest_event(
+                "/api/vehicles/alpha/current-journey", "user-a", "alpha"
+            ), None
+        )
+        body = json.loads(result["body"])["driveSinceCharge"]
+        self.assertIsNone(body["distanceKm"])
+        self.assertIsNone(body["consumptionKwhPer100Km"])
+        self.assertFalse(body["distanceComplete"])
+
+    def test_current_journey_fails_closed_when_odometer_exceeds_paired_distance(self):
+        reference_at = 1_699_999_000_000
+        self.journeys.items["alpha"] = {"chargingDisplay": {
+            "last_reference_soc": 99,
+            "last_reference_odometer": 1200.0,
+            "last_charge_at": reference_at,
+        }}
+        self.journeys.items["journey#alpha"] = {
+            "driveSinceCharge": {
+                "reference_at": reference_at,
+                "last_journey_id": "journey-1",
+                "last_journey_at": 1_700_000_100_000,
+                "journey_count": 1,
+                "duration_minutes": 14,
+                "distance_km": 12.0,
+                "energy_net_kwh": 1.578,
+            },
+            "journey": {
+                "latest_odometer": 1220.0,
+                "latest_odometer_at": 1_700_000_200_000,
+                "last_completed_journey_id": "journey-1",
+            },
+        }
+        result = self.module.handler(
+            rest_event(
+                "/api/vehicles/alpha/current-journey", "user-a", "alpha"
+            ), None
+        )
+        body = json.loads(result["body"])["driveSinceCharge"]
+        self.assertIsNone(body["distanceKm"])
+        self.assertIsNone(body["consumptionKwhPer100Km"])
+        self.assertFalse(body["distanceComplete"])
+        self.assertEqual(20.0, body["odometerDistanceKm"])
+        self.assertEqual(8.0, body["distanceMismatchKm"])
+
+    def test_current_journey_fails_closed_for_unresolved_offline_drive(self):
+        reference_at = 1_699_999_000_000
+        self.journeys.items["alpha"] = {
+            "chargingDisplay": {
+                "last_reference_soc": 80,
+                "last_reference_odometer": 1200.0,
+                "last_charge_at": reference_at,
+                "offline_activity_status": "offline_drive",
+                "offline_activity_at": reference_at + 600_000,
+                "offline_distance_km": 6.0,
+            }
+        }
+        self.journeys.items["journey#alpha"] = {
+            "driveSinceCharge": {
+                "reference_at": reference_at,
+                "last_journey_id": "journey-1",
+                "journey_count": 1,
+                "duration_minutes": 20,
+                "distance_km": 18.0,
+                "energy_net_kwh": 1.2,
+            },
+            "journey": {"last_completed_journey_id": "journey-1"},
+        }
+        result = self.module.handler(
+            rest_event(
+                "/api/vehicles/alpha/current-journey", "user-a", "alpha"
+            ), None
+        )
+        body = json.loads(result["body"])["driveSinceCharge"]
+        self.assertIsNone(body["distanceKm"])
+        self.assertIsNone(body["consumptionKwhPer100Km"])
+        self.assertFalse(body["distanceComplete"])
+        self.assertEqual("offline_drive", body["offlineActivity"])
+        self.assertEqual(6.0, body["offlineDistanceKm"])
 
     def test_current_journey_accepts_reference_finalized_during_first_drive(self):
         reference_at = 1_700_000_075_000
@@ -510,6 +715,7 @@ class VehicleApiAuthorizationTests(unittest.TestCase):
             "active_id": "journey-first",
             "started_at": 1_700_000_000_000,
             "last_moving_at": 1_700_000_090_000,
+            "start_odometer": 1200.0,
             "last_odometer": 1201.0,
             "estimated_drawn_kwh": 0.08,
             "estimated_regen_kwh": 0.01,
@@ -522,6 +728,7 @@ class VehicleApiAuthorizationTests(unittest.TestCase):
         body = json.loads(result["body"])["driveSinceCharge"]
         self.assertTrue(body["provisional"])
         self.assertEqual(1, body["journeyCount"])
+        self.assertTrue(body["distanceComplete"])
         self.assertAlmostEqual(7.0, body["consumptionKwhPer100Km"])
 
     def test_new_charge_reference_hides_previous_aggregate(self):
@@ -549,6 +756,7 @@ class VehicleApiAuthorizationTests(unittest.TestCase):
         self.assertEqual(0, body["durationMinutes"])
         self.assertIsNone(body["consumptionKwhPer100Km"])
         self.assertEqual(0, body["journeyCount"])
+        self.assertTrue(body["distanceComplete"])
 
     def test_current_journey_exposes_open_display_charge_balance(self):
         self.journeys.items["alpha"] = {"chargingDisplay": {
@@ -584,6 +792,11 @@ class VehicleApiAuthorizationTests(unittest.TestCase):
             "stopped_at": 0,
             "start_soc": 72,
             "last_soc": 71,
+            "start_altitude_m": 400,
+            "last_altitude_m": 425,
+            "altitude_ascent_m": 31,
+            "altitude_descent_m": 6,
+            "altitude_sample_count": 8,
         }}
         self.history.items.extend([
             {
@@ -612,6 +825,9 @@ class VehicleApiAuthorizationTests(unittest.TestCase):
         self.assertTrue(body["active"])
         self.assertEqual("journey-17", body["journeyId"])
         self.assertEqual(1_700_000_040_000, body["startedAt"])
+        self.assertEqual(25, body["altitudeDeltaM"])
+        self.assertEqual(31, body["altitudeAscentM"])
+        self.assertEqual(6, body["altitudeDescentM"])
         self.assertEqual(
             [{"ts": 1_700_000_060_000, "speed": 23, "power": 4200}],
             body["points"],
@@ -649,6 +865,35 @@ class VehicleApiAuthorizationTests(unittest.TestCase):
         self.assertEqual(1_700_000_040_000, body["startedAt"])
         self.assertEqual(1_700_000_090_000, body["endedAt"])
         self.assertEqual(2, len(body["points"]))
+
+    def test_current_journey_exposes_trip_reset_distance_without_finalized_journey(self):
+        self.journeys.items["journey#alpha"] = {
+            "journey": {"active_id": None},
+            "tripReset": {
+                "reference_at": 1_700_000_040_000,
+                "reference_trip_km": 0.0,
+                "latest_at": 1_700_000_090_000,
+                "latest_trip_km": 0.5,
+                "reset_count": 2,
+            },
+            "driveSinceTripReset": {
+                "reference_at": 1_700_000_040_000,
+                "distance_km": None,
+                "duration_minutes": 0,
+                "energy_net_kwh": 0,
+                "journey_count": 0,
+            },
+        }
+        result = self.module.handler(
+            rest_event(
+                "/api/vehicles/alpha/current-journey", "user-a", "alpha"
+            ), None
+        )
+        body = json.loads(result["body"])
+        self.assertEqual(200, result["statusCode"])
+        self.assertEqual(0.5, body["driveSinceTripReset"]["distanceKm"])
+        self.assertEqual(0, body["driveSinceTripReset"]["durationMinutes"])
+        self.assertEqual(0, body["driveSinceTripReset"]["journeyCount"])
 
     def test_speed_history_is_averaged_per_api_resolution(self):
         self.history.items.extend([
@@ -696,6 +941,19 @@ class VehicleApiAuthorizationTests(unittest.TestCase):
         self.assertEqual(40.0, power_point["power"])
         self.assertEqual(-40, power_point["powerMin"])
         self.assertEqual(120, power_point["powerMax"])
+
+    def test_bm6_supply_history_exposes_distinct_source(self):
+        self.history.items.append({
+            "vehicleId": "alpha", "sampleKey": "supplyVoltage#1700000000",
+            "signal": "supplyVoltage", "sampledAt": 1_700_000_000_000,
+            "receivedAt": 1_700_000_100_000, "value": 12.64,
+            "source": "bm6-history-backfill-v1",
+        })
+        points = self.module.load_history(
+            "alpha", 1_699_999_900_000, 1_700_000_100_000, 300
+        )
+        supply_point = next(point for point in points if "supplyVoltage" in point)
+        self.assertEqual("bm6_ble_history", supply_point["supplySource"])
 
     def test_range_forecast_uses_valid_recent_trips_and_blends_small_sample(self):
         def item(signal, seconds, value):
@@ -765,6 +1023,26 @@ class LiveAuthorizationTests(unittest.TestCase):
         self.assertEqual(404, denied["statusCode"])
         self.assertNotIn("vehicleId", self.connections.items["c1"])
 
+    def test_viewer_can_subscribe_but_unknown_role_cannot(self):
+        self.connections.items["viewer"] = {
+            "connectionId": "viewer", "userSub": "viewer", "expiresAt": 1100
+        }
+        self.connections.items["unknown"] = {
+            "connectionId": "unknown", "userSub": "unknown", "expiresAt": 1100
+        }
+        self.access.assignments[("viewer", "alpha")] = ("ACTIVE", "VIEWER")
+        self.access.assignments[("unknown", "alpha")] = ("ACTIVE", "SUPPORT")
+        allowed = self.module.handler({
+            "requestContext": {"routeKey": "subscribe", "connectionId": "viewer"},
+            "body": json.dumps({"vehicleId": "alpha"}),
+        }, None)
+        denied = self.module.handler({
+            "requestContext": {"routeKey": "subscribe", "connectionId": "unknown"},
+            "body": json.dumps({"vehicleId": "alpha"}),
+        }, None)
+        self.assertEqual(200, allowed["statusCode"])
+        self.assertEqual(404, denied["statusCode"])
+
     def test_ping_does_not_extend_expiry(self):
         self.connections.items["c1"] = {
             "connectionId": "c1", "userSub": "user-a", "expiresAt": 1100
@@ -792,6 +1070,108 @@ class LiveAuthorizationTests(unittest.TestCase):
 
 
 class IngestAuthorizationTests(unittest.TestCase):
+    @staticmethod
+    def envelope_event(envelope, vehicle_id="alpha", received_at=1_800_000_000_000):
+        return {
+            "mqttTopic": f"mot/{vehicle_id}/telemetry/state/v1",
+            "receivedAt": received_at,
+            "payloadBase64": base64.b64encode(
+                json.dumps(envelope).encode("utf-8")
+            ).decode("ascii"),
+        }
+
+    def load_ingest(self, state, history=None, connections=None, management=None, scope="alpha"):
+        return load_lambda(
+            "StateIngestFunction",
+            {
+                "state": state,
+                "connections": connections or ConnectionTable(),
+                "access": AccessTable({("user-a", "alpha"): "ACTIVE"}),
+                "history": history or VehicleHistoryTable(),
+            },
+            {
+                "TABLE_NAME": "state", "CONNECTION_TABLE_NAME": "connections",
+                "ACCESS_TABLE_NAME": "access", "WEBSOCKET_API_ID": "api",
+                "WEBSOCKET_STAGE": "$default", "AWS_REGION": "eu-north-1",
+                "HISTORY_TABLE_NAME": "history", "HISTORY_ENABLED": "true",
+                "HISTORY_VEHICLE_ALLOWLIST": scope,
+                "HISTORY_CORE_INTERVAL_SECONDS": "300",
+                "HISTORY_MOTION_INTERVAL_SECONDS": "60",
+            },
+            management,
+        )
+
+    def test_history_default_covers_new_vehicle_and_empty_scope_blocks_it(self):
+        for scope, allowed in (("*", True), ("alpha", False), ("", False)):
+            module = self.load_ingest(MutableVehicleStateTable(), scope=scope)
+            self.assertEqual(allowed, module.is_history_candidate("new-vehicle", "display/soc"))
+
+    def test_state_envelope_normalizes_to_existing_scalar_contract(self):
+        state = MutableVehicleStateTable()
+        history = VehicleHistoryTable()
+        connections = ConnectionTable([
+            {"connectionId": "active", "userSub": "user-a", "expiresAt": 2_000_000_000},
+        ])
+        management = FakeManagement()
+        module = self.load_ingest(state, history, connections, management)
+        module.time = types.SimpleNamespace(time=lambda: 1_800_000_000)
+        envelope = {
+            "version": 1, "vehicleId": "alpha", "deviceId": "mot-c6-01",
+            "sequence": 7, "sampledAt": 1_800_000_000_000,
+            "values": {
+                "display/soc": 72.5,
+                "charging/plugged": False,
+                "bms/pack_voltage": 51.234,
+                "system/supply_temperature_valid": False,
+                "system/supply_temperature_stale": False,
+                "system/supply_temperature_c": 21.4,
+                "system/supply_temperature_source": "bm6_ble",
+                "system/supply_temperature_source_age_s": 3,
+                "vehicle/vcu_software_version": "7.23.1885",
+                "vehicle/ipc_software_version": "1.3.0",
+                "vehicle/bdu_software_version": "1.1.0",
+            },
+        }
+        result = module.handler(self.envelope_event(envelope), None)
+        self.assertEqual("telemetry-state-v1", result["format"])
+        self.assertEqual(11, result["signals"])
+        self.assertEqual(11, result["stored"])
+        self.assertEqual(72.5, float(state.items[("alpha", "display/soc")]["value"]))
+        self.assertIs(False, state.items[("alpha", "charging/plugged")]["value"])
+        self.assertIs(
+            False,
+            state.items[("alpha", "system/supply_temperature_valid")]["value"],
+        )
+        self.assertEqual(
+            21.4,
+            float(state.items[("alpha", "system/supply_temperature_c")]["value"]),
+        )
+        self.assertEqual(
+            "1.3.0",
+            state.items[("alpha", "vehicle/ipc_software_version")]["value"],
+        )
+        self.assertEqual(11, len(management.posts))
+        live = json.loads(management.posts[0]["Data"])
+        self.assertEqual("telemetry", live["type"])
+        self.assertIn("topicSuffix", live)
+
+    def test_state_envelope_rejects_identity_and_type_before_writes(self):
+        state = MutableVehicleStateTable()
+        module = self.load_ingest(state)
+        base = {
+            "version": 1, "vehicleId": "other", "deviceId": "mot-c6-01",
+            "sequence": 1, "sampledAt": 1_800_000_000_000,
+            "values": {"display/soc": 72},
+        }
+        result = module.handler(self.envelope_event(base), None)
+        self.assertFalse(result["accepted"])
+        self.assertEqual({}, state.items)
+        base["vehicleId"] = "alpha"
+        base["values"] = {"display/soc": True}
+        result = module.handler(self.envelope_event(base), None)
+        self.assertFalse(result["accepted"])
+        self.assertEqual({}, state.items)
+
     def test_backfill_topics_never_reach_live_state_or_websocket(self):
         state = VehicleStateTable()
         connections = ConnectionTable([
@@ -814,10 +1194,13 @@ class IngestAuthorizationTests(unittest.TestCase):
             },
             management,
         )
-        for suffix in ("history/backfill/v1", "history/backfill/ack/v1"):
+        for suffix in (
+            "history/backfill/v1", "history/backfill/ack/v1",
+            "journey/backfill/v1", "journey/backfill/ack/v1",
+        ):
             result = module.handler({"mqttTopic": f"mot/alpha/{suffix}"}, None)
             self.assertEqual(
-                {"accepted": False, "reason": "history_backfill_isolated"}, result
+                {"accepted": False, "reason": "backfill_isolated"}, result
             )
         self.assertEqual([], management.posts)
 
@@ -1044,18 +1427,24 @@ class IngestAuthorizationTests(unittest.TestCase):
 
 
 class OfflineHistoryBackfillTests(unittest.TestCase):
-    def load(self, history):
+    def load(self, history, scope="cache-b025-n16-01"):
         return load_lambda(
             "OfflineHistoryBackfillFunction",
             {"history": history},
             {
                 "HISTORY_TABLE_NAME": "history",
-                "VEHICLE_ALLOWLIST": "cache-b025-n16-01",
+                "VEHICLE_ALLOWLIST": scope,
                 "RETENTION_DAYS": "31",
                 "MAX_BATCH_SAMPLES": "60",
                 "MAX_SAMPLE_AGE_SECONDS": "2678400",
             },
         )
+
+    def test_default_scope_accepts_new_vehicle_but_not_invalid_topic(self):
+        module = self.load(VehicleHistoryTable(), scope="*")
+        self.assertEqual("new-vehicle", module.parse_topic("mot/new-vehicle/history/backfill/v1"))
+        with self.assertRaises(module.Rejected):
+            module.parse_topic("mot/+/history/backfill/v1")
 
     @staticmethod
     def event(envelope, topic="mot/cache-b025-n16-01/history/backfill/v1"):
@@ -1067,7 +1456,7 @@ class OfflineHistoryBackfillTests(unittest.TestCase):
             ).decode("ascii"),
         }
 
-    def test_accepts_only_allowlisted_soc_speed_and_deduplicates(self):
+    def test_accepts_allowlisted_soc_speed_supply_voltage_and_deduplicates(self):
         history = VehicleHistoryTable()
         module = self.load(history)
         envelope = {
@@ -1077,13 +1466,69 @@ class OfflineHistoryBackfillTests(unittest.TestCase):
             "samples": [
                 {"signal": "soc", "sampledAt": 1_799_999_700_000, "value": 72},
                 {"signal": "speed", "sampledAt": 1_799_999_760_000, "value": 34.5},
+                {"signal": "supplyVoltage", "sampledAt": 1_799_999_880_000, "value": 12.42},
             ],
         }
         first = module.handler(self.event(envelope), None)
         second = module.handler(self.event(envelope), None)
-        self.assertEqual((2, 0), (first["stored"], first["duplicates"]))
-        self.assertEqual((0, 2), (second["stored"], second["duplicates"]))
-        self.assertEqual(2, len(history.items))
+        self.assertEqual((3, 0), (first["stored"], first["duplicates"]))
+        self.assertEqual((0, 3), (second["stored"], second["duplicates"]))
+        self.assertEqual(3, len(history.items))
+        supply = next(item for item in history.items if item["signal"] == "supplyVoltage")
+        self.assertEqual("bm2-history-backfill-v1", supply["source"])
+
+    def test_rejects_implausible_supply_voltage(self):
+        history = VehicleHistoryTable()
+        module = self.load(history)
+        envelope = {
+            "version": 1,
+            "vehicleId": "cache-b025-n16-01",
+            "batchId": "boot-bad-voltage",
+            "samples": [
+                {"signal": "supplyVoltage", "sampledAt": 1_799_999_880_000, "value": 24.0},
+            ],
+        }
+        result = module.handler(self.event(envelope), None)
+        self.assertFalse(result["accepted"])
+        self.assertEqual([], history.items)
+
+    def test_accepts_bm6_supply_voltage_with_30_minute_bucket(self):
+        history = VehicleHistoryTable()
+        module = self.load(history)
+        envelope = {
+            "version": 1,
+            "vehicleId": "cache-b025-n16-01",
+            "batchId": "bm6-history-0001",
+            "samples": [{
+                "signal": "supplyVoltage",
+                "sampledAt": 1_799_999_999_000,
+                "value": 12.64,
+                "source": "bm6-history-backfill-v1",
+            }],
+        }
+        result = module.handler(self.event(envelope), None)
+        self.assertTrue(result["accepted"])
+        self.assertEqual("bm6-history-backfill-v1", history.items[0]["source"])
+        self.assertEqual("supplyVoltage#1799998200", history.items[0]["sampleKey"])
+
+    def test_rejects_unknown_supply_history_source(self):
+        history = VehicleHistoryTable()
+        module = self.load(history)
+        envelope = {
+            "version": 1,
+            "vehicleId": "cache-b025-n16-01",
+            "batchId": "unknown-source",
+            "samples": [{
+                "signal": "supplyVoltage",
+                "sampledAt": 1_799_999_880_000,
+                "value": 12.64,
+                "source": "untrusted",
+            }],
+        }
+        result = module.handler(self.event(envelope), None)
+        self.assertFalse(result["accepted"])
+        self.assertEqual("invalid_sample_source", result["reason"])
+        self.assertEqual([], history.items)
 
     def test_rejects_wrong_vehicle_without_writing(self):
         history = VehicleHistoryTable()

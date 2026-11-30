@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#07111f">
   <meta name="description" content="Der MOT Onboarding- und Zugriffsprozess in drei Phasen.">
   <title>MOT Onboarding</title>
-  <link rel="stylesheet" href="../css/site.css?v=20260829-4">
+  <link rel="stylesheet" href="../css/site.css?v=20261015-1">
 </head>
 <body data-page="onboarding">
   <a class="skip-link" href="#main" data-i18n="skip">Zum Inhalt springen</a>
@@ -44,10 +44,44 @@
       </div>
         <p class="phase-detail" id="phase-detail" aria-live="polite"></p>
       </div>
+      <section class="onboarding-process" data-language-only="de" aria-labelledby="process-title">
+        <div class="process-heading">
+          <p class="eyebrow">Deutscher Pilotablauf</p>
+          <h2 id="process-title">Adapter in zwei Neustarts einrichten</h2>
+          <p>Zwischen den beiden Neustarts werden alle Wizard-Seiten ohne Unterbruch durchlaufen.</p>
+        </div>
+        <ol class="process-steps">
+          <li><span>1</span><div><strong>Portal-Konto aktivieren</strong><p>Cognito-Einladung öffnen, eigenes Portal-Passwort setzen und E-Mail bestätigen. Das ist bereits vor der Adaptereinrichtung möglich.</p></div></li>
+          <li><span>2</span><div><strong>Mit dem Adapter verbinden</strong><p>Mit <b>MOT-xxxx</b> verbinden, <a href="http://192.168.4.1/">http://192.168.4.1/</a> öffnen und als <b>setup</b> mit dem Passwort des Inventarblatts anmelden.</p></div></li>
+          <li class="restart-step"><span>↻</span><div><strong>Admin-Passwort setzen · Neustart 1</strong><p>Das neue Admin-/Hotspot-Passwort zweimal eingeben und <b>Secure device &amp; reboot</b> wählen. Danach erneut mit <b>MOT-xxxx</b> und dem neuen Passwort verbinden und als <b>admin</b> anmelden.</p></div></li>
+          <li><span>3</span><div><strong>Wizard ohne Zwischenneustart durchlaufen</strong><p>Hardware, Home- und optional Mobile/WiFi2 (2,4 GHz), CAN sowie Dienste speichern. Auf jeder Seite mit <b>Next</b> oder <b>Save … &amp; continue</b> weitergehen.</p></div></li>
+          <li class="restart-step"><span>↻</span><div><strong>Einstellungen anwenden · Neustart 2</strong><p>Auf <b>Review and apply</b> die Angaben prüfen und <b>Apply settings &amp; restart</b> wählen. Danach nochmals mit <b>MOT-xxxx</b> verbinden, <a href="http://192.168.4.1/">192.168.4.1</a> öffnen und als <b>admin</b> anmelden.</p></div></li>
+          <li><span>4</span><div><strong>Validieren und abschliessen</strong><p><b>Start validation</b> ausführen und anschliessend <b>Complete onboarding</b> wählen. Erst danach wird der lokale Hotspot bei stabiler Home-/Mobile-WLAN-Verbindung deaktiviert.</p></div></li>
+          <li><span>5</span><div><strong>Fahrzeug im Portal verbinden</strong><p>MOT stellt nach dem ersten Telemetrie-Lebenszeichen den Einmal-Claim bereit. Im Portal <b>Fahrzeug verbinden</b> wählen und den Claim eingeben.</p></div></li>
+        </ol>
+        <p class="process-note"><strong>Fallback:</strong> Ist kein konfiguriertes WLAN erreichbar, wird <b>MOT-xxxx</b> wieder aktiv. Der lokale Zugriff erfolgt dann als <b>admin</b> über <a href="http://192.168.4.1/">http://192.168.4.1/</a>.</p>
+      </section>
+      <section class="onboarding-process" data-language-only="en" aria-labelledby="process-title-en">
+        <div class="process-heading">
+          <p class="eyebrow">English pilot process</p>
+          <h2 id="process-title-en">Set up the adapter with two restarts</h2>
+          <p>Complete every wizard page without interruption between the two restarts.</p>
+        </div>
+        <ol class="process-steps">
+          <li><span>1</span><div><strong>Activate the portal account</strong><p>Open the Cognito invitation, set your own portal password and confirm your email address. This can be completed before setting up the adapter.</p></div></li>
+          <li><span>2</span><div><strong>Connect to the adapter</strong><p>Connect to <b>MOT-xxxx</b>, open <a href="http://192.168.4.1/">http://192.168.4.1/</a> and sign in as <b>setup</b> using the password on the inventory sheet.</p></div></li>
+          <li class="restart-step"><span>↻</span><div><strong>Set the admin password · restart 1</strong><p>Enter the new admin/hotspot password twice and select <b>Secure device &amp; reboot</b>. Then reconnect to <b>MOT-xxxx</b> using the new password and sign in as <b>admin</b>.</p></div></li>
+          <li><span>3</span><div><strong>Complete the wizard without an intermediate restart</strong><p>Save the hardware, Home and optional Mobile/WiFi2 (2.4 GHz), CAN and service settings. Continue on each page with <b>Next</b> or <b>Save … &amp; continue</b>.</p></div></li>
+          <li class="restart-step"><span>↻</span><div><strong>Apply the settings · restart 2</strong><p>Review the settings on <b>Review and apply</b>, then select <b>Apply settings &amp; restart</b>. Reconnect to <b>MOT-xxxx</b>, open <a href="http://192.168.4.1/">192.168.4.1</a> and sign in as <b>admin</b> again.</p></div></li>
+          <li><span>4</span><div><strong>Validate and finish</strong><p>Run <b>Start validation</b>, then select <b>Complete onboarding</b>. Only after this step does the local hotspot switch off when the Home/Mobile Wi-Fi connection is stable.</p></div></li>
+          <li><span>5</span><div><strong>Link the vehicle in the portal</strong><p>After the first telemetry signal, MOT provides the one-time claim. In the portal select <b>Connect vehicle</b> and enter the claim.</p></div></li>
+        </ol>
+        <p class="process-note"><strong>Fallback:</strong> If no configured Wi-Fi network is reachable, <b>MOT-xxxx</b> becomes active again. Sign in locally as <b>admin</b> at <a href="http://192.168.4.1/">http://192.168.4.1/</a>.</p>
+      </section>
     </section>
   </main>
   <footer><img src="../img/mot-logo.svg" alt="Microlino Open Telemetry"><p data-i18n="footerTagline">Open Source · Local-first · Datenschutzbewusst</p><div><a href="mailto:support@microlino-open-telemetry.ch" data-i18n="contact">Kontakt</a><a href="../" data-i18n="backHome">Zur Startseite</a></div></footer>
-  <script src="../js/i18n.js?v=20260904-it1"></script>
-  <script src="../js/onboarding-flow.js?v=20260829-2"></script>
+  <script src="../js/i18n.js?v=20261015-1"></script>
+  <script src="../js/onboarding-flow.js?v=20260925-onboarding1"></script>
 </body>
 </html>

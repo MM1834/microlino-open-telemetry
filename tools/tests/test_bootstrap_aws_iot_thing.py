@@ -25,6 +25,7 @@ class BootstrapAwsIotThingTests(unittest.TestCase):
             "history/backfill/ack/v1",
             "journey/backfill/ack/v1",
             "charge/backfill/ack/v1",
+            "range/profile/v1",
         ):
             self.assertIn(f"topicfilter/mot/${{VEHICLE_ID}}/{suffix}", SCRIPT)
             self.assertIn(f"topic/mot/${{VEHICLE_ID}}/{suffix}", SCRIPT)

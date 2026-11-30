@@ -250,16 +250,25 @@ def operate(args, bootstrap: AwsCli) -> dict[str, Any]:
         raise ApprovalError("reason must be a non-personal reference token")
     if not 1 <= args.expires_days <= 90:
         raise ApprovalError("expires-days must be between 1 and 90")
-    supplied_phone = args.phone_e164
-    if supplied_phone is None:
-        supplied_phone = getpass.getpass("Swiss destination in E.164 form: ")
-    phone = normalized_phone(supplied_phone)
-    fingerprint = destination_fingerprint(phone)
-    approved_country = "CH" if phone.startswith("+41") else "DE"
-
+    if args.phone_e164 and args.use_stored_phone:
+        raise ApprovalError("choose either --phone-e164 or --use-stored-phone")
     outputs = stack_outputs(bootstrap, args.stack_name, args.region)
     operator = identity_arn(bootstrap, args.region)
     aws = bootstrap.assume(outputs["SmsApprovalAdminRoleArn"], args.region)
+
+    supplied_phone = args.phone_e164
+    if args.use_stored_phone:
+        preference = get_item(aws, args.preference_table_name, {
+            "vehicleId": {"S": vehicle_id}, "userSub": {"S": user_sub},
+        }, args.region)
+        supplied_phone = s(preference, "phoneE164")
+        if not supplied_phone or preference.get("smsConfirmed", {}).get("BOOL") is not True:
+            raise ApprovalError("stored SMS destination is absent or not confirmed")
+    elif supplied_phone is None:
+        supplied_phone = getpass.getpass("SMS destination in E.164 form: ")
+    phone = normalized_phone(supplied_phone)
+    fingerprint = destination_fingerprint(phone)
+    approved_country = "CH" if phone.startswith("+41") else "DE"
 
     access_table = args.access_table_name
     if not active_access(aws, access_table, user_sub, vehicle_id, args.region):
@@ -330,11 +339,19 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--stack-name", default="mot-dev-notifications")
     result.add_argument("--region", default="eu-north-1")
     result.add_argument("--access-table-name", default="mot-dev-user-vehicle-access")
+    result.add_argument(
+        "--preference-table-name", default="mot-dev-notification-preferences",
+    )
     result.add_argument("--user-sub", required=True)
     result.add_argument("--vehicle-id", required=True)
-    result.add_argument(
+    phone_source = result.add_mutually_exclusive_group()
+    phone_source.add_argument(
         "--phone-e164",
         help="Swiss E.164 destination; omit to enter it without shell history.",
+    )
+    phone_source.add_argument(
+        "--use-stored-phone", action="store_true",
+        help="Use the confirmed destination in the exact user/vehicle preference.",
     )
     result.add_argument("--expires-days", type=int, default=30)
     result.add_argument("--reason", default="sms-001-controlled-pilot")

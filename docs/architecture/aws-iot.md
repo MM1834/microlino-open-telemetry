@@ -4,7 +4,7 @@
 >
 > **Audience:** Developer, administrator and security reviewer
 >
-> **Last verified:** Live path 2026-08-03 against code and AWS; history 2026-08-04 locally only
+> **Last verified:** Existing live path in AWS; REV34 envelope repository candidate 2026-09-26
 
 ## Implemented data path
 
@@ -27,6 +27,12 @@ flowchart LR
 ```
 
 The browser never receives device certificates or private keys.
+
+An optional repository-qualified private integration fetches authorized Vehicle
+API snapshots from the ioBroker node and relays versioned envelopes to its local
+TLS MQTT broker. This pull path requires no inbound broker reachability and stores
+no broker credential in AWS. See [Authorized AWS snapshot bridge to private
+MQTT](../tools/aws-private-mqtt-bridge.md).
 
 ## Identity domains
 
@@ -87,13 +93,43 @@ operator inputs and are ignored by Git.
 mot/<vehicleId>/display/...
 mot/<vehicleId>/charging/...
 mot/<vehicleId>/bms/...
+mot/<vehicleId>/access/...
 mot/<vehicleId>/location/...
 mot/<vehicleId>/system/...
 mot/<vehicleId>/status/...
+mot/<vehicleId>/range/profile/v1
 ```
 
 The current IoT Rule consumes `mot/#`. Per-device IoT policy enforcement and
 server-side vehicle access enforcement remain distinct controls.
+
+The optional range-profile candidate is the first bounded cloud-to-adapter
+value in this namespace. An authorized OWNER request to the vehicle range
+forecast endpoint publishes one retained, versioned profile to the exact
+vehicle topic. The adapter policy grants only subscribe/receive for its own
+vehicle ID. The adapter rejects mismatched identity, stale revision, invalid
+bounds or expiry, persists only the last validated profile and computes the
+current range locally from live SOC. This retained topic is not a general remote
+configuration framework and carries no command or actuator semantics.
+
+REV34 adds `mot/<vehicleId>/telemetry/state/v1` for the periodic C6 state. The
+firmware sends one bounded JSON envelope instead of the previous scalar burst.
+The State-ingestion and Notification Lambdas detect this exact suffix, validate
+identity, timestamp, sequence, size, key allowlist and value types, then reuse
+the existing scalar processing internally. Older firmware continues publishing
+scalar suffixes with no per-vehicle migration switch. Consequently DynamoDB
+State rows, History samples, live WebSocket events, notification state and the
+authorized Vehicle API JSON retain their existing shape.
+
+This first migration slice reduces device MQTT publishes and external IoT Rule/
+Lambda invocations. It intentionally still performs one State write per included
+logical signal to keep every downstream contract stable; a later storage-layout
+optimization must be measured and versioned independently. The backend changes
+were deployed narrowly on 2026-09-26 and passed direct plus productive-IoT smoke
+tests for valid/invalid Envelope and legacy scalar coexistence. The intentionally
+direct code/rule rollout avoided unrelated CloudFormation drift; encrypted
+rollback artifacts are retained and the next reviewed stack update must
+reconcile the known code/rule drift from the repository template.
 
 The state-ingestion Lambda stores topic suffixes generically, so the repository's
 new pack voltage/current/power and provisional cell-extrema suffixes need no
@@ -101,11 +137,11 @@ backend schema migration. Portal rendering and all three firmware-family
 publishers are implemented. The C6 AWS profiles compile, but C6 credentials,
 physical WiFi/TLS publication and hosted-portal display remain unvalidated.
 
-## History pilot
+## History and offline-cache backfill
 
-The repository now contains a disabled-by-default bounded history side path and an
-authorized history endpoint. It is not yet deployed or AWS-validated. See
-[Telemetry history pilot](telemetry-history.md).
+The AWS standard enables bounded History and offline-cache backfill for all
+vehicle IDs. Portal reads remain scoped to authorized vehicle assignments.
+See [Telemetry History](telemetry-history.md) for the adapter-side prerequisites.
 
 ## Isolated offline-cache test lane
 

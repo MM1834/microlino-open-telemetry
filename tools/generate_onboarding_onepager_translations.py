@@ -21,8 +21,8 @@ CONTENT = {
         "flow": "Process", "pilot": "PILOT",
         "steps": [
             ("Request and activate the MOT Portal account", "If you do not have one, request an MOT account, open the Cognito invitation, set your own portal password and confirm your email. This can be done before device setup."),
-            ("Secure local access", "Connect to the MOT-xxxx Wi-Fi access point using the password on the inventory sheet, open http://192.168.4.1 and sign in as setup. Enter the new admin/hotspot password twice. Then reconnect to MOT-xxxx with the new password and sign in as admin."),
-            ("Complete the wizard", "Check the hardware; GPS is enabled by default when detected. Configure Home and optionally Mobile/WiFi2 (2.4 GHz; iPhone: Maximize Compatibility), confirm the CAN profiles, select optional local services and start validation. The wizard resumes after restarts."),
+            ("Secure local access - restart 1", "Connect to MOT-xxxx using the password on the inventory sheet, open http://192.168.4.1 and sign in as setup. Enter the new admin/hotspot password twice and select Secure device & reboot. The adapter restarts immediately."),
+            ("Reconnect and complete the wizard - restart 2", "Reconnect to MOT-xxxx using the new password, open http://192.168.4.1 and sign in as admin. Complete all wizard pages without an intermediate restart. On Review and apply select Apply settings & restart; reconnect once more, sign in as admin, start validation and select Complete onboarding."),
             ("Connect device, vehicle and portal", "MOT provisions the inventory, AWS device identity and vehicle ID. Briefly switch on the vehicle, verify the first telemetry and create a one-time claim. In the portal choose Connect vehicle and enter the claim code once."),
             ("Verify completion", "Check the online status and plausible values. After the wizard, local access uses the active Wi-Fi and displayed IP address; the address may change and appears in the MOT Portal after linking. If no configured Wi-Fi is reachable, MOT-xxxx returns."),
         ],
@@ -30,7 +30,7 @@ CONTENT = {
         "optional_intro": "These services can be enabled during onboarding or later. They do not block the account, vehicle link or adapter operation.",
         "services": [("History", "MOT enables the vehicle ID administratively."), ("Email", "Enable per vehicle in the portal, confirm the destination/subscription, and have MOT verify the effective state."), ("SMS", "Verify the number, wait for MOT pilot approval, then enable SMS for the vehicle and save.")],
         "stop": "Stop and contact MOT", "stop_body": "If the MOT access point or sign-in is missing, validation reports an error, CAN counters do not increase, AWS/portal remains offline, the claim fails, or another vehicle is visible. Never send passwords, claim/SMS codes or certificates.",
-        "footer": "MOT pilot guide - never configure the adapter while driving", "date": "Version 27.08.2026 | Page 1/1",
+        "footer": "MOT pilot guide - never configure the adapter while driving", "date": "Version 25.09.2026 | Page 1/1",
     },
     "fr": {
         "filename": "MOT_Pilot_Onboarding_OnePager_FR.pdf",
@@ -83,7 +83,7 @@ def generate_language(content):
     c.setFont("Helvetica-Bold", 9); c.setFillColor(ORANGE); c.drawString(margin+content_w/2+8, y-13, content["safety"])
     paragraph(c, content["safety_body"], margin+content_w/2+8, y-25, content_w/2-16, size=7.8, leading=9.1)
     y -= box_h+18; c.setFillColor(GREEN); c.setFont("Helvetica-Bold", 14); c.drawString(margin, y, content["flow"]); y -= 8
-    heights = [55, 65, 65, 57, 62]
+    heights = [55, 65, 77, 57, 58]
     for index, ((title, body), step_height) in enumerate(zip(content["steps"], heights), 1):
         y = step(c, index, "MOT" if index == 4 else "PILOT", title, body, margin, y, content_w, step_height, content["pilot"])
     y -= 10; optional_h = 112

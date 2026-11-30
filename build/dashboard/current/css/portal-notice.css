@@ -1,0 +1,21 @@
+#portal-notice-card {
+  border-inline-start: 4px solid var(--amber, #ffc247);
+}
+
+.drive-header > .drive-notice {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.drive-header .drive-notice-link:not([hidden]) {
+  display: block;
+  padding: .5rem .75rem;
+  color: inherit;
+  font-size: .9rem;
+}
+
+@media (max-width: 900px) {
+  #portal-notice:not(.drive-notice) {
+    order: 12;
+  }
+}

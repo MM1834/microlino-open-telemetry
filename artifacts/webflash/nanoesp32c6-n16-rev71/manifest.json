@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "target": "nanoesp32c6-n16",
+  "version": "C6-001-REV71-AWS",
+  "chipFamily": "ESP32-C6",
+  "flashSizeBytes": 16777216,
+  "writePlan": [
+    {
+      "offset": 65536,
+      "size": 2088288
+    }
+  ],
+  "artifact": {
+    "file": "mot-nanoesp32c6-n16-c6-001-rev71-aws-a84a122b0320.bin",
+    "size": 2088288,
+    "sha256": "a84a122b0320d972529d292630a3f77e59ea99b45404c247bb8a014e85daae10"
+  },
+  "preserves": [
+    "nvs",
+    "otadata",
+    "littlefs",
+    "awsCredentials"
+  ],
+  "factoryErase": false
+}

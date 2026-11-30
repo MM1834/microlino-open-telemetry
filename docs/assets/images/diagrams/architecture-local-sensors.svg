@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="1440" height="860" viewBox="0 0 1440 860" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
+  <title id="title">Microlino Open Telemetry architecture with local vehicle sensors</title>
+  <desc id="desc">The Microlino, an assigned 12-volt battery monitor and four assigned tyre-pressure sensors feed the MOT adapter. The adapter serves the local WebUI, encrypted MOT Display, optional local services and the authenticated cloud portal.</desc>
+  <defs>
+    <linearGradient id="header" x1="0" x2="1"><stop stop-color="#071827"/><stop offset="1" stop-color="#12324a"/></linearGradient>
+    <style>
+      .bg{fill:#f8fafc}.panel{fill:#fff;stroke:#cbd5e1;stroke-width:2}.edge{fill:#ecfeff;stroke:#0891b2;stroke-width:2.5}.active{fill:#f0fdf4;stroke:#22c55e;stroke-width:2}.planned{fill:#fff7ed;stroke:#f59e0b;stroke-width:2;stroke-dasharray:8 6}.cloud{fill:#eef2ff;stroke:#6366f1;stroke-width:2}.title{font:800 30px system-ui,-apple-system,"Segoe UI",sans-serif;fill:#fff}.subtitle{font:500 15px system-ui,-apple-system,"Segoe UI",sans-serif;fill:#bae6fd}.group{font:800 16px system-ui,-apple-system,"Segoe UI",sans-serif;fill:#334155;letter-spacing:.08em}.label{font:750 17px system-ui,-apple-system,"Segoe UI",sans-serif;fill:#0f172a;text-anchor:middle}.small{font:500 13px system-ui,-apple-system,"Segoe UI",sans-serif;fill:#475569;text-anchor:middle}.note{font:500 13px system-ui,-apple-system,"Segoe UI",sans-serif;fill:#64748b}.line{fill:none;stroke:#334155;stroke-width:2.5;marker-end:url(#arrow)}.dash{fill:none;stroke:#f59e0b;stroke-width:2.5;stroke-dasharray:8 6;marker-end:url(#arrowAmber)}.ble{fill:none;stroke:#0891b2;stroke-width:3;marker-end:url(#arrowCyan)}
+    </style>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0 0v6l9-3z" fill="#334155"/></marker>
+    <marker id="arrowAmber" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0 0v6l9-3z" fill="#f59e0b"/></marker>
+    <marker id="arrowCyan" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0 0v6l9-3z" fill="#0891b2"/></marker>
+  </defs>
+  <rect class="bg" width="1440" height="860"/>
+  <rect width="1440" height="105" fill="url(#header)"/>
+  <text x="720" y="45" class="title" text-anchor="middle">Microlino Open Telemetry · System architecture</text>
+  <text x="720" y="75" class="subtitle" text-anchor="middle">Passive vehicle data · locally assigned sensors · local-first display · optional cloud</text>
+
+  <text x="55" y="145" class="group">VEHICLE AND LOCAL SENSORS</text>
+  <rect x="40" y="165" width="300" height="565" rx="24" class="panel"/>
+  <rect x="70" y="205" width="240" height="92" rx="16" class="panel"/>
+  <text x="190" y="240" class="label">Microlino</text><text x="190" y="266" class="small">Standard CAN + Display CAN</text>
+  <rect x="70" y="345" width="240" height="112" rx="16" class="active"/>
+  <text x="190" y="380" class="label">12-V battery monitor</text><text x="190" y="407" class="small">assigned BLE identity</text><text x="190" y="431" class="small">controlled pilot</text>
+  <rect x="70" y="505" width="240" height="142" rx="16" class="active"/>
+  <text x="190" y="540" class="label">Tyre-pressure sensors</text><text x="190" y="568" class="small">front left · front right</text><text x="190" y="592" class="small">rear left · rear right</text><text x="190" y="620" class="small">controlled B.025 pilot</text>
+
+  <text x="430" y="145" class="group">EDGE TRUST BOUNDARY</text>
+  <rect x="390" y="165" width="350" height="565" rx="24" class="edge"/>
+  <text x="565" y="218" class="label">MOT adapter</text><text x="565" y="245" class="small">authoritative decoder and sensor owner</text>
+  <rect x="435" y="290" width="260" height="80" rx="14" class="panel"/><text x="565" y="320" class="label">Validation</text><text x="565" y="346" class="small">identity · protocol · plausibility</text>
+  <rect x="435" y="405" width="260" height="80" rx="14" class="panel"/><text x="565" y="435" class="label">Shared telemetry</text><text x="565" y="461" class="small">freshness and bounded history</text>
+  <rect x="435" y="520" width="260" height="80" rx="14" class="panel"/><text x="565" y="550" class="label">Local administration</text><text x="565" y="576" class="small">WebUI · assignment · recovery</text>
+  <text x="565" y="660" class="small">No vehicle control · no assignment from cloud</text>
+
+  <text x="825" y="145" class="group">LOCAL OUTPUTS</text>
+  <rect x="790" y="165" width="270" height="565" rx="24" class="panel"/>
+  <rect x="825" y="225" width="200" height="108" rx="16" class="edge"/><text x="925" y="260" class="label">MOT Display</text><text x="925" y="287" class="small">encrypted bounded BLE</text><text x="925" y="310" class="small">works without Internet</text>
+  <rect x="825" y="385" width="200" height="92" rx="16" class="panel"/><text x="925" y="420" class="label">Local WebUI</text><text x="925" y="447" class="small">setup and diagnostics</text>
+  <rect x="825" y="530" width="200" height="92" rx="16" class="panel"/><text x="925" y="565" class="label">MQTT / ABRP</text><text x="925" y="592" class="small">optional direct paths</text>
+
+  <text x="1145" y="145" class="group">OPTIONAL CLOUD</text>
+  <rect x="1110" y="165" width="290" height="565" rx="24" class="panel"/>
+  <rect x="1150" y="245" width="210" height="100" rx="16" class="cloud"/><text x="1255" y="280" class="label">AWS IoT</text><text x="1255" y="307" class="small">MQTT/TLS · X.509 identity</text>
+  <rect x="1150" y="440" width="210" height="116" rx="16" class="cloud"/><text x="1255" y="475" class="label">MOT Portal</text><text x="1255" y="502" class="small">authorized live state</text><text x="1255" y="526" class="small">and bounded history</text>
+
+  <path d="M310 251H390" class="line"/><text x="350" y="238" class="note" text-anchor="middle">CAN</text>
+  <path d="M310 401C350 401 350 330 435 330" class="ble"/>
+  <path d="M310 576C360 576 360 350 435 350" class="ble"/>
+  <path d="M695 445C755 445 760 279 825 279" class="ble"/>
+  <path d="M695 560H825" class="line"/>
+  <path d="M695 475C770 640 770 576 825 576" class="line"/>
+  <path d="M740 445C930 390 1010 295 1150 295" class="line"/>
+  <path d="M1255 345V440" class="line"/>
+
+  <rect x="40" y="770" width="1360" height="62" rx="18" class="panel"/>
+  <line x1="75" y1="801" x2="130" y2="801" class="line"/><text x="150" y="806" class="note">active or validated path</text>
+  <line x1="370" y1="801" x2="425" y2="801" class="ble"/><text x="445" y="806" class="note">assigned fresh BLE sensor path</text>
+  <text x="970" y="806" class="note">12-V and TPMS: controlled pilots</text>
+</svg>

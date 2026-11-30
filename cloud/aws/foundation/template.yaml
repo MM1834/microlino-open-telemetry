@@ -21,7 +21,7 @@ Parameters:
 
   EnableTelemetryHistory:
     Type: String
-    Default: "false"
+    Default: "true"
     AllowedValues: ["true", "false"]
     Description: Enables the bounded pilot history side path. Live state remains independent.
 
@@ -33,9 +33,9 @@ Parameters:
 
   HistoryVehicleAllowlist:
     Type: String
-    Default: ""
-    AllowedPattern: '^$|^[a-z0-9][a-z0-9_-]{0,63}(,[a-z0-9][a-z0-9_-]{0,63})*$'
-    Description: Comma-separated pilot vehicles. Empty means no history writes.
+    Default: "*"
+    AllowedPattern: '^\*$|^$|^[a-z0-9][a-z0-9_-]{0,63}(,[a-z0-9][a-z0-9_-]{0,63})*$'
+    Description: All vehicle IDs (*), an explicit list, or empty to disable writes.
 
   HistoryRetentionDays:
     Type: Number
@@ -101,15 +101,15 @@ Parameters:
 
   EnableOfflineHistoryBackfill:
     Type: String
-    Default: "false"
+    Default: "true"
     AllowedValues: ["true", "false"]
-    Description: Enables additive SOC/Speed offline replay. Live state remains independent.
+    Description: Enables additive SOC/Speed replay and deduplicated BM2 voltage-history recovery. Live state remains independent.
 
   OfflineHistoryBackfillVehicleAllowlist:
     Type: String
-    Default: ""
-    AllowedPattern: '^$|^[a-z0-9][a-z0-9_-]{0,63}(,[a-z0-9][a-z0-9_-]{0,63})*$'
-    Description: Comma-separated replay pilot vehicles. Empty means no accepted backfill.
+    Default: "*"
+    AllowedPattern: '^\*$|^$|^[a-z0-9][a-z0-9_-]{0,63}(,[a-z0-9][a-z0-9_-]{0,63})*$'
+    Description: All vehicle IDs (*), an explicit list, or empty to reject replay.
 
   OfflineHistoryBackfillMaxSamples:
     Type: Number
@@ -631,14 +631,124 @@ Resources:
               "charging/is_charging": ("charging", history_core_interval),
               "charging/plugged": ("plugged", history_core_interval),
               "charging/power_signed": ("power", history_motion_interval),
+              "system/supply_voltage": ("supplyVoltage", 300),
+              "system/supply_voltage_source": ("supplySource", 300),
               "display/speed_kmh": ("speed", history_motion_interval),
               "display/speed": ("speed", history_motion_interval),
           }
 
+          ENVELOPE_SIGNAL_TYPES = {
+              "display/soc": "number",
+              "display/speed_kmh": "number",
+              "display/odometer_km": "number",
+              "display/estimated_range_km": "number",
+              "display/trip_km": "number",
+              "access/central_lock_valid": "boolean",
+              "access/central_locked": "boolean",
+              "access/door_open": "boolean",
+              "charging/is_charging": "boolean",
+              "charging/plugged": "boolean",
+              "charging/power_signed": "number",
+              "bms/pack_voltage": "number",
+              "bms/status_byte": "number",
+              "bms/soc_internal": "number",
+              "bms/soc_display": "number",
+              "bms/standard_soc": "number",
+              "bms/soh_percent": "number",
+              "bms/pack_current": "number",
+              "bms/pack_power_w": "number",
+              "bms/vehicle_power_w": "number",
+              "bms/is_regenerating": "boolean",
+              "bms/is_discharging": "boolean",
+              "bms/cell_min_mv": "number",
+              "bms/cell_max_mv": "number",
+              "bms/cell_delta_mv": "number",
+              "location/latitude": "number",
+              "location/longitude": "number",
+              "location/speed_kmph": "number",
+              "location/altitude_m": "number",
+              "location/satellites": "number",
+              "journey/energy_counter_id": "string",
+              "journey/energy_drawn_wh": "number",
+              "journey/energy_regen_wh": "number",
+              "journey/regen_peak_w": "number",
+              "system/supply_voltage": "number",
+              "system/supply_voltage_valid": "boolean",
+              "system/supply_voltage_stale": "boolean",
+              "system/supply_undervoltage": "boolean",
+              "system/supply_overvoltage": "boolean",
+              "system/supply_voltage_source": "string",
+              "system/supply_voltage_source_age_s": "number",
+              "system/supply_temperature_c": "number",
+              "system/supply_temperature_valid": "boolean",
+              "system/supply_temperature_stale": "boolean",
+              "system/supply_temperature_source": "string",
+              "system/supply_temperature_source_age_s": "number",
+              "vehicle/tyre_pressure_front_left": "number",
+              "vehicle/tyre_pressure_front_right": "number",
+              "vehicle/tyre_pressure_rear_left": "number",
+              "vehicle/tyre_pressure_rear_right": "number",
+              "vehicle/tyre_pressure_front_left_age_s": "number",
+              "vehicle/tyre_pressure_front_right_age_s": "number",
+              "vehicle/tyre_pressure_rear_left_age_s": "number",
+              "vehicle/tyre_pressure_rear_right_age_s": "number",
+              "vehicle/tyre_pressure_front_left_stale": "boolean",
+              "vehicle/tyre_pressure_front_right_stale": "boolean",
+              "vehicle/tyre_pressure_rear_left_stale": "boolean",
+              "vehicle/tyre_pressure_rear_right_stale": "boolean",
+              "vehicle/tyre_pressure_front_left_valid": "boolean",
+              "vehicle/tyre_pressure_front_right_valid": "boolean",
+              "vehicle/tyre_pressure_rear_left_valid": "boolean",
+              "vehicle/tyre_pressure_rear_right_valid": "boolean",
+              "vehicle/tyre_pressure_alarm": "boolean",
+              "vehicle/vcu_software_version": "string",
+              "vehicle/ipc_software_version": "string",
+              "vehicle/bdu_software_version": "string",
+          }
+
+          def envelope_values(envelope, vehicle_id, received_at, payload_bytes):
+              if payload_bytes > 4096 or not isinstance(envelope, dict):
+                  raise ValueError("invalid_envelope")
+              if envelope.get("version") != 1 or envelope.get("vehicleId") != vehicle_id:
+                  raise ValueError("invalid_envelope_identity")
+              device_id = envelope.get("deviceId")
+              sequence = envelope.get("sequence")
+              sampled_at = envelope.get("sampledAt")
+              values = envelope.get("values")
+              if (
+                  not isinstance(device_id, str) or not 1 <= len(device_id) <= 128
+                  or not isinstance(sequence, int) or isinstance(sequence, bool)
+                  or not 0 <= sequence <= 0xFFFFFFFF
+                  or not isinstance(sampled_at, int) or isinstance(sampled_at, bool)
+                  or sampled_at < 1700000000000 or sampled_at > received_at + 300000
+                  or not isinstance(values, dict) or not 1 <= len(values) <= 64
+              ):
+                  raise ValueError("invalid_envelope_metadata")
+              normalized = []
+              for suffix, value in values.items():
+                  expected = ENVELOPE_SIGNAL_TYPES.get(suffix)
+                  if expected == "boolean" and isinstance(value, bool):
+                      value_type = "boolean"
+                  elif (
+                      expected == "number"
+                      and isinstance(value, (int, Decimal))
+                      and not isinstance(value, bool)
+                  ):
+                      value_type = "number"
+                  elif (
+                      expected == "string" and isinstance(value, str)
+                      and 1 <= len(value) <= 80
+                  ):
+                      value_type = "string"
+                  else:
+                      raise ValueError("invalid_envelope_signal")
+                  normalized.append((suffix, value_type, value))
+              return normalized
+
           def is_history_candidate(vehicle_id, topic_suffix):
               if (
                   not history_enabled
-                  or vehicle_id not in history_vehicle_allowlist
+                  or ("*" not in history_vehicle_allowlist and vehicle_id not in history_vehicle_allowlist)
                   or topic_suffix not in HISTORY_SIGNALS
               ):
                   return False
@@ -695,7 +805,9 @@ Resources:
               signal, interval_seconds = HISTORY_SIGNALS[topic_suffix]
               if signal in ("charging", "plugged") and not isinstance(value, bool):
                   return False
-              if signal not in ("charging", "plugged") and not isinstance(value, (int, Decimal)):
+              if signal == "supplySource" and not isinstance(value, str):
+                  return False
+              if signal not in ("charging", "plugged", "supplySource") and not isinstance(value, (int, Decimal)):
                   return False
               if signal == "odometer" and value == previous_value:
                   return False
@@ -811,10 +923,14 @@ Resources:
                   assignment = access.get_item(
                       Key={"userSub": user_sub, "vehicleId": vehicle_id},
                       ConsistentRead=True,
-                      ProjectionExpression="#status",
-                      ExpressionAttributeNames={"#status": "status"}
+                      ProjectionExpression="#status,#role",
+                      ExpressionAttributeNames={"#status": "status", "#role": "role"}
                   ).get("Item")
-                  if not assignment or assignment.get("status") != "ACTIVE":
+                  if (
+                      not assignment
+                      or assignment.get("status") != "ACTIVE"
+                      or assignment.get("role") not in {"OWNER", "VIEWER"}
+                  ):
                       disconnect(connection_id)
                       removed += 1
                       continue
@@ -845,10 +961,41 @@ Resources:
               received_at = int(event.get("receivedAt") or time.time() * 1000)
               vehicle_id = parts[1]
               topic_suffix = "/".join(parts[2:])
-              if topic_suffix in ("history/backfill/v1", "history/backfill/ack/v1"):
-                  return {"accepted": False, "reason": "history_backfill_isolated"}
+              if topic_suffix in (
+                  "history/backfill/v1", "history/backfill/ack/v1",
+                  "journey/backfill/v1", "journey/backfill/ack/v1",
+              ):
+                  return {"accepted": False, "reason": "backfill_isolated"}
               category = parts[2]
               value_type, value, payload_text, payload_bytes = decode_payload(event.get("payloadBase64"))
+
+              if topic_suffix == "telemetry/state/v1":
+                  try:
+                      values = envelope_values(value, vehicle_id, received_at, payload_bytes)
+                  except ValueError as error:
+                      return {"accepted": False, "reason": str(error)}
+                  results = []
+                  for scalar_suffix, _, scalar_value in values:
+                      scalar_payload = json.dumps(
+                          json_value(scalar_value), separators=(",", ":")
+                      ).encode("utf-8")
+                      results.append(handler({
+                          "mqttTopic": f"mot/{vehicle_id}/{scalar_suffix}",
+                          "receivedAt": received_at,
+                          "payloadBase64": base64.b64encode(scalar_payload).decode("ascii"),
+                      }, context))
+                  return {
+                      "accepted": True,
+                      "format": "telemetry-state-v1",
+                      "signals": len(results),
+                      "stored": sum(1 for result in results if result.get("stored")),
+                      "historyStored": sum(
+                          1 for result in results if result.get("historyStored")
+                      ),
+                      "debugStored": sum(
+                          1 for result in results if result.get("debugStored")
+                      ),
+                  }
 
               try:
                   update_result = table.update_item(
@@ -1037,7 +1184,11 @@ Resources:
           max_samples = min(120, max(1, int(os.environ.get("MAX_BATCH_SAMPLES", "60"))))
           max_age = min(31 * 86400, max(300, int(os.environ.get("MAX_SAMPLE_AGE_SECONDS", "2678400"))))
           batch_pattern = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")
-          intervals = {"soc": 300, "speed": 60}
+          intervals = {"soc": 300, "speed": 60, "supplyVoltage": 120, "trip": 1}
+          supply_sources = {
+              "bm2-history-backfill-v1": 120,
+              "bm6-history-backfill-v1": 1800,
+          }
 
           class Rejected(ValueError):
               pass
@@ -1046,7 +1197,9 @@ Resources:
               parts = str(topic or "").split("/")
               if len(parts) != 5 or parts[0] != "mot" or "/".join(parts[2:]) != "history/backfill/v1":
                   raise Rejected("invalid_topic")
-              if not allowlist or parts[1] not in allowlist:
+              if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", parts[1]):
+                  raise Rejected("invalid_topic")
+              if "*" not in allowlist and parts[1] not in allowlist:
                   raise Rejected("vehicle_not_allowed")
               return parts[1]
 
@@ -1071,7 +1224,11 @@ Resources:
                   result = Decimal(str(value))
               except (InvalidOperation, TypeError, ValueError) as error:
                   raise Rejected("invalid_sample_value") from error
-              if not result.is_finite() or (signal == "soc" and not 0 <= result <= 100) or (signal == "speed" and not 0 <= result <= 200):
+              if (not result.is_finite()
+                  or (signal == "soc" and not 0 <= result <= 100)
+                  or (signal == "speed" and not 0 <= result <= 200)
+                  or (signal == "supplyVoltage" and not 6 <= result <= 18)
+                  or (signal == "trip" and not 0 <= result <= 2000)):
                   raise Rejected("invalid_sample_value")
               return result
 
@@ -1089,16 +1246,21 @@ Resources:
               previous = 0
               validated = []
               for sample in samples:
-                  if not isinstance(sample, dict) or set(sample) != {"signal", "sampledAt", "value"}:
+                  if (not isinstance(sample, dict)
+                      or not {"signal", "sampledAt", "value"}.issubset(sample)
+                      or not set(sample).issubset({"signal", "sampledAt", "value", "source"})):
                       raise Rejected("invalid_sample")
                   signal = sample.get("signal")
                   sampled_at = sample.get("sampledAt")
+                  source = sample.get("source")
                   if signal not in intervals or isinstance(sampled_at, bool) or not isinstance(sampled_at, int):
                       raise Rejected("invalid_sample")
+                  if source is not None and (signal != "supplyVoltage" or source not in supply_sources):
+                      raise Rejected("invalid_sample_source")
                   if sampled_at < minimum or sampled_at > maximum or sampled_at < previous:
                       raise Rejected("invalid_sample_timestamp")
                   previous = sampled_at
-                  validated.append((signal, sampled_at, number(sample.get("value"), signal)))
+                  validated.append((signal, sampled_at, number(sample.get("value"), signal), source))
               return batch_id, validated
 
           def publish_ack(vehicle_id, payload):
@@ -1117,13 +1279,16 @@ Resources:
                       batch_id = candidate
                   batch_id, samples = validate(envelope, vehicle_id, received_at)
                   stored = duplicates = 0
-                  for index, (signal, sampled_at, value) in enumerate(samples):
+                  for index, (signal, sampled_at, value, sample_source) in enumerate(samples):
                       seconds = sampled_at // 1000
-                      bucket = seconds if signal == "speed" and value == 0 else seconds - seconds % intervals[signal]
+                      interval = supply_sources.get(sample_source, intervals[signal])
+                      bucket = seconds if signal == "speed" and value == 0 else seconds - seconds % interval
+                      source = (sample_source or "bm2-history-backfill-v1") if signal == "supplyVoltage" else "offline-backfill-v1"
                       try:
                           table.put_item(Item={"vehicleId": vehicle_id, "sampleKey": f"{signal}#{bucket:010d}",
                               "signal": signal, "sampledAt": sampled_at, "receivedAt": received_at,
-                              "value": value, "valueType": "number", "source": "offline-backfill-v1",
+                              "value": value, "valueType": "number",
+                              "source": source,
                               "batchId": batch_id, "batchIndex": index,
                               "expiresAt": seconds + retention_days * 86400},
                               ConditionExpression="attribute_not_exists(sampleKey)")
@@ -1217,6 +1382,15 @@ Resources:
                 Action:
                   - dynamodb:GetItem
                 Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${NotificationSessionTableName}"
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ProjectName}-${Environment}-notification-preferences"
+              - Effect: Allow
+                Action:
+                  - iot:Publish
+                  - iot:RetainPublish
+                Resource: !Sub "arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/mot/*/range/profile/v1"
       Tags:
         - Key: project
           Value: !Ref ProjectName
@@ -1242,6 +1416,7 @@ Resources:
           HISTORY_TABLE_NAME: !Ref VehicleHistoryTable
           HISTORY_RETENTION_DAYS: !Ref HistoryRetentionDays
           JOURNEY_SESSION_TABLE_NAME: !Ref NotificationSessionTableName
+          PREFERENCE_TABLE_NAME: !Sub "${ProjectName}-${Environment}-notification-preferences"
       Code:
         ZipFile: |
           import json
@@ -1265,6 +1440,12 @@ Resources:
           access = boto3.resource("dynamodb").Table(
               os.environ["ACCESS_TABLE_NAME"]
           )
+          preference_table_name = os.environ.get("PREFERENCE_TABLE_NAME", "").strip()
+          preferences = (
+              boto3.resource("dynamodb").Table(preference_table_name)
+              if preference_table_name else None
+          )
+          iot_data = boto3.client("iot-data")
   
           def json_value(value):
               if isinstance(value, Decimal):
@@ -1354,10 +1535,67 @@ Resources:
               result = access.get_item(
                   Key={"userSub": user_sub, "vehicleId": vehicle_id},
                   ConsistentRead=True,
-                  ProjectionExpression="#status",
-                  ExpressionAttributeNames={"#status": "status"}
+                  ProjectionExpression="#status,#role",
+                  ExpressionAttributeNames={"#status": "status", "#role": "role"}
               )
-              return result.get("Item", {}).get("status") == "ACTIVE"
+              item = result.get("Item", {})
+              return (
+                  item.get("status") == "ACTIVE"
+                  and item.get("role") in {"OWNER", "VIEWER"}
+              )
+
+          def active_role(user_sub, vehicle_id):
+              result = access.get_item(
+                  Key={"userSub": user_sub, "vehicleId": vehicle_id},
+                  ConsistentRead=True,
+                  ProjectionExpression="#status,#role",
+                  ExpressionAttributeNames={"#status": "status", "#role": "role"}
+              )
+              item = result.get("Item", {})
+              if item.get("status") != "ACTIVE":
+                  return None
+              role = item.get("role")
+              return role if role in {"OWNER", "VIEWER"} else None
+
+          def range_preferences(user_sub, vehicle_id):
+              if preferences is None:
+                  return 140, 0
+              item = preferences.get_item(
+                  Key={"vehicleId": vehicle_id, "userSub": user_sub},
+                  ConsistentRead=True,
+                  ProjectionExpression="rangeKmAt100,rangeReserveSoc"
+              ).get("Item", {})
+              full_range = int(item.get("rangeKmAt100") or 140)
+              reserve = int(item.get("rangeReserveSoc") or 0)
+              return min(500, max(20, full_range)), min(50, max(0, reserve))
+
+          def publish_range_profile(vehicle_id, forecast, full_range, reserve, now_s):
+              valid = bool(forecast and forecast.get("tripCount", 0) > 0)
+              payload = {
+                  "version": 1,
+                  "vehicleId": vehicle_id,
+                  "revision": now_s,
+                  "valid": valid,
+                  "calculatedAt": now_s,
+                  "expiresAt": now_s + 7 * 24 * 3600,
+              }
+              if valid:
+                  historical = float(forecast["historicalKmPerSoc"])
+                  confidence = min(1.0, max(0.0, float(forecast["confidence"])))
+                  effective = confidence * historical + (1.0 - confidence) * full_range / 100.0
+                  forecast["effectiveKmPerSoc"] = round(effective, 4)
+                  payload.update({
+                      "effectiveKmPerSoc": round(effective, 4),
+                      "targetSocPercent": reserve,
+                      "confidencePercent": round(confidence * 100),
+                  })
+              iot_data.publish(
+                  topic=f"mot/{vehicle_id}/range/profile/v1",
+                  qos=1,
+                  retain=True,
+                  payload=json.dumps(payload, separators=(",", ":")).encode("utf-8")
+              )
+              return valid
 
           def list_vehicle_ids(user_sub):
               vehicle_ids = []
@@ -1366,8 +1604,8 @@ Resources:
               while True:
                   kwargs = {
                       "KeyConditionExpression": Key("userSub").eq(user_sub),
-                      "ProjectionExpression": "vehicleId,#status",
-                      "ExpressionAttributeNames": {"#status": "status"},
+                      "ProjectionExpression": "vehicleId,#status,#role",
+                      "ExpressionAttributeNames": {"#status": "status", "#role": "role"},
                       "ConsistentRead": True
                   }
                   if last_evaluated_key:
@@ -1377,7 +1615,11 @@ Resources:
   
                   result = access.query(**kwargs)
                   for item in result.get("Items", []):
-                      if item.get("status") == "ACTIVE" and item.get("vehicleId"):
+                      if (
+                          item.get("status") == "ACTIVE"
+                          and item.get("role") in {"OWNER", "VIEWER"}
+                          and item.get("vehicleId")
+                      ):
                           vehicle_ids.append(item["vehicleId"])
   
                   last_evaluated_key = result.get(
@@ -1477,6 +1719,25 @@ Resources:
                           "finalized": False,
                       }
               elif (
+                  display_charge.get("last_charge_source") == "inferred_offline"
+                  and int(display_charge.get("last_charge_at") or 0) > 0
+              ):
+                  last_charge = {
+                      "energyKwh": None,
+                      "dischargedKwh": None,
+                      "netKwh": None,
+                      "at": int(display_charge["last_charge_at"]),
+                      "coveragePercent": 0.0,
+                      "socEstimateKwh": display_charge.get("last_soc_estimate_kwh"),
+                      "startSoc": display_charge.get("last_start_soc"),
+                      "peakSoc": display_charge.get("last_peak_soc"),
+                      "endSoc": display_charge.get("last_end_soc"),
+                      "sessionCount": int(display_charge.get("last_session_count") or 1),
+                      "finalized": True,
+                      "source": "inferred_offline",
+                      "incomplete": True,
+                  }
+              elif (
                   isinstance(display_charge.get("last_energy_kwh"), (int, float))
                   and int(display_charge.get("last_charge_at") or 0) > 0
               ):
@@ -1492,6 +1753,8 @@ Resources:
                       "endSoc": display_charge.get("last_end_soc"),
                       "sessionCount": int(display_charge.get("last_session_count") or 0),
                       "finalized": True,
+                      "source": display_charge.get("last_charge_source") or "measured",
+                      "incomplete": bool(display_charge.get("last_charge_incomplete", False)),
                   }
               elif (
                   isinstance(charging.get("last_charge_energy_kwh"), (int, float))
@@ -1535,12 +1798,16 @@ Resources:
               result = journey_sessions.get_item(
                   Key={"vehicleId": f"journey#{vehicle_id}"},
                   ConsistentRead=True,
-                  ProjectionExpression="journey, driveSinceCharge"
+                  ProjectionExpression="journey, driveSinceCharge, tripReset, driveSinceTripReset"
               )
               journey_item = result.get("Item", {})
               journey = json_value(journey_item.get("journey") or {})
               aggregate = json_value(
                   journey_item.get("driveSinceCharge") or {}
+              )
+              trip_reset = json_value(journey_item.get("tripReset") or {})
+              trip_aggregate = json_value(
+                  journey_item.get("driveSinceTripReset") or {}
               )
               journey_id = str(journey.get("active_id") or "").strip()
               started_at = int(journey.get("started_at") or 0)
@@ -1553,6 +1820,14 @@ Resources:
                   duration = int(aggregate.get("duration_minutes") or 0) if matched else 0
                   net = float(aggregate.get("energy_net_kwh") or 0) if matched else 0.0
                   journey_count = int(aggregate.get("journey_count") or 0) if matched else 0
+                  distance_complete = (
+                      not matched or journey_count == 0
+                      or aggregate.get("distance_km") is not None
+                  )
+                  distance = (
+                      float(aggregate.get("distance_km") or 0)
+                      if distance_complete else None
+                  )
                   active_not_finalized = (
                       active and started_at + 120000 >= reference_at
                       and str(aggregate.get("last_journey_id") or "") != journey_id
@@ -1593,16 +1868,58 @@ Resources:
                               float(journey.get("estimated_drawn_kwh") or 0)
                               - float(journey.get("estimated_regen_kwh") or 0)
                           )
+                      active_start_odometer = journey.get("start_odometer")
+                      active_last_odometer = journey.get("last_odometer")
+                      active_distance = (
+                          float(active_last_odometer) - float(active_start_odometer)
+                          if isinstance(active_start_odometer, (int, float))
+                          and isinstance(active_last_odometer, (int, float))
+                          else None
+                      )
+                      if active_distance is None or active_distance < 0:
+                          distance = None
+                          distance_complete = False
+                      elif distance is not None:
+                          distance += active_distance
                       journey_count += 1
-                  latest_odometer = journey.get("last_odometer")
-                  if not isinstance(latest_odometer, (int, float)):
-                      latest_odometer = journey.get("latest_odometer")
-                  distance = (
-                      float(latest_odometer) - float(charge_reference["odometer"])
-                      if isinstance(latest_odometer, (int, float)) else None
+                  latest_odometer = journey.get("latest_odometer")
+                  latest_odometer_at = int(
+                      journey.get("latest_odometer_at") or 0
                   )
-                  if distance is not None and distance < 0:
+                  aggregate_last_at = int(
+                      aggregate.get("last_journey_at") or 0
+                  ) if matched else 0
+                  odometer_distance = (
+                      float(latest_odometer) - float(charge_reference["odometer"])
+                      if isinstance(latest_odometer, (int, float))
+                      and latest_odometer_at >= aggregate_last_at
+                      else None
+                  )
+                  odometer_mismatch = (
+                      distance is not None
+                      and odometer_distance is not None
+                      and odometer_distance >= 0
+                      and abs(odometer_distance - distance) > 1.0
+                  )
+                  paired_distance = distance
+                  offline_activity = str(
+                      display_charge.get("offline_activity_status") or ""
+                  )
+                  offline_activity_at = int(
+                      display_charge.get("offline_activity_at") or 0
+                  )
+                  unresolved_offline_drive = (
+                      offline_activity in {
+                          "offline_drive", "ambiguous_charge_and_drive",
+                          "odometer_reset",
+                      }
+                      and offline_activity_at >= reference_at
+                  )
+                  if unresolved_offline_drive or odometer_mismatch:
+                      # Energy and distance can cover different subsets after
+                      # an offline gap. Never publish a precise-looking ratio.
                       distance = None
+                      distance_complete = False
                   rate = (
                       net / distance * 100.0
                       if distance is not None and distance > 0 and net > 0
@@ -1618,20 +1935,89 @@ Resources:
                       "consumptionKwhPer100Km": rate,
                       "journeyCount": journey_count,
                       "provisional": active_not_finalized,
+                      "distanceComplete": distance_complete,
+                  }
+                  if display_charge.get("offline_activity_status"):
+                      drive_since_charge["offlineActivity"] = display_charge[
+                          "offline_activity_status"
+                      ]
+                      drive_since_charge["offlineActivityAt"] = offline_activity_at
+                  if unresolved_offline_drive and isinstance(
+                      display_charge.get("offline_distance_km"), (int, float)
+                  ):
+                      drive_since_charge["offlineDistanceKm"] = float(
+                          display_charge["offline_distance_km"]
+                      )
+                  if odometer_mismatch:
+                      drive_since_charge["odometerDistanceKm"] = odometer_distance
+                      drive_since_charge["distanceMismatchKm"] = (
+                          odometer_distance
+                          - float(paired_distance or 0)
+                      )
+              drive_since_trip_reset = None
+              trip_reference_at = int(trip_reset.get("reference_at") or 0)
+              trip_reference = trip_reset.get("reference_trip_km")
+              latest_trip = trip_reset.get("latest_trip_km")
+              if (
+                  trip_reference_at > 0
+                  and isinstance(trip_reference, (int, float))
+                  and isinstance(latest_trip, (int, float))
+                  and float(latest_trip) >= float(trip_reference)
+              ):
+                  trip_distance = float(latest_trip) - float(trip_reference)
+                  matched = int(trip_aggregate.get("reference_at") or 0) == trip_reference_at
+                  duration = int(trip_aggregate.get("duration_minutes") or 0) if matched else 0
+                  net = float(trip_aggregate.get("energy_net_kwh") or 0) if matched else 0.0
+                  journey_count = int(trip_aggregate.get("journey_count") or 0) if matched else 0
+                  active_in_period = (
+                      active and started_at + 120000 >= trip_reference_at
+                      and str(trip_aggregate.get("last_journey_id") or "") != journey_id
+                  )
+                  if active_in_period:
+                      duration += max(0, round(
+                          (int(journey.get("last_moving_at") or started_at) - started_at) / 60000
+                      ))
+                      firmware_net = journey.get("firmware_net_wh")
+                      if isinstance(firmware_net, (int, float)):
+                          net += float(firmware_net) / 1000.0
+                      else:
+                          net += float(journey.get("estimated_drawn_kwh") or 0) - float(
+                              journey.get("estimated_regen_kwh") or 0
+                          )
+                      journey_count += 1
+                  rate = net / trip_distance * 100.0 if trip_distance > 0 and net > 0 else None
+                  if rate is not None and not 1.0 <= rate <= 50.0:
+                      rate = None
+                  drive_since_trip_reset = {
+                      "referenceAt": trip_reference_at,
+                      "referenceTripKm": float(trip_reference),
+                      "latestTripKm": float(latest_trip),
+                      "distanceKm": trip_distance,
+                      "durationMinutes": duration,
+                      "energyNetKwh": net,
+                      "consumptionKwhPer100Km": rate,
+                      "journeyCount": journey_count,
+                      "provisional": active_in_period,
                   }
               if not active:
                   journey_id = str(
                       journey.get("last_completed_journey_id") or ""
                   ).strip()
-                  try:
-                      started_at = int(journey_id)
-                  except (TypeError, ValueError):
-                      started_at = 0
+                  started_at = int(
+                      journey.get("last_completed_started_at") or 0
+                  )
+                  if started_at <= 0:
+                      try:
+                          started_at = int(journey_id)
+                      except (TypeError, ValueError):
+                          started_at = 0
               if not journey_id or started_at <= 0:
                   return {"vehicleId": vehicle_id, "active": False,
                           "chargeReference": charge_reference,
                           "lastCharge": last_charge,
-                          "driveSinceCharge": drive_since_charge, "points": []}
+                          "driveSinceCharge": drive_since_charge,
+                          "driveSinceTripReset": drive_since_trip_reset,
+                          "points": []}
 
               # A real Microlino journey is bounded well below 24 hours. This
               # cap prevents a stale notification session from turning a
@@ -1646,6 +2032,43 @@ Resources:
                       sampled_at = int(item.get("sampledAt", 0))
                       point = points.setdefault(sampled_at, {"ts": sampled_at})
                       point[signal] = json_value(item.get("value"))
+              altitude_delta = (
+                  float(journey.get("last_altitude_m"))
+                  - float(journey.get("start_altitude_m"))
+                  if active
+                  and isinstance(journey.get("start_altitude_m"), (int, float))
+                  and isinstance(journey.get("last_altitude_m"), (int, float))
+                  else journey.get("last_completed_altitude_delta_m")
+              )
+              altitude_ascent = (
+                  journey.get("altitude_ascent_m")
+                  if active and int(journey.get("altitude_sample_count") or 0) >= 2
+                  else (journey.get("last_completed_ascent_m") if not active else None)
+              )
+              altitude_descent = (
+                  journey.get("altitude_descent_m")
+                  if active and int(journey.get("altitude_sample_count") or 0) >= 2
+                  else (journey.get("last_completed_descent_m") if not active else None)
+              )
+              firmware_peak_ready = (
+                  active and bool(journey.get("firmware_counter_id"))
+                  and not journey.get("firmware_counter_invalid")
+                  and isinstance(journey.get("firmware_regen_peak_w"), (int, float))
+                  and int(journey.get("firmware_regen_peak_at") or 0)
+                      >= int(journey.get("last_moving_at") or 0)
+              )
+              regen_peak_w = (
+                  journey.get("firmware_regen_peak_w")
+                  if firmware_peak_ready
+                  else (journey.get("telemetry_regen_peak_w") if active
+                        else journey.get("last_completed_regen_peak_w"))
+              )
+              regen_peak_source = (
+                  "firmware_counter"
+                  if firmware_peak_ready
+                  else ("aws_observed" if active and regen_peak_w is not None
+                        else journey.get("last_completed_regen_peak_source"))
+              )
               return {
                   "vehicleId": vehicle_id,
                   "active": active,
@@ -1663,9 +2086,18 @@ Resources:
                   "lastSoc": journey.get("last_soc"),
                   "startOdometer": journey.get("start_odometer"),
                   "lastOdometer": journey.get("last_odometer"),
+                  "altitudeDeltaM": altitude_delta,
+                  "altitudeAscentM": altitude_ascent,
+                  "altitudeDescentM": altitude_descent,
+                  "regenPeakW": regen_peak_w,
+                  "regenPeakSource": regen_peak_source,
+                  "vehicleMaxRegenPeakW": journey.get("max_regen_peak_w"),
+                  "vehicleMaxRegenPeakJourneyId": journey.get("max_regen_peak_journey_id"),
+                  "vehicleMaxRegenPeakSource": journey.get("max_regen_peak_source"),
                   "chargeReference": charge_reference,
                   "lastCharge": last_charge,
                   "driveSinceCharge": drive_since_charge,
+                  "driveSinceTripReset": drive_since_trip_reset,
                   "truncated": query_since_ms > started_at,
                   "points": [points[key] for key in sorted(points)]
               }
@@ -1764,7 +2196,7 @@ Resources:
               }
 
           def load_history(vehicle_id, since_ms, until_ms, resolution_seconds):
-              signals = ("soc", "socInternal", "charging", "plugged", "speed", "power")
+              signals = ("soc", "socInternal", "charging", "plugged", "speed", "power", "supplyVoltage", "supplySource")
               buckets = {}
               aggregate_buckets = {}
               for signal in signals:
@@ -1800,6 +2232,12 @@ Resources:
                               aggregate["max"] = max(aggregate["max"], value)
                           else:
                               point[signal] = value
+                              if signal == "supplyVoltage":
+                                  history_source = str(item.get("source", ""))
+                                  if history_source == "bm2-history-backfill-v1":
+                                      point["supplySource"] = "bm2_ble_history"
+                                  elif history_source == "bm6-history-backfill-v1":
+                                      point["supplySource"] = "bm6_ble_history"
                       last_evaluated_key = result.get("LastEvaluatedKey")
                       if not last_evaluated_key:
                           break
@@ -1886,17 +2324,33 @@ Resources:
                   and path.endswith("/range-forecast")
               ):
                   vehicle_id = path_parameters.get("vehicleId")
-                  if not vehicle_id or not has_active_access(user_sub, vehicle_id):
+                  role = active_role(user_sub, vehicle_id) if vehicle_id else None
+                  if not vehicle_id or not role:
                       return response(404, {"error": "vehicle_not_found"})
                   until_ms = int(time.time() * 1000)
                   since_ms = until_ms - 30 * 24 * 3600000
                   range_forecast = calculate_range_forecast(
                       vehicle_id, since_ms, until_ms
                   )
+                  profile_published = False
+                  if role == "OWNER":
+                      full_range, reserve = range_preferences(user_sub, vehicle_id)
+                      try:
+                          profile_published = publish_range_profile(
+                              vehicle_id, range_forecast, full_range, reserve,
+                              until_ms // 1000
+                          )
+                      except Exception as error:
+                          print(json.dumps({
+                              "event": "range_profile_publish_failed",
+                              "vehicleId": vehicle_id,
+                              "error": type(error).__name__,
+                          }))
                   return response(200, {
                       "vehicleId": vehicle_id,
                       "windowDays": 30,
-                      "rangeForecast": range_forecast
+                      "rangeForecast": range_forecast,
+                      "adapterProfilePublished": profile_published
                   })
 
               if (
@@ -2346,7 +2800,11 @@ Resources:
                       },
                           ConsistentRead=True
                       ).get("Item")
-                  if not assignment or assignment.get("status") != "ACTIVE":
+                  if (
+                      not assignment
+                      or assignment.get("status") != "ACTIVE"
+                      or assignment.get("role") not in {"OWNER", "VIEWER"}
+                  ):
                       send(connection_id, {"type": "error", "error": "vehicle_not_found"})
                       return response(404, {"error": "vehicle_not_found"})
                   table.update_item(
@@ -2374,10 +2832,14 @@ Resources:
                               "vehicleId": vehicle_id
                           },
                           ConsistentRead=True,
-                          ProjectionExpression="#status",
-                          ExpressionAttributeNames={"#status": "status"}
+                          ProjectionExpression="#status,#role",
+                          ExpressionAttributeNames={"#status": "status", "#role": "role"}
                       ).get("Item")
-                      if not assignment or assignment.get("status") != "ACTIVE":
+                      if (
+                          not assignment
+                          or assignment.get("status") != "ACTIVE"
+                          or assignment.get("role") not in {"OWNER", "VIEWER"}
+                      ):
                           disconnect(connection_id)
                           return response(401, {"error": "unauthorized"})
                   send(connection_id, {"type": "pong", "serverTime": now})

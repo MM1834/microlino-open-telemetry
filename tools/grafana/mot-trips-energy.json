@@ -363,7 +363,7 @@
     },
     {
       "datasource": { "type": "mysql", "uid": "${DS_MYSQL}" },
-      "description": "Route aus separat freigegebener GPS-Historie. Pfeile folgen der Zeitreihenfolge. Blau zeigt negative Fahrzeugleistung (während der Fahrt typischerweise Rekuperation); Verbrauch wechselt bei 0/3/10 kW von grün über gelb zu rot. Für eine einzelne Fahrt den Zeitraum eng wählen.",
+      "description": "Route aus separat freigegebener GPS-Historie. Pfeile folgen der Zeitreihenfolge. Blau zeigt negative Fahrzeugleistung (während der Fahrt typischerweise Rekuperation); Verbrauch wechselt bei 0/3/10 kW von grün über gelb zu rot. Das Überfahren eines Messpunkts zeigt dessen Details; ein Klick hält den Tooltip offen. Für eine einzelne Fahrt den Zeitraum eng wählen.",
       "fieldConfig": {
         "defaults": {
           "color": { "mode": "thresholds" },
@@ -416,9 +416,9 @@
             "showLegend": false,
             "style": {
               "color": { "field": "power_kw", "fixed": "green" },
-              "opacity": 0.25,
+              "opacity": 0.18,
               "rotation": { "fixed": 0, "max": 360, "min": -360, "mode": "mod" },
-              "size": { "fixed": 6, "max": 10, "min": 4 },
+              "size": { "fixed": 12, "max": 14, "min": 10 },
               "symbol": { "fixed": "img/icons/marker/circle.svg", "mode": "fixed" },
               "textConfig": { "fontSize": 12, "offsetX": 0, "offsetY": 0, "textAlign": "center", "textBaseline": "middle" }
             }
@@ -446,7 +446,7 @@
           "type": "photos"
         }],
         "tooltip": { "mode": "details" },
-        "view": { "allLayers": true, "id": "fit", "lat": 47.3769, "lon": 8.5417, "padding": 10, "shared": false, "zoom": 11 }
+        "view": { "allLayers": false, "id": "fit", "lastOnly": false, "layer": "Fahrtroute", "lat": 47.3769, "lon": 8.5417, "padding": 4, "shared": false, "zoom": 17 }
       },
       "targets": [
         {
@@ -495,6 +495,6 @@
   "timezone": "browser",
   "title": "MOT · Fahrten & Energie",
   "uid": "mot-trips-energy",
-  "version": 9,
+  "version": 11,
   "weekStart": "monday"
 }

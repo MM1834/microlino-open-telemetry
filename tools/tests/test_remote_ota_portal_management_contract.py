@@ -86,6 +86,10 @@ class RemoteOtaPortalManagementContractTests(unittest.TestCase):
             "SHA-256", "Ausgangsversion", "Update-Verlauf",
         ):
             self.assertIn(text, html)
+        self.assertIn(
+            '../config.js?v=20261109-rev74-ml026',
+            html,
+        )
 
     def test_display_update_explains_adapter_stage_and_local_start(self):
         source = (DASHBOARD / "js" / "remote-ota.js").read_text(encoding="utf-8")

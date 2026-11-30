@@ -56,16 +56,57 @@ Only standard frames with DLC at least 8 are decoded.
 | CAN ID | Current decoded values |
 |---:|---|
 | `0x602` | SOC, speed, odometer and derived estimated range |
-| `0x603` | charging power, signed power and derived charging state |
+| `0x603` | compatibility power plus locally used, separately validated dashboard flags |
 | `0x604` | no production telemetry; former plugged candidate is disproven and discarded |
 
 Scaling and the charging threshold are present in code but must not be generalized
 to other Microlino models without verified traces.
 
-External reverse-engineering notes provide this additional `0x603` map. The
-source uses one-based byte and bit numbering; positions below are converted to
-zero-based firmware indices and masks, assuming bit 1 is the least-significant
-bit.
+External reverse-engineering notes provide an expanded `0x602`/`0x603` map. They
+are discovery evidence, not automatic authorization to expose every named field.
+Only independently field-confirmed values may be treated as product values.
+Gear selection, exterior-light state and Sport/Eco therefore remain explicit
+validation candidates and must not yet drive safety-relevant behaviour or cloud
+telemetry.
+
+VCU software version is now independently confirmed on the tested Pioneer:
+Standard-CAN `0x700` and Display-CAN `0x606` cyclically carried the byte-identical
+payload `17 07 85 00 5D 07 00 00`, decoded as `7.23.1885`, matching the vehicle's
+touch-display version page. This establishes software version only, not a hardware
+revision. Production publication remains a separate implementation decision.
+
+The same passive B.025 capture found Display-CAN `0x604` ending in the stable
+sequence `01 03 00`, a strong IPC software-version `1.3.0` candidate, and
+Display-CAN `0x0AC` carrying the complete payload `01 01 00`, a strong BDU
+software-version `1.1.0` candidate. Both are planned for the next production C6
+firmware increment with their source ID and raw evidence retained. This remains
+receive-only and introduces no CAN request. See
+[Pioneer Standard-CAN passive diagnostic candidates](pioneer-standard-can-candidates.md)
+for capture details and remaining confirmation boundaries.
+
+`ECU-SW-001` implements these three versions in the shared telemetry model and
+publishes the additive string suffixes `vehicle/vcu_software_version`,
+`vehicle/ipc_software_version` and `vehicle/bdu_software_version`. Display-CAN
+`0x604` retains its earlier rejected plugged-bit interpretation; only bytes 5–7
+are decoded as the IPC tuple.
+
+The source uses DBC start-bit notation. Relevant candidates are:
+
+| CAN field | Candidate meaning | MOT status |
+|---|---|---|
+| `0x602`, bits `62..63` | gear selection: N/D/R | **To confirm** against stationary N/D/R changes |
+| `0x603`, bits `22..23` | position light / low beam | **To confirm** against controlled light changes |
+| `0x603`, bit `47` | Sport mode | **To confirm** against controlled mode changes |
+| `0x603`, bit `55` | Eco mode | **To confirm** against controlled mode changes |
+| `0x603`, signed bits `32..41` | dashboard power-display field | Layout evidence only; physical unit/scale and relation to measured AC or pack power remain unconfirmed |
+
+There is still no identified Display-CAN field for cable presence or an
+authoritative active-charge state. Unknown fields must remain unknown until a
+controlled trace establishes their semantics.
+
+Earlier notes used one-based byte and bit descriptions. Their positions below
+are retained as historical discovery candidates after conversion to zero-based
+firmware indices and masks:
 
 | Firmware position | Mask | Candidate meaning |
 |---|---:|---|
@@ -74,7 +115,7 @@ bit.
 | `data[2]` | `0x02` | parking/position light |
 | `data[2]` | `0x04` | low beam |
 | `data[3]` | `0x80` | D/R drive-interlock display message when brake was not pressed first |
-| `data[3]` | `0x20`, `0x40` | indicator-state bits; left/right mapping not supplied |
+| `data[3]` | `0x20`, `0x40` | left/right indicator state; locally confirmed on the MOT Display together with hazard indication |
 | `data[4]` | full byte | dashboard power display |
 | `data[5]` | `0x01` | sport mode |
 | `data[6]` | `0x02` | brake pressed |
@@ -129,7 +170,10 @@ current scale, derived power and plug/charge states. It also exposes the observe
 but still provisional `0x4AD` cell pair. Pioneer-only `0x48D data[6]` is exposed
 as the internal SOC candidate `bms/soc_internal`; `data[7]` is exposed separately
 as `bms/soc_display` after matching the visible SOC through controlled driving,
-rest and charging. Neither replaces the canonical Display-CAN `display/soc`.
+rest and charging. Pioneer `0x18D data[7]` is explicitly not canonical SOC: an
+on-vehicle WiCAN comparison held it at 100 while cockpit, Display-CAN and
+`0x48D data[7]` agreed at 64/65. Neither Standard-CAN value replaces the
+canonical Display-CAN `display/soc`.
 `standard-can-v2` is now an independent
 new-generation decoder based on the recovered source workbook and a 16,675-frame
 capture initially obtained from a large-battery vehicle. A second new-generation
@@ -256,6 +300,8 @@ not part of the current firmware capability.
 
 ## Related documents
 
+- [Current CAN signal matrix — Display port, Standard-CAN V1/V2 and WiCAN Lite](can-signal-matrix.md)
+- [Pioneer Standard-CAN passive diagnostic candidates](pioneer-standard-can-candidates.md)
 - [CAN signal matrix — formatted PDF](can-signal-matrix.pdf)
 - [CAN signal matrix — editable RTF source](can-signal-matrix.rtf)
 - [Pioneer Standard-CAN decoder and charge evidence](pioneer-standard-can.md)

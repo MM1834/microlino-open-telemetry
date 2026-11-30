@@ -1291,6 +1291,23 @@
     setText('vehicle-supply-source', valid
       ? `${translate('Quelle')}: ${sourceLabel}${ageLabel}${staleLabel}`
       : `${translate('Quelle')}: ${translate('nicht verfügbar')}`);
+    const temperature = Number(state.values['system/supply_temperature_c']);
+    const temperatureReceivedAt = parseTimestampMs(
+      state.metadata['system/supply_temperature_c']?.receivedAt);
+    const temperatureSourceAge = Number(
+      state.values['system/supply_temperature_source_age_s']);
+    const temperatureMeasurementAt = temperatureReceivedAt > 0
+      ? Math.max(0, temperatureReceivedAt -
+          (Number.isFinite(temperatureSourceAge) && temperatureSourceAge > 0
+            ? temperatureSourceAge * 1000 : 0))
+      : 0;
+    const temperatureValid = topicTrue(state.values['system/supply_temperature_valid']) &&
+      Number.isFinite(temperature) && temperature >= -60 && temperature <= 100 &&
+      temperatureMeasurementAt > 0 && Date.now() - temperatureMeasurementAt <= SUPPLY_STALE_MS &&
+      !topicTrue(state.values['system/supply_temperature_stale']);
+    setText('vehicle-supply-temperature', temperatureValid
+      ? `${fmtNum(temperature, 1)} °C`
+      : '--');
     const status = $('vehicle-supply-status');
     status?.classList.toggle('warning-text', warning);
     status?.classList.toggle('alarm-text', alarm);
@@ -1439,6 +1456,9 @@
       case 'system/supply_voltage': case 'system/supply_undervoltage': case 'system/supply_overvoltage':
       case 'system/supply_voltage_source': case 'system/supply_voltage_source_age_s':
       case 'system/supply_voltage_valid': case 'system/supply_voltage_stale': renderSupplyVoltage(); break;
+      case 'system/supply_temperature_c': case 'system/supply_temperature_valid':
+      case 'system/supply_temperature_stale': case 'system/supply_temperature_source':
+      case 'system/supply_temperature_source_age_s': renderSupplyVoltage(); break;
       case 'vehicle/tyre_pressure_front_left': case 'vehicle/tyre_pressure_front_right':
       case 'vehicle/tyre_pressure_rear_left': case 'vehicle/tyre_pressure_rear_right':
       case 'vehicle/tyre_pressure_front_left_age_s': case 'vehicle/tyre_pressure_front_right_age_s':
@@ -1618,6 +1638,7 @@ function resetDashboardForVehicle(vehicleId) {
   setText('consumption', '--');
   setText('drive-time', '--');
   setText('vehicle-supply-voltage', '--');
+  setText('vehicle-supply-temperature', '--');
   setText('vehicle-supply-status', '--');
   setText('vehicle-supply-updated', 'Stand: unbekannt');
   setText('vehicle-vcu-version', '--');

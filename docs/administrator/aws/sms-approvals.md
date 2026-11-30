@@ -38,6 +38,12 @@ python3 tools/aws/admin_sms_approval.py approve \
   --reason sms-001-controlled-pilot
 ```
 
+When the exact user/vehicle preference already contains a confirmed destination,
+the operator may instead pass `--use-stored-phone`. The role reads that one
+encrypted preference record, rejects an absent or unconfirmed destination and
+emits only its fingerprint; the plaintext number does not enter shell arguments
+or command output.
+
 Without `--apply`, the command is read-only. It validates an `ACTIVE` vehicle
 assignment, CH `+41` or DE `+49` destination, exact `MOT` originator boundary and current
 approval version. Output contains the destination fingerprint but neither phone

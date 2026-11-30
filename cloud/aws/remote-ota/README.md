@@ -19,6 +19,11 @@ READY records bind it to the last observed exact predecessors of
 records are unchanged. A direct deployed-Lambda OWNER-context read for
 `ml-pilot-026` returned only its exact REV74 successor. Publication created no
 OTA job and did not install firmware remotely.
+When the OWNER browser nevertheless showed no release, direct live checks again
+returned the exact REV74 offer and confirmed the backend contract. The portal
+page had referenced `config.js` without a version marker; the prepared
+`remote-ota/index.html` now uses a REV74 cache-busting query. WebPortal upload is
+maintainer-owned.
 
 `C6-001-REV72-DISPLAY-OTA-LIFECYCLE` was prepared for `pioneer` / B.001
 from exact predecessor `C6-001-REV71-AWS-WIFI-SESSION-RESET-B035` and is now

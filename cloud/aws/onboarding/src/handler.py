@@ -44,6 +44,24 @@ FIRMWARE_SECONDARY_FLASH_SIZE_BYTES = int(os.environ.get("FIRMWARE_SECONDARY_FLA
 FIRMWARE_SECONDARY_VERSION = os.environ.get("FIRMWARE_SECONDARY_VERSION", "")
 FIRMWARE_SECONDARY_SHA256 = os.environ.get("FIRMWARE_SECONDARY_SHA256", "")
 FIRMWARE_SECONDARY_SIZE = int(os.environ.get("FIRMWARE_SECONDARY_SIZE", "0"))
+FIRMWARE_TERTIARY_ARTIFACT_KEY = os.environ.get("FIRMWARE_TERTIARY_ARTIFACT_KEY", "")
+FIRMWARE_TERTIARY_TARGET = os.environ.get("FIRMWARE_TERTIARY_TARGET", "")
+FIRMWARE_TERTIARY_FLASH_SIZE_BYTES = int(os.environ.get("FIRMWARE_TERTIARY_FLASH_SIZE_BYTES", "0"))
+FIRMWARE_TERTIARY_VERSION = os.environ.get("FIRMWARE_TERTIARY_VERSION", "")
+FIRMWARE_TERTIARY_SHA256 = os.environ.get("FIRMWARE_TERTIARY_SHA256", "")
+FIRMWARE_TERTIARY_SIZE = int(os.environ.get("FIRMWARE_TERTIARY_SIZE", "0"))
+FIRMWARE_QUATERNARY_ARTIFACT_KEY = os.environ.get("FIRMWARE_QUATERNARY_ARTIFACT_KEY", "")
+FIRMWARE_QUATERNARY_TARGET = os.environ.get("FIRMWARE_QUATERNARY_TARGET", "")
+FIRMWARE_QUATERNARY_FLASH_SIZE_BYTES = int(os.environ.get("FIRMWARE_QUATERNARY_FLASH_SIZE_BYTES", "0"))
+FIRMWARE_QUATERNARY_VERSION = os.environ.get("FIRMWARE_QUATERNARY_VERSION", "")
+FIRMWARE_QUATERNARY_SHA256 = os.environ.get("FIRMWARE_QUATERNARY_SHA256", "")
+FIRMWARE_QUATERNARY_SIZE = int(os.environ.get("FIRMWARE_QUATERNARY_SIZE", "0"))
+FIRMWARE_QUINARY_ARTIFACT_KEY = os.environ.get("FIRMWARE_QUINARY_ARTIFACT_KEY", "")
+FIRMWARE_QUINARY_TARGET = os.environ.get("FIRMWARE_QUINARY_TARGET", "")
+FIRMWARE_QUINARY_FLASH_SIZE_BYTES = int(os.environ.get("FIRMWARE_QUINARY_FLASH_SIZE_BYTES", "0"))
+FIRMWARE_QUINARY_VERSION = os.environ.get("FIRMWARE_QUINARY_VERSION", "")
+FIRMWARE_QUINARY_SHA256 = os.environ.get("FIRMWARE_QUINARY_SHA256", "")
+FIRMWARE_QUINARY_SIZE = int(os.environ.get("FIRMWARE_QUINARY_SIZE", "0"))
 FIRMWARE_URL_TTL_SECONDS = int(os.environ.get("FIRMWARE_URL_TTL_SECONDS", "300"))
 COGNITO_USER_POOL_ID = os.environ.get("COGNITO_USER_POOL_ID", "")
 AWS_REGION = os.environ.get("AWS_REGION", "eu-north-1")
@@ -62,6 +80,11 @@ CLAIM_PART_RE = re.compile(r"^[A-Za-z0-9_-]{22,64}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 PASSWORD_RECOVERY_TARGET = "local-admin-password"
 USB_DIAGNOSTICS_TARGET = "usb-diagnostics"
+DISPLAY_FACTORY_TARGET = "waveshare-esp32-c6-lcd-128-b"
+DISPLAY_UPDATE_TARGET = "waveshare-esp32-c6-lcd-128-b-update"
+DISPLAY_TOUCH_185_TARGET = "waveshare-esp32-s3-touch-lcd-185c-v2"
+DISPLAY_LAYOUT_MARKER_SHA256 = "007908ae4fbba301897798e8aa8a377a6907d429ab133ba144e7c404d8c81623"
+DISPLAY_PARTITION_TABLE_SHA256 = "148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1"
 GRANT_LIST_MAX_ITEMS = 200
 
 
@@ -142,17 +165,40 @@ def _release(target: str, artifact_key: str, version: str, flash_size: int,
         and size > 0 and SHA256_RE.fullmatch(sha256)
     ):
         return None
-    return {
+    display_factory_install = target == DISPLAY_FACTORY_TARGET
+    display_application_update = target == DISPLAY_UPDATE_TARGET
+    display_touch_185_install = target == DISPLAY_TOUCH_185_TARGET
+    release = {
         "target": target,
         "version": version,
-        "chipFamily": "ESP32-C6",
+        "chipFamily": "ESP32-S3" if display_touch_185_install else "ESP32-C6",
         "flashSizeBytes": flash_size,
-        "offset": 0x10000,
+        "offset": 0 if (display_factory_install or display_touch_185_install) else 0x10000,
         "size": size,
         "sha256": sha256,
         "factoryErase": False,
+        "installMode": "factory-install" if (
+            display_factory_install or display_touch_185_install) else "application-update",
+        "boardModel": (
+            "Waveshare ESP32-S3-Touch-LCD-1.85C V2 (360x360, 16 MB)"
+            if display_touch_185_install else
+            "Waveshare ESP32-C6-LCD-1.28-B (SKU 35451)"
+            if (display_factory_install or display_application_update) else ""
+        ),
         "artifactKey": artifact_key,
     }
+    if display_application_update:
+        release["requiredLayoutMarker"] = {
+            "offset": 0x8C00,
+            "size": 128,
+            "schemaVersion": 1,
+            "target": DISPLAY_FACTORY_TARGET,
+            "sha256": DISPLAY_LAYOUT_MARKER_SHA256,
+            "partitionTableOffset": 0x8000,
+            "partitionTableSize": 0xC00,
+            "partitionTableSha256": DISPLAY_PARTITION_TABLE_SHA256,
+        }
+    return release
 
 
 def _firmware_releases() -> dict[str, dict]:
@@ -162,6 +208,15 @@ def _firmware_releases() -> dict[str, dict]:
         _release(FIRMWARE_SECONDARY_TARGET, FIRMWARE_SECONDARY_ARTIFACT_KEY,
                  FIRMWARE_SECONDARY_VERSION, FIRMWARE_SECONDARY_FLASH_SIZE_BYTES,
                  FIRMWARE_SECONDARY_SIZE, FIRMWARE_SECONDARY_SHA256),
+        _release(FIRMWARE_TERTIARY_TARGET, FIRMWARE_TERTIARY_ARTIFACT_KEY,
+                 FIRMWARE_TERTIARY_VERSION, FIRMWARE_TERTIARY_FLASH_SIZE_BYTES,
+                 FIRMWARE_TERTIARY_SIZE, FIRMWARE_TERTIARY_SHA256),
+        _release(FIRMWARE_QUATERNARY_TARGET, FIRMWARE_QUATERNARY_ARTIFACT_KEY,
+                 FIRMWARE_QUATERNARY_VERSION, FIRMWARE_QUATERNARY_FLASH_SIZE_BYTES,
+                 FIRMWARE_QUATERNARY_SIZE, FIRMWARE_QUATERNARY_SHA256),
+        _release(FIRMWARE_QUINARY_TARGET, FIRMWARE_QUINARY_ARTIFACT_KEY,
+                 FIRMWARE_QUINARY_VERSION, FIRMWARE_QUINARY_FLASH_SIZE_BYTES,
+                 FIRMWARE_QUINARY_SIZE, FIRMWARE_QUINARY_SHA256),
     )
     return {release["target"]: release for release in candidates if release}
 
@@ -279,17 +334,9 @@ def active_grants(claims: dict) -> dict:
             continue
         firmware.append({
             **common,
-            "_userSub": user_sub,
             "target": release["target"],
             "version": release["version"],
         })
-    firmware_counts = {}
-    for grant in firmware:
-        key = grant["_userSub"]
-        firmware_counts[key] = firmware_counts.get(key, 0) + 1
-    firmware = [grant for grant in firmware if firmware_counts[grant["_userSub"]] == 1]
-    for grant in firmware:
-        grant.pop("_userSub", None)
     order = lambda item: (item.get("email", "").lower(), item.get("target", ""))
     return _json(200, {
         "firmware": sorted(firmware, key=order),
@@ -306,10 +353,10 @@ def firmware_grant(event: dict, claims: dict) -> dict:
     target = str(body.get("target", FIRMWARE_TARGET))
     release = _firmware_release(target)
     username = str(body.get("username", "")).strip()
-    hours = body.get("expiresInHours", 48)
+    hours = body.get("expiresInHours", 240)
     if not release:
         return _json(409, {"error": "firmware_release_unavailable"})
-    if not isinstance(hours, int) or isinstance(hours, bool) or not 1 <= hours <= 168:
+    if not isinstance(hours, int) or isinstance(hours, bool) or not 1 <= hours <= 240:
         return _json(400, {"error": "invalid_request"})
     user_sub = _resolve_user_sub(username)
     if not user_sub:
@@ -375,9 +422,10 @@ def firmware_revoke(event: dict, claims: dict) -> dict:
     return _json(200, {"status": "REVOKED", "target": target})
 
 
-def firmware_access(claims: dict) -> dict:
+def firmware_access(event: dict, claims: dict) -> dict:
     now = int(time.time())
-    grant, release = _active_firmware_release(str(claims["sub"]), now)
+    target = str((event.get("queryStringParameters") or {}).get("target", "")).strip() or None
+    grant, release = _active_firmware_release(str(claims["sub"]), now, target)
     if not grant:
         return _json(200, {"authorized": False})
     return _json(200, {
@@ -386,9 +434,10 @@ def firmware_access(claims: dict) -> dict:
     })
 
 
-def firmware_download(claims: dict) -> dict:
+def firmware_download(event: dict, claims: dict) -> dict:
     now = int(time.time())
-    grant, release = _active_firmware_release(str(claims["sub"]), now)
+    target = str(_body(event).get("target", "")).strip() or None
+    grant, release = _active_firmware_release(str(claims["sub"]), now, target)
     if not grant:
         return _json(403, {"error": "firmware_not_authorized"})
     operation_id = secrets.token_urlsafe(18)
@@ -844,9 +893,9 @@ def handler(event: dict, _context) -> dict:
     if route == "POST /api/firmware/grants/revoke":
         return firmware_revoke(event, claims)
     if route == "GET /api/firmware/access":
-        return firmware_access(claims)
+        return firmware_access(event, claims)
     if route == "POST /api/firmware/download":
-        return firmware_download(claims)
+        return firmware_download(event, claims)
     if route == "POST /api/firmware/result":
         return firmware_result(event, claims)
     if route == "POST /api/password-recovery/grants":

@@ -3,10 +3,37 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from charging_summary_state import ChargingSummaryState, apply, complete, delayed_due  # noqa: E402
+from charging_summary_state import (  # noqa: E402
+    ChargingSummaryState, apply, complete, delayed_due, is_minimal_top_up,
+)
 
 
 class ChargingSummaryStateTests(unittest.TestCase):
+    def test_high_soc_minimal_top_ups_are_email_silent(self):
+        self.assertTrue(is_minimal_top_up(
+            ChargingSummaryState(start_soc=98, last_soc=100)
+        ))
+        self.assertTrue(is_minimal_top_up(
+            ChargingSummaryState(start_soc=97, last_soc=98)
+        ))
+
+    def test_material_or_uncertain_charges_are_not_suppressed(self):
+        self.assertFalse(is_minimal_top_up(
+            ChargingSummaryState(start_soc=96, last_soc=97)
+        ))
+        self.assertFalse(is_minimal_top_up(
+            ChargingSummaryState(start_soc=97, last_soc=99)
+        ))
+        self.assertFalse(is_minimal_top_up(
+            ChargingSummaryState(start_soc=80, last_soc=98)
+        ))
+        self.assertFalse(is_minimal_top_up(
+            ChargingSummaryState(start_soc=None, last_soc=99)
+        ))
+        self.assertFalse(is_minimal_top_up(
+            ChargingSummaryState(start_soc=99, last_soc=98)
+        ))
+
     def test_qualifies_integrates_and_waits_ten_minutes(self):
         state = apply(ChargingSummaryState(), "display/soc", 40, 900)
         state = apply(state, "charging/plugged", True, 1000)

@@ -4,7 +4,7 @@
 >
 > **Zielgruppe:** Administrator, Geräte-Provisionierer, Support und eingeladene Benutzer
 >
-> **Letzte Prüfung:** 2026-08-25
+> **Letzte Prüfung:** 2026-11-03
 
 ## Zweck und Geltungsbereich
 
@@ -170,6 +170,11 @@ prüfen.
    folgenden Anmeldungen wird Benutzer `admin` mit dem soeben gesetzten lokalen
    Administratorpasswort verwendet. Bei Verlust kann es nur über den physischen
    USB-Konsolenbefehl `admin recover` ersetzt werden.
+   Mit **Secure device & reboot** wird das Passwort gespeichert und der Adapter
+   startet unmittelbar neu. Danach erneut mit `MOT-xxxx` verbinden, jetzt das
+   neue Passwort verwenden, [http://192.168.4.1](http://192.168.4.1) öffnen und
+   ausdrücklich als `admin` anmelden. Dies ist der erste von zwei vorgesehenen
+   Neustarts im normalen Onboarding.
 5. Home-WLAN und, beim C6-Pfad falls vorgesehen, das zweite mobile
    Hotspot-Profil konfigurieren.
 6. Provisionierte `vehicleId`, Gerätename und CAN-Profil kontrollieren; eine
@@ -185,9 +190,13 @@ Das lokale Administratorpasswort wird nur über den genehmigten Secret-/Supportk
 Übergabedokumentation.
 
 Die aktuelle C6-Firmware führt nach dem einmaligen Sicherheits-Setup automatisch
-durch den lokalen Wizard. WLAN, CAN und Dienste werden direkt in dessen Schritten
-bearbeitet. Der zuletzt erreichte Schritt bleibt über erforderliche Neustarts
-erhalten. Während der Wizard noch nicht abgeschlossen ist, bleibt der geschützte
+durch den lokalen Wizard. Hardware, WLAN, CAN und Dienste werden in dessen
+Schritten gespeichert, aber noch nicht einzeln angewendet. Alle Seiten bis
+**Review and apply** werden deshalb ohne Zwischenneustart durchlaufen. Dort löst
+**Apply settings & restart** genau einen gemeinsamen zweiten Neustart aus. Danach
+erneut mit `MOT-xxxx` verbinden, als `admin` anmelden, die Geräte- und
+Telemetrieprüfung starten und **Complete onboarding** wählen. Während der Wizard
+noch nicht abgeschlossen ist, bleibt der geschützte
 Hotspot `MOT-xxxx` auch bei erfolgreicher Verbindung mit Home oder Mobile/WiFi2
 unter `http://192.168.4.1` erreichbar.
 
@@ -199,13 +208,8 @@ wird nach stabiler Verbindung beendet. Wenn weder Home noch Mobile/WiFi2
 erreichbar ist, wird der geschützte Hotspot wieder aktiv und die lokale
 Konfiguration ist über `MOT-xxxx` und `http://192.168.4.1` mit Benutzer `admin`
 erreichbar. WLAN- oder Administratorpasswörter werden auf diesen Seiten nicht
-angezeigt. Eine physische Erstanwendungsprüfung dieser neuen Führung steht noch
-aus.
-
-Im CAN-Schritt wird nur dann neu gestartet, wenn sich mindestens eines der beiden
-Decoderprofile tatsächlich geändert hat. Werden die angezeigten Profile
-unverändert bestätigt, speichert das Gerät lediglich den Wizard-Fortschritt und
-wechselt unmittelbar zum nächsten Schritt.
+angezeigt. Der Ablauf mit den beiden vorgesehenen Neustarts wurde physisch auf
+dem C6-N16-Pfad geprüft.
 
 ## 5. Adapter und Fahrzeug technisch validieren
 
@@ -243,12 +247,22 @@ zulässiger Zwischenzustand.
 Für einen neuen Benutzer ohne direkte Fahrzeugzuweisung wird das Konto über den
 genehmigten Cognito-Administratorweg angelegt und die Cognito-Einladung ausgelöst.
 Nach Erhalt öffnet der Benutzer ausschließlich den offiziellen Portal-/Cognito-Link,
-setzt das verlangte eigene Passwort und schließt gegebenenfalls die
-E-Mail-Verifikation ab.
+setzt das verlangte eigene Passwort und schließt die Einladung ab. Der
+Administratorweg hinterlegt dieselbe geprüfte Adresse als Login-Alias und mit
+`email_verified=true`, damit Cognito sie als Wiederherstellungskanal akzeptiert.
+Login-Alias und Verifizierungsattribut sind technisch getrennt; ein bestätigtes
+Konto mit fehlendem Verifizierungsattribut kann sich anmelden, aber keinen
+Passwort-Reset auslösen. Der Abschlusscheck muss deshalb für jedes neue Konto
+`UserStatus=CONFIRMED` und `email_verified=true` bestätigen.
 
 Die stabile Cognito-Identität ist der erzeugte `sub`. Eine spätere Änderung der
 E-Mail-Adresse oder eine normale Cognito-Kontowiederherstellung ändert nicht
 automatisch Fahrzeugbesitz oder Zugriffsrechte.
+
+Eine spätere Änderung der E-Mail-Adresse darf nicht allein aufgrund eines
+Administratoreintrags als verifiziert gelten. Sie folgt dem normalen
+Cognito-Verifikationsablauf; erst danach darf die neue Adresse für
+Kontowiederherstellung verwendet werden.
 
 ## 7. Einmaligen Claim ausstellen — empfohlener B2-Pfad
 

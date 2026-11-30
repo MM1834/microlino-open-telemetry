@@ -9,6 +9,12 @@ to static content, runtime status and error messages, accessibility labels,
 locale-sensitive dates and History chart annotations. The local firmware wizard
 is a separate surface and remains English-only.
 
+The main dashboard reads the optional `portal-notice.json` from its own
+static hosting directory, independently of the AWS vehicle-data API. Publish
+the JSON alongside `index.html` and provide a title and message per supported
+language, with German as the fallback. Set `active` to `false` when the
+incident or announcement ends. A page reload fetches the current notice.
+
 The authenticated Settings page also stores an independent unit system for each
 user/vehicle assignment. `metric` is the compatibility default when the setting
 is absent or invalid. The optional UK presentation uses miles, mph and mi/kWh on

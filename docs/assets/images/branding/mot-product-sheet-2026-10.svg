@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1536" height="1024" viewBox="0 0 1536 1024" role="img" aria-labelledby="title description">
+  <title id="title">Microlino Open Telemetry product sheet</title>
+  <desc id="description">Comparison of MOT Platform, MOT Lite and MOT Display.</desc>
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#07111f"/><stop offset="1" stop-color="#0b2535"/>
+    </linearGradient>
+    <linearGradient id="platform" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#12344a"/><stop offset="1" stop-color="#0d1b2b"/>
+    </linearGradient>
+    <linearGradient id="lite" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#123b3c"/><stop offset="1" stop-color="#0d1b2b"/>
+    </linearGradient>
+    <linearGradient id="display" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1a3150"/><stop offset="1" stop-color="#0d1b2b"/>
+    </linearGradient>
+    <style>
+      .eyebrow{font:700 16px Arial,sans-serif;letter-spacing:3px;fill:#67e8f9}.title{font:800 58px Arial,sans-serif;fill:#f8fafc}.lead{font:25px Arial,sans-serif;fill:#b7c7d9}.card-title{font:800 36px Arial,sans-serif;fill:#f8fafc}.badge{font:700 14px Arial,sans-serif;letter-spacing:1.8px;fill:#67e8f9}.copy{font:21px Arial,sans-serif;fill:#b7c7d9}.feature{font:19px Arial,sans-serif;fill:#dbeafe}.small{font:17px Arial,sans-serif;fill:#94a3b8}.footer{font:18px Arial,sans-serif;fill:#b7c7d9}
+    </style>
+  </defs>
+  <rect width="1536" height="1024" fill="url(#background)"/>
+  <g transform="translate(68 58)">
+    <rect width="210" height="58" rx="16" fill="#0b1220" stroke="#274158"/>
+    <text x="24" y="37" font-family="Arial,sans-serif" font-size="29" font-weight="800" fill="#f8fafc">MOT</text>
+    <text x="88" y="35" font-family="Arial,sans-serif" font-size="14" fill="#38bdf8">Microlino Open Telemetry</text>
+    <text x="0" y="105" class="eyebrow">THREE PRODUCTS · ONE TELEMETRY CORE</text>
+    <text x="0" y="170" class="title">Local insight. Secure services.</text>
+    <text x="0" y="214" class="lead">A passive, local-first telemetry family for Microlino — from the CAN adapter to the vehicle display.</text>
+  </g>
+
+  <g transform="translate(68 320)">
+    <g>
+      <rect width="440" height="530" rx="30" fill="url(#platform)" stroke="#38bdf8" stroke-width="2"/>
+      <rect x="28" y="28" width="170" height="34" rx="17" fill="#10283b" stroke="#38bdf8"/>
+      <text x="48" y="51" class="badge">FULL PLATFORM</text>
+      <text x="28" y="117" class="card-title">MOT Platform</text>
+      <text x="28" y="157" class="copy">Maximum telemetry and extensibility.</text>
+      <path d="M28 196 H412" stroke="#274158"/>
+      <text x="28" y="241" class="feature">✓ Passive Dual-CAN adapter</text>
+      <text x="28" y="281" class="feature">✓ Assigned 12-V and four-wheel TPMS</text>
+      <text x="28" y="321" class="feature">✓ Portal, History, settings and alerts</text>
+      <text x="28" y="361" class="feature">✓ Journeys, charging and notifications</text>
+      <text x="28" y="401" class="feature">✓ Secure local MQTT, ABRP and GPS</text>
+      <rect x="28" y="448" width="384" height="54" rx="16" fill="#0a1726"/>
+      <text x="48" y="480" class="small">Pilot platform · managed adapter identity</text>
+    </g>
+    <g transform="translate(480)">
+      <rect width="440" height="530" rx="30" fill="url(#lite)" stroke="#2dd4bf" stroke-width="2"/>
+      <rect x="28" y="28" width="184" height="34" rx="17" fill="#2dd4bf"/>
+      <text x="48" y="51" font-family="Arial,sans-serif" font-size="14" font-weight="700" letter-spacing="1.8" fill="#07111f">SIMPLE ENTRY</text>
+      <text x="28" y="117" class="card-title">MOT Lite</text>
+      <text x="28" y="157" class="copy">Essential values on finished hardware.</text>
+      <path d="M28 196 H412" stroke="#274158"/>
+      <text x="28" y="241" class="feature">✓ Original WiCAN ESP32-C3 hardware</text>
+      <text x="28" y="281" class="feature">✓ One passive Standard-CAN bus</text>
+      <text x="28" y="321" class="feature">✓ Local setup and firmware updates</text>
+      <text x="28" y="361" class="feature">✓ Optional MOT Cloud and ABRP</text>
+      <text x="28" y="401" class="feature">✓ Deliberately reduced scope</text>
+      <rect x="28" y="448" width="384" height="54" rx="16" fill="#0a1726"/>
+      <text x="48" y="480" class="small">Compact product line · one CAN channel</text>
+    </g>
+    <g transform="translate(960)">
+      <rect width="440" height="530" rx="30" fill="url(#display)" stroke="#67e8f9" stroke-width="2"/>
+      <rect x="28" y="28" width="174" height="34" rx="17" fill="#10283b" stroke="#67e8f9"/>
+      <text x="48" y="51" class="badge">LOCAL DISPLAY</text>
+      <text x="28" y="117" class="card-title">MOT Display</text>
+      <text x="28" y="157" class="copy">Fresh vehicle values without Internet.</text>
+      <path d="M28 196 H412" stroke="#274158"/>
+      <text x="28" y="241" class="feature">✓ Bonded encrypted BLE to adapter</text>
+      <text x="28" y="281" class="feature">✓ SOC, speed, power and range</text>
+      <text x="28" y="321" class="feature">✓ Assigned tyre and 12-V values</text>
+      <text x="28" y="361" class="feature">✓ WebFlash + 1.85-inch BLE OTA pilot</text>
+      <text x="28" y="401" class="feature">✓ No WiFi or cloud required live</text>
+      <rect x="28" y="448" width="384" height="54" rx="16" fill="#0a1726"/>
+      <text x="48" y="480" class="small">1.28-inch pilot · 1.85-inch touch/OTA candidate</text>
+    </g>
+  </g>
+
+  <g transform="translate(68 898)">
+    <circle cx="8" cy="-4" r="7" fill="#34d399"/>
+    <text x="28" y="3" class="footer">Passive vehicle integration · local-first operation · explicit identities and trust boundaries</text>
+    <text x="1400" y="3" text-anchor="end" class="footer">microlino-open-telemetry.ch</text>
+  </g>
+</svg>

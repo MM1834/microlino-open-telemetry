@@ -28,7 +28,7 @@ Parameters:
   FirmwareArtifactKey:
     Type: String
     Default: ""
-    AllowedPattern: '^$|^releases/(nanoesp32c6-n16|xiao-esp32c6)/[A-Za-z0-9._/-]+\.bin$'
+    AllowedPattern: '^$|^releases/(nanoesp32c6-n16|xiao-esp32c6|waveshare-esp32-c6-lcd-128-b)/[A-Za-z0-9._/-]+\.bin$'
   FirmwareTarget:
     Type: String
     Default: nanoesp32c6-n16
@@ -53,7 +53,7 @@ Parameters:
   FirmwareSecondaryArtifactKey:
     Type: String
     Default: ""
-    AllowedPattern: '^$|^releases/(nanoesp32c6-n16|xiao-esp32c6)/[A-Za-z0-9._/-]+\.bin$'
+    AllowedPattern: '^$|^releases/(nanoesp32c6-n16|xiao-esp32c6|waveshare-esp32-c6-lcd-128-b)/[A-Za-z0-9._/-]+\.bin$'
   FirmwareSecondaryTarget:
     Type: String
     Default: ""
@@ -71,6 +71,81 @@ Parameters:
     Default: ""
     AllowedPattern: '^$|^[0-9a-f]{64}$'
   FirmwareSecondarySize:
+    Type: Number
+    Default: 0
+    MinValue: 0
+    MaxValue: 5242880
+  FirmwareTertiaryArtifactKey:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^releases/waveshare-esp32-c6-lcd-128-b/[A-Za-z0-9._/-]+\.bin$'
+  FirmwareTertiaryTarget:
+    Type: String
+    Default: ""
+    AllowedValues: ["", waveshare-esp32-c6-lcd-128-b]
+  FirmwareTertiaryFlashSizeBytes:
+    Type: Number
+    Default: 0
+    AllowedValues: [0, 16777216]
+  FirmwareTertiaryVersion:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
+  FirmwareTertiarySha256:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^[0-9a-f]{64}$'
+  FirmwareTertiarySize:
+    Type: Number
+    Default: 0
+    MinValue: 0
+    MaxValue: 5242880
+  FirmwareQuaternaryArtifactKey:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^releases/waveshare-esp32-c6-lcd-128-b-update/[A-Za-z0-9._/-]+\.bin$'
+  FirmwareQuaternaryTarget:
+    Type: String
+    Default: ""
+    AllowedValues: ["", waveshare-esp32-c6-lcd-128-b-update]
+  FirmwareQuaternaryFlashSizeBytes:
+    Type: Number
+    Default: 0
+    AllowedValues: [0, 16777216]
+  FirmwareQuaternaryVersion:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
+  FirmwareQuaternarySha256:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^[0-9a-f]{64}$'
+  FirmwareQuaternarySize:
+    Type: Number
+    Default: 0
+    MinValue: 0
+    MaxValue: 5242880
+  FirmwareQuinaryArtifactKey:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^releases/waveshare-esp32-s3-touch-lcd-185c-v2/[A-Za-z0-9._/-]+\.bin$'
+  FirmwareQuinaryTarget:
+    Type: String
+    Default: ""
+    AllowedValues: ["", waveshare-esp32-s3-touch-lcd-185c-v2]
+  FirmwareQuinaryFlashSizeBytes:
+    Type: Number
+    Default: 0
+    AllowedValues: [0, 16777216]
+  FirmwareQuinaryVersion:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
+  FirmwareQuinarySha256:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^[0-9a-f]{64}$'
+  FirmwareQuinarySize:
     Type: Number
     Default: 0
     MinValue: 0
@@ -228,6 +303,9 @@ Resources:
                 Resource:
                   - !Sub "${FirmwareArtifactBucket.Arn}/${FirmwareArtifactKey}"
                   - !Sub "${FirmwareArtifactBucket.Arn}/${FirmwareSecondaryArtifactKey}"
+                  - !Sub "${FirmwareArtifactBucket.Arn}/${FirmwareTertiaryArtifactKey}"
+                  - !Sub "${FirmwareArtifactBucket.Arn}/${FirmwareQuaternaryArtifactKey}"
+                  - !Sub "${FirmwareArtifactBucket.Arn}/${FirmwareQuinaryArtifactKey}"
         - PolicyName: firmware-user-resolution
           PolicyDocument:
             Version: "2012-10-17"
@@ -282,6 +360,24 @@ Resources:
           FIRMWARE_SECONDARY_VERSION: !Ref FirmwareSecondaryVersion
           FIRMWARE_SECONDARY_SHA256: !Ref FirmwareSecondarySha256
           FIRMWARE_SECONDARY_SIZE: !Ref FirmwareSecondarySize
+          FIRMWARE_TERTIARY_ARTIFACT_KEY: !Ref FirmwareTertiaryArtifactKey
+          FIRMWARE_TERTIARY_TARGET: !Ref FirmwareTertiaryTarget
+          FIRMWARE_TERTIARY_FLASH_SIZE_BYTES: !Ref FirmwareTertiaryFlashSizeBytes
+          FIRMWARE_TERTIARY_VERSION: !Ref FirmwareTertiaryVersion
+          FIRMWARE_TERTIARY_SHA256: !Ref FirmwareTertiarySha256
+          FIRMWARE_TERTIARY_SIZE: !Ref FirmwareTertiarySize
+          FIRMWARE_QUATERNARY_ARTIFACT_KEY: !Ref FirmwareQuaternaryArtifactKey
+          FIRMWARE_QUATERNARY_TARGET: !Ref FirmwareQuaternaryTarget
+          FIRMWARE_QUATERNARY_FLASH_SIZE_BYTES: !Ref FirmwareQuaternaryFlashSizeBytes
+          FIRMWARE_QUATERNARY_VERSION: !Ref FirmwareQuaternaryVersion
+          FIRMWARE_QUATERNARY_SHA256: !Ref FirmwareQuaternarySha256
+          FIRMWARE_QUATERNARY_SIZE: !Ref FirmwareQuaternarySize
+          FIRMWARE_QUINARY_ARTIFACT_KEY: !Ref FirmwareQuinaryArtifactKey
+          FIRMWARE_QUINARY_TARGET: !Ref FirmwareQuinaryTarget
+          FIRMWARE_QUINARY_FLASH_SIZE_BYTES: !Ref FirmwareQuinaryFlashSizeBytes
+          FIRMWARE_QUINARY_VERSION: !Ref FirmwareQuinaryVersion
+          FIRMWARE_QUINARY_SHA256: !Ref FirmwareQuinarySha256
+          FIRMWARE_QUINARY_SIZE: !Ref FirmwareQuinarySize
           FIRMWARE_URL_TTL_SECONDS: !Ref FirmwareUrlTtlSeconds
           COGNITO_USER_POOL_ID: !Ref CognitoUserPoolId
   OnboardingLogGroup:

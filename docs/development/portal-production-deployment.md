@@ -40,11 +40,18 @@ Before upload, verify that the generated production `config.js` contains all
 currently configured service endpoints. In particular, NTF-001 requires
 `notificationApiBaseUrl`; omitting it leaves the settings form visible but prevents
 preferences from being loaded or saved.
+AWS-ABRP-001 manual SOC entry additionally requires `abrpBridgeApiBaseUrl`;
+omitting it keeps the vehicle dashboard operational but suppresses the manual
+SOC prompt.
 
 `build/dashboard/packages/` is intentionally ignored. The generated `config.js` contains
 public browser settings, not device certificates, passwords or private keys.
 
 ## Backup and Upload with FileZilla
+
+FileZilla is operated only by the maintainer. Automation prepares and verifies
+the scoped upload package but must not control FileZilla or upload files to this
+web host.
 
 1. Connect using FTP over TLS.
 2. Download the complete existing server directory `/dashboard/` into a dated
@@ -84,6 +91,12 @@ acceptance passed for both users and all three devices. The landing page at `/`,
 the production portal at `/dashboard/` and the fallback portal at `/motbeta/` all
 behaved as expected. Login, per-user vehicle visibility, live/cloud state and
 logout passed; no rollback was required.
+
+The maintainer uploaded the scoped REMOTE-OTA-001 production delta on
+2026-11-05. The new function was visible from at least two MOT accounts.
+Complete hosted acceptance remains pending while the web host is affected by a
+reported DDoS incident. The remote-OTA AWS job-creation gate remains closed
+during that external availability event.
 
 ## Rollback
 

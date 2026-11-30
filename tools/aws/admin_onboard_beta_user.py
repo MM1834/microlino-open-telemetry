@@ -116,7 +116,8 @@ def assignment(aws: AwsCli, table: str, user_sub: str, vehicle_id: str, region: 
 def create_user(aws: AwsCli, pool_id: str, email: str, region: str) -> dict:
     payload = aws.run([
         "cognito-idp", "admin-create-user", "--user-pool-id", pool_id,
-        "--username", email, "--user-attributes", f"Name=email,Value={email}",
+        "--username", email, "--user-attributes",
+        f"Name=email,Value={email}", "Name=email_verified,Value=true",
         "--desired-delivery-mediums", "EMAIL", "--region", region,
     ])
     return payload["User"]

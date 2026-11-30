@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "target": "nanoesp32c6-n16",
+  "version": "C6-001-REV74-BLE-SCAN-MEMORY-GUARD",
+  "chipFamily": "ESP32-C6",
+  "flashSizeBytes": 16777216,
+  "writePlan": [
+    {
+      "offset": 65536,
+      "size": 2091344
+    }
+  ],
+  "artifact": {
+    "file": "mot-nanoesp32c6-n16-c6-001-rev74-ble-scan-memory-guard-f3e220633171.bin",
+    "size": 2091344,
+    "sha256": "f3e2206331716e8956113b0fc3e8df052b159e87dabe351ba2b3f0f966e1a905"
+  },
+  "preserves": [
+    "nvs",
+    "otadata",
+    "littlefs",
+    "awsCredentials"
+  ],
+  "factoryErase": false
+}

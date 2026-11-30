@@ -336,7 +336,7 @@
         return firmwareRequest('/api/firmware/result', 'POST', { operationId, result, target });
       },
 
-      async grantFirmware(username, target, expiresInHours = 48) {
+      async grantFirmware(username, target, expiresInHours = 240) {
         return firmwareRequest('/api/firmware/grants', 'POST', {
           username, expiresInHours, target
         });

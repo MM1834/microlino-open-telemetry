@@ -1,0 +1,22 @@
+[Unit]
+Description=MOT authorized AWS snapshot to private MQTT bridge
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=mot-bridge
+Group=mot-bridge
+EnvironmentFile=/etc/mot-aws-snapshot-bridge.env
+WorkingDirectory=/opt/mot-aws-snapshot-bridge
+ExecStart=/opt/mot-aws-snapshot-bridge/venv/bin/python -m tools.mqtt.aws_snapshot_bridge
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/mot-aws-snapshot-bridge
+
+[Install]
+WantedBy=multi-user.target

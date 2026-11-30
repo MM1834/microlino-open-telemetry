@@ -1,0 +1,21 @@
+[Unit]
+Description=MOT MQTT envelope bridge
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=mot-envelope
+Group=mot-envelope
+EnvironmentFile=/etc/mot-envelope-bridge.env
+ExecStart=/opt/mot-envelope-bridge/venv/bin/python /opt/mot-envelope-bridge/envelope_bridge.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/mot-envelope-bridge
+
+[Install]
+WantedBy=multi-user.target

@@ -15,10 +15,14 @@ CHARGING_MOVEMENT_GUARD_MS = 2 * 60 * 1000
 FIRMWARE_COUNTER_GRACE_MS = 10 * 60 * 1000
 FIRMWARE_COUNTER_WAIT_MS = 10 * 60 * 1000
 UNCHANGED_SOC_REFRESH_MS = 5 * 60 * 1000
-MIN_DISTANCE_KM = 3.0
+MIN_DISTANCE_KM = 2.0
 MIN_SOC_USED = 1.0
 MIN_KWH_PER_100_KM = 1.0
 MAX_KWH_PER_100_KM = 50.0
+ALTITUDE_SAMPLE_MIN_MS = 30 * 1000
+ALTITUDE_DEADBAND_M = 5.0
+ALTITUDE_MAX_RATE_MPS = 5.0
+PEAK_MOVEMENT_FRESH_MS = 30 * 1000
 
 
 @dataclass(frozen=True)
@@ -34,11 +38,14 @@ class JourneyState:
     start_soc: Optional[float] = None
     last_soc: Optional[float] = None
     odometer_valid: bool = True
+    odometer_anomaly_count: int = 0
     charging_observed: bool = False
     charging_after_stop: bool = False
     firmware_wait_until: int = 0
     estimated_drawn_kwh: float = 0.0
     estimated_regen_kwh: float = 0.0
+    telemetry_regen_peak_w: Optional[float] = None
+    telemetry_regen_peak_at: int = 0
     power_source: Optional[str] = None
     last_power_kw: Optional[float] = None
     last_power_at: int = 0
@@ -49,21 +56,40 @@ class JourneyState:
     firmware_drawn_at: int = 0
     firmware_regen_wh: Optional[float] = None
     firmware_regen_at: int = 0
+    firmware_regen_peak_w: Optional[float] = None
+    firmware_regen_peak_at: int = 0
     firmware_net_wh: Optional[float] = None
     firmware_net_at: int = 0
     latest_soc: Optional[float] = None
     latest_soc_at: int = 0
     latest_odometer: Optional[float] = None
     latest_odometer_at: int = 0
+    latest_altitude_m: Optional[float] = None
+    latest_altitude_at: int = 0
+    start_altitude_m: Optional[float] = None
+    last_altitude_m: Optional[float] = None
+    altitude_anchor_m: Optional[float] = None
+    altitude_ascent_m: float = 0.0
+    altitude_descent_m: float = 0.0
+    altitude_sample_count: int = 0
     last_speed_at: int = 0
     last_observed_moving_at: int = 0
     last_online_at: int = 0
     latest_online: Optional[bool] = None
     last_completed_journey_id: Optional[str] = None
+    last_completed_started_at: int = 0
     last_completion_at: int = 0
     last_completion_reason: Optional[str] = None
     last_exclusion_reason: Optional[str] = None
     last_completion_trigger: Optional[str] = None
+    last_completed_altitude_delta_m: Optional[float] = None
+    last_completed_ascent_m: Optional[float] = None
+    last_completed_descent_m: Optional[float] = None
+    last_completed_regen_peak_w: Optional[float] = None
+    last_completed_regen_peak_source: Optional[str] = None
+    max_regen_peak_w: Optional[float] = None
+    max_regen_peak_journey_id: Optional[str] = None
+    max_regen_peak_source: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -81,6 +107,12 @@ class JourneySummary:
     energy_source: str
     source_flag: str
     completion_trigger: str
+    altitude_delta_m: Optional[float] = None
+    altitude_ascent_m: Optional[float] = None
+    altitude_descent_m: Optional[float] = None
+    odometer_anomaly_count: int = 0
+    regen_peak_w: Optional[float] = None
+    regen_peak_source: Optional[str] = None
 
 
 def _is_number(value):
@@ -92,6 +124,7 @@ def _fresh(value, updated_at, now):
 
 
 def _start(state, received_at):
+    altitude = _fresh(state.latest_altitude_m, state.latest_altitude_at, received_at)
     return replace(
         state,
         active_id=str(received_at),
@@ -105,11 +138,14 @@ def _start(state, received_at):
         start_soc=_fresh(state.latest_soc, state.latest_soc_at, received_at),
         last_soc=_fresh(state.latest_soc, state.latest_soc_at, received_at),
         odometer_valid=True,
+        odometer_anomaly_count=0,
         charging_observed=False,
         charging_after_stop=False,
         firmware_wait_until=0,
         estimated_drawn_kwh=0.0,
         estimated_regen_kwh=0.0,
+        telemetry_regen_peak_w=None,
+        telemetry_regen_peak_at=0,
         power_source=None,
         last_power_kw=None,
         last_power_at=0,
@@ -120,8 +156,16 @@ def _start(state, received_at):
         firmware_drawn_at=0,
         firmware_regen_wh=None,
         firmware_regen_at=0,
+        firmware_regen_peak_w=None,
+        firmware_regen_peak_at=0,
         firmware_net_wh=None,
         firmware_net_at=0,
+        start_altitude_m=altitude,
+        last_altitude_m=altitude,
+        altitude_anchor_m=altitude,
+        altitude_ascent_m=0.0,
+        altitude_descent_m=0.0,
+        altitude_sample_count=(1 if altitude is not None else 0),
     )
 
 
@@ -131,13 +175,31 @@ def _apply_power(state, source, power_kw, received_at):
     if source == "telemetry_display" and state.bms_power_seen:
         return state
     bms_seen = state.bms_power_seen or source == "telemetry_bms"
+    peak_updates = {}
+    if (
+        source == "telemetry_bms"
+        and power_kw < -0.1
+        and not state.stopped_at
+        and not state.charging_after_stop
+        and state.last_observed_moving_at
+        and 0 <= received_at - state.last_observed_moving_at <= PEAK_MOVEMENT_FRESH_MS
+    ):
+        candidate_w = -power_kw * 1000.0
+        if candidate_w <= 20_000 and (
+            state.telemetry_regen_peak_w is None
+            or candidate_w > state.telemetry_regen_peak_w
+        ):
+            peak_updates = {
+                "telemetry_regen_peak_w": candidate_w,
+                "telemetry_regen_peak_at": received_at,
+            }
     if source != state.power_source:
         return replace(
             state, power_source=source, last_power_kw=power_kw,
-            last_power_at=received_at, bms_power_seen=bms_seen,
+            last_power_at=received_at, bms_power_seen=bms_seen, **peak_updates,
         )
     if received_at - state.last_power_at < MIN_POWER_SAMPLE_MS:
-        return state
+        return replace(state, **peak_updates) if peak_updates else state
     drawn = state.estimated_drawn_kwh
     regen = state.estimated_regen_kwh
     elapsed = received_at - state.last_power_at
@@ -150,7 +212,7 @@ def _apply_power(state, source, power_kw, received_at):
     return replace(
         state, estimated_drawn_kwh=drawn, estimated_regen_kwh=regen,
         last_power_kw=power_kw, last_power_at=received_at,
-        bms_power_seen=bms_seen,
+        bms_power_seen=bms_seen, **peak_updates,
     )
 
 
@@ -179,6 +241,16 @@ def apply_journey_update(state: JourneyState, suffix: str, value, received_at: i
         if not _is_number(value) or value < 0 or received_at <= state.latest_odometer_at:
             return state
         current = float(value)
+        trusted = state.last_odometer if state.active_id else state.latest_odometer
+        if trusted is not None and current < trusted:
+            # Display-CAN can occasionally emit one stale/backward odometer
+            # value during a connectivity or hardware interruption. Retain the
+            # last monotonic endpoint so one bad sample cannot discard an
+            # otherwise complete journey, but preserve a visible quality flag.
+            return replace(
+                state,
+                odometer_anomaly_count=state.odometer_anomaly_count + 1,
+            )
         if (
             state.latest_odometer is not None
             and current - state.latest_odometer < 0.5
@@ -195,6 +267,47 @@ def apply_journey_update(state: JourneyState, suffix: str, value, received_at: i
             if state.start_odometer is None:
                 updates["start_odometer"] = current
         return replace(state, **updates)
+    if suffix == "location/altitude_m":
+        if (
+            not _is_number(value) or not -500 <= value <= 9000
+            or received_at <= state.latest_altitude_at
+        ):
+            return state
+        if (
+            state.latest_altitude_at
+            and received_at - state.latest_altitude_at < ALTITUDE_SAMPLE_MIN_MS
+        ):
+            return state
+        current = float(value)
+        updates = {
+            "latest_altitude_m": current,
+            "latest_altitude_at": received_at,
+        }
+        if not state.active_id:
+            return replace(state, **updates)
+        if state.altitude_anchor_m is None:
+            updates.update({
+                "start_altitude_m": current,
+                "last_altitude_m": current,
+                "altitude_anchor_m": current,
+                "altitude_sample_count": 1,
+            })
+            return replace(state, **updates)
+        elapsed_s = max(1.0, (received_at - state.latest_altitude_at) / 1000.0)
+        delta = current - state.altitude_anchor_m
+        if abs(delta) > max(50.0, elapsed_s * ALTITUDE_MAX_RATE_MPS):
+            return state
+        updates.update({
+            "last_altitude_m": current,
+            "altitude_sample_count": state.altitude_sample_count + 1,
+        })
+        if abs(delta) >= ALTITUDE_DEADBAND_M:
+            updates["altitude_anchor_m"] = current
+            if delta > 0:
+                updates["altitude_ascent_m"] = state.altitude_ascent_m + delta
+            else:
+                updates["altitude_descent_m"] = state.altitude_descent_m - delta
+        return replace(state, **updates)
     if suffix == "display/speed_kmh":
         if not _is_number(value) or value < 0 or received_at <= state.last_speed_at:
             return state
@@ -208,7 +321,7 @@ def apply_journey_update(state: JourneyState, suffix: str, value, received_at: i
             updated = _start(updated, received_at) if not updated.active_id else updated
             if (
                 updated.active_id == state.active_id and not state.stopped_at
-                and received_at - state.last_speed_at < MIN_MOVING_SAMPLE_MS
+                and received_at - state.last_moving_at < MIN_MOVING_SAMPLE_MS
             ):
                 return updated
             return replace(
@@ -274,16 +387,20 @@ def apply_journey_update(state: JourneyState, suffix: str, value, received_at: i
             return replace(state, firmware_counter_invalid=True)
         return replace(state, firmware_counter_id=counter_id)
     firmware_fields = {
-        "journey/energy_drawn_wh": "firmware_drawn_wh",
-        "journey/energy_regen_wh": "firmware_regen_wh",
-        "journey/energy_net_wh": "firmware_net_wh",
+        "journey/energy_drawn_wh": ("firmware_drawn_wh", "firmware_drawn_at", 200_000),
+        "journey/energy_regen_wh": ("firmware_regen_wh", "firmware_regen_at", 200_000),
+        "journey/energy_net_wh": ("firmware_net_wh", "firmware_net_at", 200_000),
+        "journey/regen_peak_w": ("firmware_regen_peak_w", "firmware_regen_peak_at", 20_000),
     }
-    field = firmware_fields.get(suffix)
-    if field and state.active_id and _is_number(value) and value >= 0:
+    field_spec = firmware_fields.get(suffix)
+    if field_spec and state.active_id and _is_number(value):
+        field, timestamp_field, maximum = field_spec
+        if not 0 <= value <= maximum:
+            return replace(state, firmware_counter_invalid=True)
         previous = getattr(state, field)
         if previous is not None and float(value) < previous:
             return replace(state, firmware_counter_invalid=True)
-        return replace(state, **{field: float(value), field.replace("_wh", "_at"): received_at})
+        return replace(state, **{field: float(value), timestamp_field: received_at})
     return state
 
 
@@ -357,14 +474,46 @@ def summarize_journey(
     rate = net / distance * 100.0
     if net <= 0 or not MIN_KWH_PER_100_KM <= rate <= MAX_KWH_PER_100_KM:
         return None, "implausible_energy"
-    duration = max(1, round((state.last_moving_at - state.started_at) / 60_000.0))
+    # last_observed_moving_at follows every confirmed moving sample, while
+    # last_moving_at is intentionally throttled. Use the exact marker for the
+    # user-visible duration and retain the sampled marker as a safe fallback.
+    duration_endpoint = max(state.last_moving_at, state.last_observed_moving_at)
+    duration = max(1, round((duration_endpoint - state.started_at) / 60_000.0))
+    altitude_ready = (
+        state.altitude_sample_count >= 2
+        and state.start_altitude_m is not None
+        and state.last_altitude_m is not None
+    )
+    firmware_peak_ready = (
+        firmware_counter_ready
+        and state.firmware_regen_peak_w is not None
+        and state.firmware_regen_peak_at >= state.last_moving_at
+    )
+    regen_peak = (
+        state.firmware_regen_peak_w if firmware_peak_ready
+        else state.telemetry_regen_peak_w
+    )
+    regen_peak_source = (
+        "firmware_counter" if firmware_peak_ready
+        else ("aws_observed" if regen_peak is not None else None)
+    )
     return JourneySummary(
-        journey_id=state.active_id, started_at=state.started_at,
+        journey_id=(state.firmware_counter_id or state.active_id),
+        started_at=state.started_at,
         ended_at=state.stopped_at, duration_minutes=duration,
         distance_km=distance, soc_used=soc_used, energy_drawn_kwh=drawn,
         energy_regen_kwh=regen, energy_net_kwh=net,
         net_kwh_per_100_km=rate, energy_source=source, source_flag=flag,
         completion_trigger=(state.stop_trigger or "stable_stop"),
+        altitude_delta_m=(
+            state.last_altitude_m - state.start_altitude_m
+            if altitude_ready else None
+        ),
+        altitude_ascent_m=(state.altitude_ascent_m if altitude_ready else None),
+        altitude_descent_m=(state.altitude_descent_m if altitude_ready else None),
+        odometer_anomaly_count=state.odometer_anomaly_count,
+        regen_peak_w=regen_peak,
+        regen_peak_source=regen_peak_source,
     ), "eligible"
 
 
@@ -398,19 +547,63 @@ def clear_journey(
         None if completion_reason == "eligible"
         else completion_reason or state.last_exclusion_reason
     )
+    firmware_peak_ready = (
+        completion_reason == "eligible"
+        and state.firmware_regen_peak_w is not None
+        and state.firmware_regen_peak_at >= state.last_moving_at
+    )
+    completed_peak = (
+        state.firmware_regen_peak_w
+        if firmware_peak_ready else (
+            state.telemetry_regen_peak_w if completion_reason == "eligible" else None
+        )
+    )
+    completed_peak_source = (
+        "firmware_counter" if firmware_peak_ready
+        else ("aws_observed" if completed_peak is not None else None)
+    )
+    vehicle_peak = state.max_regen_peak_w
+    vehicle_peak_journey_id = state.max_regen_peak_journey_id
+    vehicle_peak_source = state.max_regen_peak_source
+    if completed_peak is not None and (
+        vehicle_peak is None or completed_peak > vehicle_peak
+    ):
+        vehicle_peak = completed_peak
+        vehicle_peak_journey_id = state.firmware_counter_id or state.active_id
+        vehicle_peak_source = completed_peak_source
     return JourneyState(
         latest_soc=state.latest_soc, latest_soc_at=state.latest_soc_at,
         latest_odometer=state.latest_odometer,
         latest_odometer_at=state.latest_odometer_at,
+        latest_altitude_m=state.latest_altitude_m,
+        latest_altitude_at=state.latest_altitude_at,
         last_speed_at=state.last_speed_at,
         last_observed_moving_at=state.last_observed_moving_at,
         last_online_at=state.last_online_at,
         latest_online=state.latest_online,
         last_completed_journey_id=(state.active_id or state.last_completed_journey_id),
+        last_completed_started_at=(state.started_at or state.last_completed_started_at),
         last_completion_at=(completed_at or state.last_completion_at),
         last_completion_reason=completion_reason,
         last_exclusion_reason=exclusion_reason,
         last_completion_trigger=(
             state.stop_trigger or state.last_completion_trigger
         ),
+        last_completed_altitude_delta_m=(
+            state.last_altitude_m - state.start_altitude_m
+            if state.altitude_sample_count >= 2
+            and state.start_altitude_m is not None
+            and state.last_altitude_m is not None else None
+        ),
+        last_completed_ascent_m=(
+            state.altitude_ascent_m if state.altitude_sample_count >= 2 else None
+        ),
+        last_completed_descent_m=(
+            state.altitude_descent_m if state.altitude_sample_count >= 2 else None
+        ),
+        last_completed_regen_peak_w=completed_peak,
+        last_completed_regen_peak_source=completed_peak_source,
+        max_regen_peak_w=vehicle_peak,
+        max_regen_peak_journey_id=vehicle_peak_journey_id,
+        max_regen_peak_source=vehicle_peak_source,
     )

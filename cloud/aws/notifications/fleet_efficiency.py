@@ -7,11 +7,13 @@ import os
 import time
 from zoneinfo import ZoneInfo
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 MARKER_RETENTION_DAYS = 93
 PERSONAL_RETENTION_DAYS = 400
 ACCEPTED_CAPACITY_STATES = {"DECLARED", "PLAUSIBLE"}
 ZURICH = ZoneInfo("Europe/Zurich")
+DISTANCE_BIN_UPPER_KM = (2, 5, 10, 20, 40, 80)
+CONSUMPTION_BIN_UPPER_KWH_100KM = (4, 6, 8, 10, 12, 16)
 
 
 def _number(value):
@@ -23,6 +25,61 @@ def _month(received_at_ms):
     return instant.astimezone(ZURICH).strftime("%Y-%m")
 
 
+def _local_date(received_at_ms):
+    instant = datetime.fromtimestamp(int(received_at_ms) / 1000, tz=timezone.utc)
+    return instant.astimezone(ZURICH).strftime("%Y-%m-%d")
+
+
+def _bin_name(value, boundaries):
+    for index, boundary in enumerate(boundaries):
+        if value <= Decimal(str(boundary)):
+            return f"{index:02d}"
+    return f"{len(boundaries):02d}"
+
+
+def _distribution_increments(distance, net, has_energy):
+    increments = {
+        f"journeyDistanceBin{_bin_name(distance, DISTANCE_BIN_UPPER_KM)}": Decimal(1),
+    }
+    if has_energy and distance > 0 and net >= 0:
+        consumption = net / distance * Decimal(100)
+        increments[
+            f"journeyConsumptionBin{_bin_name(consumption, CONSUMPTION_BIN_UPPER_KWH_100KM)}"
+        ] = Decimal(1)
+        increments["energyEvidenceJourneyCount"] = Decimal(1)
+    else:
+        increments["energyMissingJourneyCount"] = Decimal(1)
+    return increments
+
+
+def _histogram_quantile(histogram, boundaries, fraction):
+    total = sum(histogram)
+    if total <= 0:
+        return None
+    target = Decimal(str(fraction)) * Decimal(total)
+    cumulative = 0
+    for index, count in enumerate(histogram):
+        cumulative += count
+        if Decimal(cumulative) >= target:
+            if index < len(boundaries):
+                return Decimal(str(boundaries[index]))
+            return Decimal(str(boundaries[-1]))
+    return Decimal(str(boundaries[-1]))
+
+
+def _histogram(item, prefix, boundaries):
+    return [int(_number(item.get(f"{prefix}{index:02d}"))) for index in range(len(boundaries) + 1)]
+
+
+def _quantile_fields(item, prefix, boundaries, output_prefix):
+    histogram = _histogram(item, prefix, boundaries)
+    return {
+        f"{output_prefix}P25BinEdge": _histogram_quantile(histogram, boundaries, Decimal("0.25")),
+        f"{output_prefix}MedianBinEdge": _histogram_quantile(histogram, boundaries, Decimal("0.5")),
+        f"{output_prefix}P75BinEdge": _histogram_quantile(histogram, boundaries, Decimal("0.75")),
+    }
+
+
 def _marker_id(vehicle_id, journey_id):
     material = f"{vehicle_id}|{journey_id}".encode("utf-8")
     return hashlib.sha256(material).hexdigest()
@@ -32,7 +89,7 @@ def _subject_vehicle_key(user_sub, vehicle_id):
     return hashlib.sha256(f"{user_sub}|{vehicle_id}".encode("utf-8")).hexdigest()
 
 
-def aggregate_values(event, profile):
+def aggregate_values(event, profile, include_statistics=True):
     """Return only anonymous monthly increments plus the transient marker key."""
     vehicle_id = str(event["vehicleId"])
     journey_id = str(event["journeyId"])
@@ -45,7 +102,7 @@ def aggregate_values(event, profile):
     capacity_state = str(profile.get("batteryCapacityVerificationStatus", "UNKNOWN"))
     capacity = _number(profile.get("batteryCapacityKwh"))
     capacity_accepted = capacity > 0 and capacity_state in ACCEPTED_CAPACITY_STATES
-    return {
+    values = {
         "markerId": _marker_id(vehicle_id, journey_id),
         "month": _month(event["receivedAt"]),
         "journeyCount": Decimal(1),
@@ -60,6 +117,21 @@ def aggregate_values(event, profile):
         "firmwareJourneyCount": Decimal(1) if source == "firmware_counter" else Decimal(0),
         "telemetryJourneyCount": Decimal(0) if source == "firmware_counter" else Decimal(1),
     }
+    if include_statistics:
+        values.update({
+            "altitudeJourneyCount": (
+                Decimal(1) if event.get("altitudeAscentM") is not None else Decimal(0)
+            ),
+            "altitudeDistanceKm": (
+                distance if event.get("altitudeAscentM") is not None else Decimal(0)
+            ),
+            "altitudeAscentM": _number(event.get("altitudeAscentM")),
+            "altitudeDescentM": _number(event.get("altitudeDescentM")),
+        })
+        values.update(_distribution_increments(
+            distance, net, event.get("energyNetKwh") is not None
+        ))
+    return values
 
 
 def _typed(values):
@@ -69,11 +141,18 @@ def _typed(values):
     return {key: serializer.serialize(value) for key, value in values.items()}
 
 
-def record_event(client, marker_table, aggregate_table, profile_table, event, now=None):
+def record_event(
+    client, marker_table, aggregate_table, day_table, profile_table, event,
+    now=None, statistics_start_month=None,
+):
     profile = profile_table.get_item(
         Key={"vehicleId": str(event["vehicleId"])}, ConsistentRead=True
     ).get("Item", {})
-    values = aggregate_values(event, profile)
+    event_month = _month(event["receivedAt"])
+    statistics_enabled = (
+        statistics_start_month is None or event_month >= statistics_start_month
+    )
+    values = aggregate_values(event, profile, include_statistics=statistics_enabled)
     now = int(now if now is not None else time.time())
     increments = {
         key: value for key, value in values.items()
@@ -82,11 +161,22 @@ def record_event(client, marker_table, aggregate_table, profile_table, event, no
     names = {f"#{key}": key for key in increments}
     expression_values = _typed({f":{key}": value for key, value in increments.items()})
     expression_values.update(_typed({
-        ":schema": SCHEMA_VERSION,
+        ":schema": SCHEMA_VERSION if statistics_enabled else 1,
         ":updated": now * 1000,
     }))
+    day_values = _typed({
+        ":schema": SCHEMA_VERSION,
+        ":updated": now * 1000,
+        ":expiry": now + MARKER_RETENTION_DAYS * 86400,
+        ":one": Decimal(1),
+        ":distance": _number(event.get("distanceKm")),
+        ":net": _number(event.get("energyNetKwh")),
+        ":energyEvidence": (
+            Decimal(1) if event.get("energyNetKwh") is not None else Decimal(0)
+        ),
+    })
     try:
-        client.transact_write_items(TransactItems=[
+        transaction = [
             {
                 "Put": {
                     "TableName": marker_table,
@@ -109,7 +199,24 @@ def record_event(client, marker_table, aggregate_table, profile_table, event, no
                     "ExpressionAttributeValues": expression_values,
                 }
             },
-        ])
+        ]
+        if statistics_enabled:
+            transaction.append({
+                "Update": {
+                    "TableName": day_table,
+                    "Key": _typed({
+                        "month": values["month"],
+                        "vehicleDayKey": _vehicle_day_key(event),
+                    }),
+                    "UpdateExpression": (
+                        "SET schemaVersion=:schema, updatedAt=:updated, expiresAt=:expiry "
+                        "ADD journeyCount :one, distanceKm :distance, "
+                        "energyNetKwh :net, energyEvidenceJourneyCount :energyEvidence"
+                    ),
+                    "ExpressionAttributeValues": day_values,
+                }
+            })
+        client.transact_write_items(TransactItems=transaction)
         return True
     except Exception as error:
         response = getattr(error, "response", {})
@@ -159,6 +266,54 @@ def record_active_vehicle(client, marker_table, aggregate_table, event, now=None
     ])
 
 
+def _vehicle_day_key(event):
+    material = f"{event['vehicleId']}|{_local_date(event['receivedAt'])}".encode("utf-8")
+    return hashlib.sha256(material).hexdigest()
+
+
+def distribution_fields(aggregate, vehicle_days):
+    fields = {}
+    fields.update(_quantile_fields(
+        aggregate, "journeyDistanceBin", DISTANCE_BIN_UPPER_KM,
+        "journeyDistanceKm",
+    ))
+    fields.update(_quantile_fields(
+        aggregate, "journeyConsumptionBin", CONSUMPTION_BIN_UPPER_KWH_100KM,
+        "journeyConsumptionKwhPer100Km",
+    ))
+    if not vehicle_days:
+        return {key: value for key, value in fields.items() if value is not None}
+    day_distance_histogram = [0] * (len(DISTANCE_BIN_UPPER_KM) + 1)
+    day_consumption_histogram = [0] * (len(CONSUMPTION_BIN_UPPER_KWH_100KM) + 1)
+    for item in vehicle_days:
+        distance = _number(item.get("distanceKm"))
+        net = _number(item.get("energyNetKwh"))
+        day_distance_histogram[int(_bin_name(distance, DISTANCE_BIN_UPPER_KM))] += 1
+        complete_energy = (
+            int(_number(item.get("energyEvidenceJourneyCount")))
+            == int(_number(item.get("journeyCount")))
+        )
+        if complete_energy and distance > 0 and net >= 0:
+            consumption = net / distance * Decimal(100)
+            day_consumption_histogram[
+                int(_bin_name(consumption, CONSUMPTION_BIN_UPPER_KWH_100KM))
+            ] += 1
+    for index, count in enumerate(day_distance_histogram):
+        fields[f"vehicleDayDistanceBin{index:02d}"] = Decimal(count)
+    for index, count in enumerate(day_consumption_histogram):
+        fields[f"vehicleDayConsumptionBin{index:02d}"] = Decimal(count)
+    fields["activeVehicleDayCount"] = Decimal(len(vehicle_days))
+    fields.update(_quantile_fields(
+        fields, "vehicleDayDistanceBin", DISTANCE_BIN_UPPER_KM,
+        "vehicleDayDistanceKm",
+    ))
+    fields.update(_quantile_fields(
+        fields, "vehicleDayConsumptionBin", CONSUMPTION_BIN_UPPER_KWH_100KM,
+        "vehicleDayConsumptionKwhPer100Km",
+    ))
+    return {key: value for key, value in fields.items() if value is not None}
+
+
 def record_personal_event(client, marker_table, personal_table, event, now=None):
     if not event.get("eventId") or not event.get("userSub"):
         return False
@@ -198,7 +353,7 @@ def record_personal_event(client, marker_table, personal_table, event, now=None)
     ])
 
 
-def finalize_month(aggregate_table, personal_table, month, now=None):
+def finalize_month(aggregate_table, personal_table, day_table, month, now=None):
     now = int(now if now is not None else time.time())
     aggregate = aggregate_table.get_item(
         Key={"month": month}, ConsistentRead=True
@@ -208,20 +363,32 @@ def finalize_month(aggregate_table, personal_table, month, now=None):
     distance = _number(aggregate.get("distanceKm"))
     net = _number(aggregate.get("energyNetKwh"))
     average = net / distance * Decimal(100) if distance > 0 else Decimal(0)
+    vehicle_days = []
+    day_query = {}
+    from boto3.dynamodb.conditions import Key
+    while True:
+        page = day_table.query(KeyConditionExpression=Key("month").eq(month), **day_query)
+        vehicle_days.extend(page.get("Items", []))
+        key = page.get("LastEvaluatedKey")
+        if not key:
+            break
+        day_query["ExclusiveStartKey"] = key
+    distributions = distribution_fields(aggregate, vehicle_days)
+    names = {f"#d{index}": key for index, key in enumerate(distributions)}
+    values = {f":d{index}": value for index, value in enumerate(distributions.values())}
+    values.update({":average": average, ":finalized": now * 1000, ":yes": True})
     aggregate_table.update_item(
         Key={"month": month},
         UpdateExpression=(
             "SET averageNetKwhPer100Km=:average, finalizedAt=:finalized, "
-            "isFinalized=:yes"
+            "isFinalized=:yes, "
+            + ", ".join(f"#d{index}=:d{index}" for index in range(len(distributions)))
         ),
-        ExpressionAttributeValues={
-            ":average": average, ":finalized": now * 1000, ":yes": True,
-        },
+        ExpressionAttributeNames=names,
+        ExpressionAttributeValues=values,
     )
     updated = 0
     query = {}
-    from boto3.dynamodb.conditions import Key
-
     while True:
         page = personal_table.query(
             KeyConditionExpression=Key("month").eq(month), **query
@@ -285,9 +452,11 @@ def handler(event, context):
     client = boto3.client("dynamodb")
     aggregates = boto3.resource("dynamodb").Table(os.environ["FLEET_AGGREGATE_TABLE_NAME"])
     personal = boto3.resource("dynamodb").Table(os.environ["USER_EFFICIENCY_TABLE_NAME"])
+    vehicle_days = boto3.resource("dynamodb").Table(os.environ["FLEET_VEHICLE_DAY_TABLE_NAME"])
     if event.get("type") == "finalize_month":
         return finalize_month(
-            aggregates, personal, event.get("month") or previous_zurich_month()
+            aggregates, personal, vehicle_days,
+            event.get("month") or previous_zurich_month()
         )
     profiles = boto3.resource("dynamodb").Table(os.environ["VEHICLE_PROFILE_TABLE_NAME"])
     recorded = 0
@@ -300,13 +469,16 @@ def handler(event, context):
         if item is None:
             ignored += 1
             continue
-        if record_event(
+        was_recorded = record_event(
             client,
             os.environ["FLEET_MARKER_TABLE_NAME"],
             os.environ["FLEET_AGGREGATE_TABLE_NAME"],
+            os.environ["FLEET_VEHICLE_DAY_TABLE_NAME"],
             profiles,
             item,
-        ):
+            statistics_start_month=os.environ.get("FLEET_STATISTICS_START_MONTH") or None,
+        )
+        if was_recorded:
             recorded += 1
         else:
             duplicates += 1

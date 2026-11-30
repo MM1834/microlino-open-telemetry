@@ -1,16 +1,18 @@
 # Grafana with ioBroker MySQL History
 
-> **Status:** Private pilot guide
+> **Status:** Private pilot accepted
 >
 > **Audience:** Operator of ioBroker, MySQL/MariaDB and Grafana
 >
-> **Last reviewed:** 2026-09-15
+> **Last reviewed:** 2026-09-21
 
 ## Purpose
 
 This guide imports the first MOT Grafana panel directly against an existing
 ioBroker SQL-history database. It does not require a second collector or a
-separate MariaDB server.
+separate MariaDB server. REV35+ firmware publishes local telemetry as one JSON
+envelope; use the [MQTT envelope bridge](mqtt-envelope-bridge.md) to recreate
+the scalar MQTT objects below before applying this guide.
 
 The supplied dashboard reads the numeric ioBroker state:
 
@@ -29,6 +31,9 @@ TeslaMate-inspired overview:
 
 Trips and energy dashboard:
 [MOT trips and energy](../../tools/grafana/mot-trips-energy.json)
+
+SOC and cell-voltage diagnostic dashboard:
+[MOT SOC and cell-voltage analysis](../../tools/grafana/mot-soc-cell-voltage-analysis.json)
 
 ## 1. Confirm that ioBroker stores the state
 
@@ -123,6 +128,14 @@ combined chart. The trips dashboard uses Grafana's shared tooltip so hovering a
 time chart shows the corresponding values at the same timestamp; its map tooltip
 shows the route point's time, power and speed values.
 
+Import `mot-soc-cell-voltage-analysis.json` for diagnostic comparison of
+Display-CAN SOC, the Pioneer V1 internal/display-correlated SOC candidates, the
+V2 Standard-CAN SOC, pack voltage and provisional cell-voltage extrema. Pioneer
+V1 and V2 SOC topics are profile-specific, so a series can correctly remain
+empty for the selected vehicle. The main chart uses percent on the left axis and
+pack volts on the right. Cell extrema use their own 2–5 V chart, and their delta
+is shown separately in millivolts.
+
 The dashboard refreshes every 30 seconds. Grafana uses the browser timezone for
 display; ioBroker timestamps remain Unix milliseconds. The imported panel sends
 `t.ts DIV 1000` to Grafana as Unix seconds and therefore does not depend on the
@@ -177,13 +190,20 @@ MySQL 8.0 or MariaDB 10.2 or newer. Confirm the server with `SELECT VERSION();`
 if an energy panel reports a SQL syntax error.
 
 Enable SQL history for at least `display/odometer_km`, `display/speed_kmh`,
-`bms/vehicle_power_w`, `bms/is_regenerating`, `charging/is_charging` and
-`location/altitude_m` before
+`bms/vehicle_power_w`, `bms/is_regenerating`, `charging/is_charging`,
+`location/altitude_m`, `access/central_lock_valid` and
+`access/central_locked` before
 using this dashboard. Power must be stored at its regular MQTT cadence rather
 than only after a large value change; otherwise every energy result is an
 underestimate. Boolean states may be stored on change because the queries carry
 the latest state forward. The dashboard deliberately rejects power intervals
 longer than 30 seconds.
+
+For the SOC/cell-voltage diagnostic dashboard, additionally enable SQL history
+for `bms/pack_voltage`, `bms/soc_internal`, `bms/soc_display`, `bms/standard_soc`,
+`bms/cell_min_mv`, `bms/cell_max_mv` and `bms/cell_delta_mv`. Enable history
+before the observation drive or charge; ioBroker cannot reconstruct older MQTT
+samples that were not stored.
 
 The route map additionally requires the separately owner-approved MQTT location
 output and SQL history for `location/latitude` and `location/longitude`. It pairs
@@ -195,9 +215,15 @@ dashboard range can connect the last point of one journey to the first point of
 another; select one journey's time window until a derived journey/session table
 provides explicit route boundaries.
 
-A separate, lightly rendered **Messpunkte** marker layer makes every stored GPS
-sample individually interactive. Hovering shows its timestamp, coordinates,
-power and speed; clicking the point keeps Grafana's detail tooltip open.
+A separate, lightly rendered **Messpunkte** marker layer gives every stored GPS
+sample a larger interactive hit area without replacing the route arrows. Moving
+the pointer over it shows timestamp, coordinates, power and speed; clicking the
+point keeps Grafana's detail tooltip open.
+
+The initial map view fits the complete **Fahrtroute** layer for the selected
+dashboard time range. A small four-percent padding remains around the route, and
+the automatic fit may zoom in to level 17 for short journeys. Changing the time
+range recalculates the route extent.
 
 The map's current-position layer uses the newest GPS history row and renders the
 Microlino SVG configured in section 7. A newly enabled ioBroker history state may

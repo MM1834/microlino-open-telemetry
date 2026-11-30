@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#07111f">
   <meta name="description" content="Microlino Open Telemetry is an open-source, local-first telemetry platform for Microlino vehicles.">
   <title>Microlino Open Telemetry</title>
-  <link rel="stylesheet" href="css/site.css?v=20260829-4">
+  <link rel="stylesheet" href="css/site.css?v=20261028-1">
 </head>
 <body>
   <a class="skip-link" href="#main" data-i18n="skip">Zum Inhalt springen</a>
@@ -16,6 +16,7 @@
     </a>
     <nav aria-label="Hauptnavigation" data-i18n-aria-label="navLabel">
       <a href="#architecture" data-i18n="navArchitecture">Architektur</a>
+      <a href="#products" data-i18n="navProducts">Produkte</a>
       <a href="onboarding/" data-i18n="navOnboarding">Onboarding</a>
       <a href="#experience" data-i18n="navPortal">Portal</a>
       <a href="#status" data-i18n="navStatus">Status</a>
@@ -54,7 +55,7 @@
       <div class="section-heading">
         <p class="eyebrow" data-i18n="architectureEyebrow">Ein Telemetrie-Kern · mehrere Dienste</p>
         <h2 data-i18n="architectureTitle">Klare technische Vertrauensgrenzen.</h2>
-        <p data-i18n="architectureLead">Fahrzeugdaten werden einmal im Adapter dekodiert. Lokale Werkzeuge, MOT Cloud und ABRP bleiben getrennte Dienstpfade.</p>
+        <p data-i18n="architectureLead">Fahrzeugdaten werden einmal im Adapter dekodiert. MOT Cloud, sichere lokale MQTT-Integration, lokale Werkzeuge und ABRP bleiben getrennte Dienstpfade.</p>
       </div>
       <div class="architecture" aria-label="Telemetriearchitektur" data-i18n-aria-label="architectureLabel">
         <article class="architecture-card">
@@ -94,6 +95,104 @@
           <span class="service-dot abrp"></span>
           <div><h3 data-i18n="abrpPath">Direkter ABRP-Pfad</h3><p data-i18n="abrpText">Optionale Telemetrie direkt vom Adapter zu ABRP über WLAN. Das MOT Portal liegt nicht in diesem Pfad.</p></div>
         </article>
+        <article>
+          <span class="service-dot mqtt"></span>
+          <div><h3 data-i18n="mqttPath">Sicheres lokales MQTT</h3><p data-i18n="mqttText">Direkter MQTT/TLS-Versand mit Broker-Authentifizierung, eindeutiger Geräteidentität und begrenztem Publish-Namespace.</p></div>
+        </article>
+        <article>
+          <span class="service-dot journey"></span>
+          <div><h3 data-i18n="offlineJourney">Lokales Fahrtenjournal</h3><p data-i18n="offlineJourneyText">Abgeschlossene Fahrten bleiben bei Internetunterbrüchen lokal erhalten und werden nach Wiederverbindung kontrolliert nachgeliefert.</p></div>
+        </article>
+      </div>
+    </section>
+
+    <section class="section product-lines" id="products">
+      <div class="section-heading">
+        <p class="eyebrow" data-i18n="productsEyebrow">Drei Produkte · ein Telemetrie-Kern</p>
+        <h2 data-i18n="productsTitle">MOT Platform, MOT Lite und MOT Display.</h2>
+        <p data-i18n="productsLead">Umfangreiche Telemetrie, ein kompakter Einstieg oder die wichtigsten Fahrzeugwerte direkt im Microlino – mit klar getrennten Produktgrenzen.</p>
+      </div>
+      <div class="product-grid">
+        <article class="product-card product-platform">
+          <span class="product-badge" data-i18n="platformBadge">Vollständige Plattform</span>
+          <h3>MOT Platform</h3>
+          <p data-i18n="platformText">Für umfangreiche Fahrzeugtelemetrie, Dual-CAN, optionale GPS-/Mobilfunkpfade, lokale Dienste und das vollständige Portal.</p>
+          <ul>
+            <li data-i18n="platformFeature1">ESP32-C6, WROOM und LilyGO Varianten</li>
+            <li data-i18n="platformFeature2">MOT Cloud, lokales MQTT, ABRP und lokale WebUI</li>
+            <li data-i18n="platformFeature3">Live-Daten, History, Fahrten und Benachrichtigungen</li>
+          </ul>
+        </article>
+        <article class="product-card product-lite">
+          <span class="product-badge available" data-i18n="liteBadge">Einfach · kompakt · erhältlich</span>
+          <h3>MOT Lite</h3>
+          <p data-i18n="liteText">Die reduzierte Produktlinie für den schnellen Einstieg: Original WiCAN Hardware, ein passiver Standard-CAN-Bus und die wichtigsten Microlino-Werte.</p>
+          <ul>
+            <li data-i18n="liteFeature1">Fertige ESP32-C3/WiCAN Hardware</li>
+            <li data-i18n="liteFeature2">Lokale Einrichtung und OTA</li>
+            <li data-i18n="liteFeature3">Optionale sichere AWS- und ABRP-Anbindung</li>
+          </ul>
+          <a class="text-link product-link" href="/dashboard/lite/" data-i18n="openLite">MOT Lite ansehen →</a>
+        </article>
+        <article class="product-card product-display">
+          <span class="product-badge display" data-i18n="displayBadge">Lokales Pilotprodukt</span>
+          <h3>MOT Display</h3>
+          <p data-i18n="displayText">Das kompakte lokale Instrument zeigt frische Fahrzeugwerte über eine fest gekoppelte, verschlüsselte BLE-Verbindung zum MOT Adapter – ohne WLAN oder Internet.</p>
+          <ul>
+            <li data-i18n="displayFeature1">SOC, Geschwindigkeit, Leistung, Reichweite und Fahrzustand</li>
+            <li data-i18n="displayFeature2">Blinker, Warnzustände sowie zugewiesene Reifen- und 12-V-Werte</li>
+            <li data-i18n="displayFeature3">Portal-WebFlasher sowie lokaler BLE-OTA-Kandidat für 1,85 Zoll</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <section class="section sensor-accessories" id="vehicle-sensors">
+      <div class="section-heading">
+        <p class="eyebrow" data-i18n="sensorsEyebrow">Lokale Fahrzeugsensoren</p>
+        <h2 data-i18n="sensorsTitle">12-V-Batterie und Reifendruck im selben System.</h2>
+        <p data-i18n="sensorsLead">Der MOT Adapter ordnet optionale BLE-Sensoren lokal zu, prüft Identität und Plausibilität und verteilt nur begrenzte, frische Werte an Display und Portal.</p>
+      </div>
+      <div class="sensor-flow" aria-label="Lokale Sensorarchitektur" data-i18n-aria-label="sensorsLabel">
+        <div class="sensor-sources">
+          <article class="sensor-card sensor-active">
+            <span class="sensor-icon" aria-hidden="true">▰</span>
+            <div><span class="product-badge available" data-i18n="batteryBadge">Kontrollierter Pilot</span><h3 data-i18n="batteryTitle">12-V-Batterie-Monitor</h3><p data-i18n="batteryText">Ein explizit zugewiesener BM2/BM6-Familienmonitor liefert aktuelle Spannung, Minimum/Maximum und einen begrenzten Verlauf.</p></div>
+          </article>
+          <article class="sensor-card sensor-pilot">
+            <span class="sensor-icon tyres" aria-hidden="true">◉</span>
+            <div><span class="product-badge pilot" data-i18n="tpmsBadge">Kontrollierter Pilot</span><h3 data-i18n="tpmsTitle">Vier Reifendruck-Sensoren</h3><p data-i18n="tpmsText">Reale Sensoren werden lokal gesucht und dauerhaft vorne links/rechts oder hinten links/rechts zugeordnet. Nur frische, plausible Werte werden weitergegeben.</p></div>
+          </article>
+        </div>
+        <div class="sensor-arrow" aria-hidden="true"><span data-i18n="assignedBle">zugewiesenes BLE</span></div>
+        <article class="sensor-hub">
+          <span class="architecture-icon">▦</span>
+          <h3 data-i18n="sensorHubTitle">MOT Adapter</h3>
+          <p data-i18n="sensorHubText">Lokale Zuweisung, Protokollprüfung, Plausibilität und Freshness bleiben im Adapter.</p>
+        </article>
+        <div class="sensor-arrow" aria-hidden="true"><span data-i18n="boundedValues">begrenzte Werte</span></div>
+        <div class="sensor-targets">
+          <article><strong>MOT Display</strong><span data-i18n="sensorDisplayText">Lokale Reifen- und 12-V-Anzeige ohne Internet</span></article>
+          <article><strong>MOT Portal</strong><span data-i18n="sensorPortalText">Live-Status, History, Einstellungen und tägliche E-Mail-Warnung</span></article>
+        </div>
+      </div>
+      <p class="sensor-boundary" data-i18n="sensorBoundary"><strong>Klare Produktgrenze:</strong> 12-V-Monitor und TPMS laufen als kontrollierte lokale Piloten. Der TPMS-Pfad ist auf B.025 qualifiziert; Fahrabnahme, Anzeigeabnahme und breitere Freigabe bleiben offen.</p>
+    </section>
+
+    <section class="section display-spotlight" id="mot-display">
+      <div class="display-visual">
+        <img src="img/mot-display.svg" alt="Rundes MOT Display mit Geschwindigkeit, SOC und Leistung" data-i18n-alt="motDisplayAlt">
+      </div>
+      <div class="display-copy">
+        <p class="eyebrow" data-i18n="displayEyebrow">MOT Display · lokal im Fahrzeug</p>
+        <h2 data-i18n="displayTitle">Die wichtigsten Werte dort, wo du sie brauchst.</h2>
+        <p class="display-lead" data-i18n="displayLead">Der kompatible MOT Adapter bleibt die Datenquelle. Das Display übernimmt nur die lokale, fail-safe Darstellung und zeigt veraltete oder inkompatible Werte nicht als plausible Fahrzeugdaten an.</p>
+        <div class="display-points">
+          <article><strong data-i18n="displayLocal">Ohne Cloud nutzbar</strong><span data-i18n="displayLocalText">Live-Anzeige über BLE, auch ohne WLAN, Hotspot oder Internet.</span></article>
+          <article><strong data-i18n="displaySecure">Fest und verschlüsselt gekoppelt</strong><span data-i18n="displaySecureText">Ein Display akzeptiert nach der Einrichtung nur seinen gespeicherten kompatiblen MOT Adapter.</span></article>
+          <article><strong data-i18n="displayInstall">Kontrolliert aktualisierbar</strong><span data-i18n="displayInstallText">1,28 Zoll nutzt den Portal-WebFlasher; 1,85 Zoll erprobt lokale BLE-OTA-Updates vom Adapter.</span></article>
+        </div>
+        <p class="prototype-note" data-i18n="displayPrototype">Die 1,28-Zoll-Version ist ein kontrolliertes Pilotprodukt. Das 1,85-Zoll-Touchdisplay mit Geschwindigkeitswarnung und lokalem BLE-OTA-Kandidaten bleibt in physischer Abnahme.</p>
       </div>
     </section>
 
@@ -147,14 +246,14 @@
     <section class="section" id="status">
       <div class="status-panel">
         <div>
-          <p class="eyebrow" data-i18n="statusEyebrow">Projektstatus · 29. August 2026</p>
-          <h2 data-i18n="statusTitle">RC.1-Pilot ist produktiv.</h2>
-          <p data-i18n="statusText">ESP32-C6-Adapter, sichere AWS-IoT-Telemetrie, autorisierte Portalzugriffe, Live-Daten und begrenzte History sind im kontrollierten Pilotbetrieb.</p>
+          <p class="eyebrow" data-i18n="statusEyebrow">Projektstatus · 28. Oktober 2026</p>
+          <h2 data-i18n="statusTitle">Aus einem Pilot wird eine Produktfamilie.</h2>
+          <p data-i18n="statusText">MOT Platform und MOT Lite verbinden passive Fahrzeugtelemetrie mit lokalen und sicheren Online-Diensten. MOT Display ergänzt die Familie um eine lokale Anzeige ohne Cloud-Abhängigkeit.</p>
         </div>
         <div class="status-list">
-          <p><span class="status-dot ready"></span><span data-i18n="statusReady"><strong>Validiert:</strong> zwei passive CAN-Eingänge, Fahrzeugleistung, WLAN/AWS-Telemetrie und Portal-History</span></p>
-          <p><span class="status-dot active"></span><span data-i18n="statusBoundary"><strong>Pilotgrenze:</strong> kontrolliertes Benutzer- und Geräte-Onboarding mit administrativen Freigaben</span></p>
-          <p><span class="status-dot next"></span><span data-i18n="statusNext"><strong>Als Nächstes:</strong> Onboarding härten, Admin-Werkzeuge ergänzen und den Pilotbetrieb ausweiten</span></p>
+          <p><span class="status-dot ready"></span><span data-i18n="statusReady"><strong>Validiert:</strong> Dual-CAN, AWS IoT, Portal/History, lokales MQTT sowie kontrollierte 12-V- und TPMS-Pilotpfade</span></p>
+          <p><span class="status-dot ready"></span><span data-i18n="statusBoundary"><strong>Produktfamilie:</strong> MOT Platform, MOT Lite und MOT Display mit klar getrenntem Umfang und lokalen Sensorzuweisungen</span></p>
+          <p><span class="status-dot active"></span><span data-i18n="statusNext"><strong>In Erprobung:</strong> breitere TPMS-Abnahme und lokales BLE-OTA für das 1,85-Zoll-Touchdisplay</span></p>
         </div>
       </div>
     </section>
@@ -165,6 +264,6 @@
     <p data-i18n="footerTagline">Open Source · Local-first · Datenschutzbewusst</p>
     <div><a href="mailto:support@microlino-open-telemetry.ch" data-i18n="contact">Kontakt</a><a href="/dashboard/">Dashboard</a></div>
   </footer>
-  <script src="js/i18n.js?v=20260904-it1"></script>
+  <script src="js/i18n.js?v=20261028-1"></script>
 </body>
 </html>

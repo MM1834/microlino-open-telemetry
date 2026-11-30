@@ -129,7 +129,7 @@
     if (busy) return;
     const username = String($('admin-firmware-user').value || '').trim();
     const target = String($('admin-firmware-target').value || 'nanoesp32c6-n16');
-    const expiresInHours = Number($('admin-firmware-hours').value || 48);
+    const expiresInHours = Number($('admin-firmware-hours').value || 240);
     if (!username) {
       $('admin-firmware-status').textContent = 'Bitte Benutzer-E-Mail eingeben.';
       return;

@@ -4,13 +4,14 @@
 >
 > **Audience:** Operator of a private MOT broker and MariaDB instance
 >
-> **Last reviewed:** 2026-09-15 against the MQTT-001 C6 topic contract
+> **Last reviewed:** 2026-09-26 against the REV35 local-envelope contract
 
 ## Purpose and boundary
 
 This guide describes a small, private collector that subscribes to the secure
-local MOT MQTT output and stores scalar telemetry in MariaDB for later Grafana
-visualization.
+local MOT MQTT output and stores telemetry in MariaDB for later Grafana
+visualization. Its scalar-oriented example applies directly only to firmware
+before REV35. REV35 requires an envelope-unpacking input layer.
 
 ```text
 MOT adapter --MQTT/TLS--> private broker --MQTT/TLS--> collector --> MariaDB
@@ -22,10 +23,10 @@ It must not use AWS IoT certificates. Local MQTT and MOT Cloud remain independen
 adapter settings; disabling MOT Cloud is a separate operator decision and is the
 only way this path can reduce AWS ingest and storage use.
 
-The collector stores the MQTT broker receive time because ordinary MOT telemetry
-payloads contain one scalar value rather than an event timestamp. It therefore
-cannot reconstruct samples missed while the collector or broker was unavailable.
-The retained broker value is current state, not historical evidence.
+REV35 provides `sampledAt` in its retained state envelope; older scalar firmware
+requires broker receive time instead. Neither variant can reconstruct samples
+missed while the collector or broker was unavailable. The retained broker value
+is current state, not historical evidence.
 
 The authoritative topic and unit list is the
 [MQTT topic contract](../api/mqtt-topics.md). Do not infer a new schema from old
@@ -41,6 +42,8 @@ storage boundary.
 ## Prerequisites
 
 - MQTT-001 local MQTT configured with TLS and a dedicated adapter identity;
+- for REV35, an envelope-aware consumer that subscribes to
+  `mot/<vehicleId>/telemetry/state/v1` and expands the `values` object;
 - a private broker reachable by both adapter and collector;
 - a separate read-only MQTT identity for the collector;
 - MariaDB with TLS when it is not on the collector host;
@@ -359,7 +362,11 @@ the collector remains a small, auditable ingestion boundary.
 
 ## Limitations
 
-- MQTT-001 publishes current scalar states, not complete journey objects.
+- Firmware before REV35 publishes current scalar states. REV35 publishes those
+  states only inside `telemetry/state/v1`; the scalar-only example collector in
+  this document is not REV35-compatible without an envelope-unpacking layer.
+  Use the repository [MQTT envelope bridge](mqtt-envelope-bridge.md) when scalar
+  topic compatibility for ioBroker, SQL history or existing flows is required.
 - Retained MQTT messages provide only the newest value.
 - The current local MQTT path does not provide guaranteed store-and-forward for
   every MariaDB sample.

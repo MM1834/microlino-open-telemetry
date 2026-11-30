@@ -78,6 +78,8 @@ def main():
     parser.add_argument("--profile-table", default="mot-dev-vehicle-profiles")
     parser.add_argument("--aggregate-table", default="mot-dev-fleet-efficiency-monthly")
     parser.add_argument("--marker-table", default="mot-dev-fleet-efficiency-markers")
+    parser.add_argument("--vehicle-day-table", default="mot-dev-fleet-vehicle-days")
+    parser.add_argument("--statistics-start-month", default="2026-10")
     parser.add_argument("--personal-table", default="mot-dev-user-efficiency-monthly")
     parser.add_argument("--default-capacity-kwh", type=Decimal, default=Decimal("10.5"))
     parser.add_argument("--long-range-capacity-kwh", type=Decimal, default=Decimal("15"))
@@ -188,9 +190,11 @@ def main():
             client,
             args.marker_table,
             args.aggregate_table,
+            args.vehicle_day_table,
             profile_table,
             event,
             now=now,
+            statistics_start_month=args.statistics_start_month,
         ):
             recorded += 1
         else:

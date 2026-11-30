@@ -6,6 +6,7 @@
   <meta id="drive-theme-color" name="theme-color" content="#07111f" />
   <title>MOT Fahrt</title>
   <link rel="stylesheet" href="../css/drive.css?v=20261001-layout-fix2" />
+  <link rel="stylesheet" href="../css/portal-notice.css?v=3" />
   <link rel="stylesheet" href="../css/layout-editor.css?v=20261001-layout-fix1" />
   <script src="../js/i18n.js?v=20261103-trip-reset1"></script>
   <script src="../js/freshness.js?v=20261106-supply-freshness1"></script>
@@ -18,6 +19,14 @@
       <label>Fahrzeug<select id="drive-vehicle"></select></label>
       <button id="drive-theme-toggle" class="drive-theme-toggle" type="button" aria-pressed="false" aria-label="Helles Design" title="Helles Design">☀</button>
       <a href="../" class="quiet-link" data-portal-screen="main" data-portal-path="../">Dashboard</a>
+    <div id="portal-notice" class="drive-notice" aria-live="polite" hidden>
+      <a id="portal-notice-card" class="drive-notice-link" href="../#portal-notice"
+         data-portal-screen="main" data-portal-path="../#portal-notice" hidden>
+        <span aria-hidden="true">⚠</span>
+        <strong id="portal-notice-title"></strong>
+        <span>· Dashboard →</span>
+      </a>
+    </div>
     </header>
 
     <section id="drive-denied" class="drive-card drive-message">
@@ -92,6 +101,7 @@
     </div>
   </main>
   <script src="../config.js"></script>
+  <script src="../js/portal-notice.js?v=3" defer></script>
   <script src="../js/auth/pkce.js"></script>
   <script src="../js/auth/token-store.js?v=20260814-persist1"></script>
   <script src="../js/auth/auth-manager.js?v=20261001-beta-path1"></script>

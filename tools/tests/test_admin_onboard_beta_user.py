@@ -101,6 +101,7 @@ class ControlledOnboardingTests(unittest.TestCase):
             if call[:2] == ["cognito-idp", "admin-create-user"]
         ]
         self.assertEqual(1, len(create_calls))
+        self.assertIn("Name=email_verified,Value=true", create_calls[0])
 
     def test_other_active_owner_fails_closed(self):
         aws = FakeAws(owners={"other-user"})

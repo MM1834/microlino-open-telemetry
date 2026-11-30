@@ -1,0 +1,21 @@
+{
+  "active": false,
+  "messages": {
+    "de": {
+      "title": "Störung bei der Datenübertragung",
+      "message": "Beim Hochladen von Fahrzeugdaten in die MOT Cloud kommt es derzeit zu Störungen. Anzeigen können vorübergehend unvollständig oder veraltet sein."
+    },
+    "en": {
+      "title": "Vehicle data upload disruption",
+      "message": "Vehicle data uploads to the MOT Cloud are currently disrupted. Dashboard data may be incomplete or out of date."
+    },
+    "fr": {
+      "title": "Perturbation de la transmission des données",
+      "message": "L’envoi des données du véhicule vers le cloud MOT est actuellement perturbé. Les données affichées peuvent être incomplètes ou ne pas être à jour."
+    },
+    "it": {
+      "title": "Problema nella trasmissione dei dati",
+      "message": "L’invio dei dati del veicolo al cloud MOT è attualmente soggetto a disservizi. I dati visualizzati potrebbero essere incompleti o non aggiornati."
+    }
+  }
+}

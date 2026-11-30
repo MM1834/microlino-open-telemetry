@@ -1,0 +1,197 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Isolated MOT AWS-to-ABRP SOC bridge for one vehicle
+
+Parameters:
+  VehicleStateTableName:
+    Type: String
+    Description: Existing MOT VehicleState DynamoDB table name
+  AbrpSecretArn:
+    Type: String
+    Description: Existing Secrets Manager secret with apiKey and tlmToken
+  VehicleId:
+    Type: String
+    Default: ml-pilot-027
+    AllowedValues: [ml-pilot-027]
+  MaxSocAgeSeconds:
+    Type: Number
+    Default: 300
+    MinValue: 60
+    MaxValue: 3600
+  EnableSchedule:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+  EnableManualSocEntry:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+  ManualSocPromptSeconds:
+    Type: Number
+    Default: 43200
+    MinValue: 3600
+    MaxValue: 86400
+  ManualSocMaxAgeSeconds:
+    Type: Number
+    Default: 86400
+    MinValue: 3600
+    MaxValue: 172800
+  UserVehicleAccessTableName:
+    Type: String
+  CognitoIssuerUrl:
+    Type: String
+  CognitoUserPoolClientId:
+    Type: String
+  PortalAllowedOrigin:
+    Type: String
+    Default: https://microlino-open-telemetry.ch
+
+Conditions:
+  ScheduleEnabled: !Equals [!Ref EnableSchedule, "true"]
+
+Resources:
+  AbrpBridgeCheckpoint:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      AttributeDefinitions:
+        - AttributeName: vehicleId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: vehicleId
+          KeyType: HASH
+
+  AbrpBridgeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: python3.12
+      Handler: handler.handler
+      CodeUri: .
+      Timeout: 15
+      MemorySize: 128
+      ReservedConcurrentExecutions: 1
+      Environment:
+        Variables:
+          VEHICLE_ID: !Ref VehicleId
+          STATE_TABLE_NAME: !Ref VehicleStateTableName
+          CHECKPOINT_TABLE_NAME: !Ref AbrpBridgeCheckpoint
+          ABRP_SECRET_ARN: !Ref AbrpSecretArn
+          MAX_SOC_AGE_SECONDS: !Ref MaxSocAgeSeconds
+          MANUAL_SOC_ENABLED: !Ref EnableManualSocEntry
+          MANUAL_SOC_MAX_AGE_SECONDS: !Ref ManualSocMaxAgeSeconds
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref VehicleStateTableName
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AbrpBridgeCheckpoint
+        - Statement:
+            - Effect: Allow
+              Action: secretsmanager:GetSecretValue
+              Resource: !Ref AbrpSecretArn
+
+  ManualSocApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins: [!Ref PortalAllowedOrigin]
+        AllowMethods: [GET, PUT, OPTIONS]
+        AllowHeaders: [authorization, content-type]
+        MaxAge: 300
+      Auth:
+        Authorizers:
+          DashboardJwt:
+            IdentitySource: "$request.header.Authorization"
+            JwtConfiguration:
+              issuer: !Ref CognitoIssuerUrl
+              audience: [!Ref CognitoUserPoolClientId]
+
+  ManualSocFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: python3.12
+      Handler: manual_soc_api.handler
+      CodeUri: .
+      Timeout: 10
+      MemorySize: 128
+      Environment:
+        Variables:
+          VEHICLE_ID: !Ref VehicleId
+          CHECKPOINT_TABLE_NAME: !Ref AbrpBridgeCheckpoint
+          ACCESS_TABLE_NAME: !Ref UserVehicleAccessTableName
+          MANUAL_SOC_ENABLED: !Ref EnableManualSocEntry
+          MANUAL_SOC_PROMPT_SECONDS: !Ref ManualSocPromptSeconds
+          MANUAL_SOC_MAX_AGE_SECONDS: !Ref ManualSocMaxAgeSeconds
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AbrpBridgeCheckpoint
+        - DynamoDBReadPolicy:
+            TableName: !Ref UserVehicleAccessTableName
+      Events:
+        GetManualSoc:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ManualSocApi
+            Path: /api/vehicles/{vehicleId}/abrp-manual-soc
+            Method: GET
+            Auth:
+              Authorizer: DashboardJwt
+        PutManualSoc:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ManualSocApi
+            Path: /api/vehicles/{vehicleId}/abrp-manual-soc
+            Method: PUT
+            Auth:
+              Authorizer: DashboardJwt
+
+  # Use an explicit EventBridge rule rather than SAM Schedule.Enabled. The
+  # explicit State property is reviewable in the generated Change Set and the
+  # live rule, including when controlled by a CloudFormation condition.
+  AbrpBridgeFunctionEveryMinute:
+    Type: AWS::Events::Rule
+    Properties:
+      ScheduleExpression: rate(1 minute)
+      State: !If [ScheduleEnabled, ENABLED, DISABLED]
+      Targets:
+        - Arn: !GetAtt AbrpBridgeFunction.Arn
+          Id: AbrpBridgeFunction
+
+  AbrpBridgeFunctionEveryMinutePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref AbrpBridgeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt AbrpBridgeFunctionEveryMinute.Arn
+
+  AbrpBridgeErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: !Sub "AWS-to-ABRP bridge errors for ${VehicleId}"
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref AbrpBridgeFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+
+Outputs:
+  FunctionName:
+    Value: !Ref AbrpBridgeFunction
+  CheckpointTableName:
+    Value: !Ref AbrpBridgeCheckpoint
+  ScheduleIsEnabled:
+    Value: !Ref EnableSchedule
+  ManualSocEntryIsEnabled:
+    Value: !Ref EnableManualSocEntry
+  ManualSocApiBaseUrl:
+    Value: !Sub "https://${ManualSocApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}"

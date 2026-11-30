@@ -19,6 +19,7 @@ AWS_ENVIRONMENTS = {
     "esp32-wroom": ("esp32dev-aws",),
     "lilygo-t-a7670": ("T-A7670X-AWS",),
     "esp32-c6": ("nanoesp32c6-n16", "xiao-esp32c6"),
+    "wican-lite": ("wican-lite-esp32c3",),
 }
 
 
@@ -54,7 +55,7 @@ def main() -> int:
     parser.add_argument("thing_name")
     parser.add_argument(
         "firmware",
-        choices=("esp32-wroom", "lilygo-t-a7670", "esp32-c6")
+        choices=("esp32-wroom", "lilygo-t-a7670", "esp32-c6", "wican-lite")
     )
     parser.add_argument(
         "--environment",

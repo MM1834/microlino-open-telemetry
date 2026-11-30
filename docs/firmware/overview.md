@@ -4,7 +4,7 @@
 >
 > **Audience:** Developer, maintainer and beta-support author
 >
-> **Evidence date:** 2026-08-02
+> **Evidence date:** 2026-10-28
 
 ## Firmware targets
 
@@ -80,6 +80,9 @@ been built or tested on hardware.
 | AWS IoT X.509 | Canonical profiles, runtime-optional, WiFi | `esp32dev-aws`, WiFi | `T-A7670X-AWS`, WiFi/LTE |
 | ABRP | Asynchronous WiFi, AWS-compatible | Shared client over WiFi | WiFi only |
 | Local onboarding wizard | Present | Present | Present |
+| Local BLE sensor registry | 12-V monitor plus four TPMS wheel slots in controlled B.025 pilot | Not present | Not present |
+| MOT Display link | Bonded encrypted BLE; optional 1.85C local-update bundle | Not present | Not present |
+| TPMS publication | Assigned fresh values to Display, AWS and local MQTT in B.025 pilot | Not present | Not present |
 
 ## Security boundary
 

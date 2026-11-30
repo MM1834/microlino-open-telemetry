@@ -1,0 +1,40 @@
+{
+  "adapter": "B.001",
+  "source": "mot-volume NVS snapshot",
+  "schema": 1,
+  "snapshotSizeBytes": 176,
+  "startedAt": 1792062715,
+  "startedAtLocal": "2026-10-15T13:11:55+02:00",
+  "lastCheckpointAt": 1792433013,
+  "lastCheckpointAtLocal": "2026-10-19T20:03:33+02:00",
+  "bootCount": 59,
+  "checkpointCount": 421,
+  "aws": {
+    "publishCount": 21567,
+    "payloadBytes": 7881096,
+    "mqttPublishBytes": 8599556,
+    "connectAttempts": 6328,
+    "reconnects": 4745,
+    "disconnects": 11
+  },
+  "localMqtt": {
+    "publishCount": 1672,
+    "payloadBytes": 760186,
+    "mqttPublishBytes": 813807,
+    "connectAttempts": 1852,
+    "connectSuccesses": 1832,
+    "disconnects": 257
+  },
+  "abrp": {
+    "attemptCount": 1646,
+    "successCount": 1638,
+    "failureCount": 8,
+    "requestBytes": 476076,
+    "responseBytes": 28124
+  },
+  "network": {
+    "disconnects": 6030
+  },
+  "directlyMeasuredBytes": 9917563,
+  "snapshotSha256": "630db37baba4035d5c7aceeb11911a663dde6fe6c15d62d312f5e7dd218be54e"
+}

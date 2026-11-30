@@ -27,6 +27,7 @@ class TemplateContractTests(unittest.TestCase):
         self.assertIn("VehicleProfileTable:", TEMPLATE)
         self.assertIn("FleetEfficiencyTable:", TEMPLATE)
         self.assertIn("FleetJourneyMarkerTable:", TEMPLATE)
+        self.assertIn("FleetVehicleDayTable:", TEMPLATE)
         self.assertIn("StreamSpecification: {StreamViewType: NEW_IMAGE}", TEMPLATE)
         self.assertIn("FleetEfficiencyEventSource:", TEMPLATE)
         self.assertIn("Handler: fleet_efficiency.handler", TEMPLATE)
@@ -37,6 +38,10 @@ class TemplateContractTests(unittest.TestCase):
         self.assertNotIn("dynamodb:Scan", fleet_role)
         self.assertIn('ConditionExpression": "attribute_not_exists(markerId)"', FLEET)
         self.assertNotIn('"vehicleId": values', FLEET)
+        self.assertIn("FLEET_VEHICLE_DAY_TABLE_NAME", TEMPLATE)
+        self.assertIn("FLEET_STATISTICS_START_MONTH: !Ref FleetStatisticsStartMonth", TEMPLATE)
+        self.assertIn("activeVehicleDayCount", FLEET)
+        self.assertIn('"journeyDistanceKm"', FLEET)
 
     def test_personal_community_comparison_is_separate_and_jwt_authorized(self):
         self.assertIn("UserEfficiencyTable:", TEMPLATE)
@@ -49,8 +54,15 @@ class TemplateContractTests(unittest.TestCase):
         self.assertNotIn("soc", EFFICIENCY_API.lower())
         self.assertNotIn("battery", EFFICIENCY_API.lower())
 
-    def test_rule_only_consumes_four_level_mot_topics(self):
-        self.assertIn("FROM 'mot/+/+/+'", TEMPLATE)
+    def test_rule_accepts_versioned_journey_backfill_but_remains_filtered(self):
+        self.assertIn("FROM 'mot/+/#'", TEMPLATE)
+        self.assertIn("topic(4) = 'backfill'", TEMPLATE)
+        self.assertIn("topic(5) = 'v1'", TEMPLATE)
+        self.assertIn("JourneyBackfillEnabled:", TEMPLATE)
+        self.assertIn("JOURNEY_BACKFILL_ENABLED: !Ref JourneyBackfillEnabled", TEMPLATE)
+        self.assertIn("journey/backfill/ack/v1", TEMPLATE)
+        self.assertIn("charge/backfill/ack/v1", TEMPLATE)
+        self.assertIn('suffix == "charge/backfill/v1"', HANDLER)
 
     def test_rule_filters_before_invoking_notification_lambda(self):
         rule = TEMPLATE.split("  NotificationRule:", 1)[1].split("  JourneyFinalizerRule:", 1)[0]
@@ -58,14 +70,40 @@ class TemplateContractTests(unittest.TestCase):
         self.assertIn("topic(3) = 'charging'", rule)
         self.assertIn("topic(4) IN ['plugged', 'is_charging', 'power_signed']", rule)
         self.assertIn("topic(3) = 'display'", rule)
-        self.assertIn("topic(4) IN ['soc', 'odometer_km', 'speed_kmh']", rule)
+        self.assertIn("topic(4) IN ['soc', 'odometer_km', 'speed_kmh', 'trip_km']", rule)
+        self.assertIn("topic(3) = 'location'", rule)
+        self.assertIn("topic(4) = 'altitude_m'", rule)
         self.assertIn("topic(3) = 'journey'", rule)
+        self.assertIn("'regen_peak_w'", rule)
+        self.assertIn('"journey/regen_peak_w": "number"', HANDLER)
+        self.assertIn("topic(3) = 'history'", rule)
+        self.assertIn('suffix == "history/backfill/v1"', HANDLER)
+
+    def test_rule_and_handler_accept_versioned_state_envelopes(self):
+        rule = TEMPLATE.split("  NotificationRule:", 1)[1].split(
+            "  JourneyFinalizerRule:", 1
+        )[0]
+        self.assertIn("topic(3) = 'telemetry'", rule)
+        self.assertIn("topic(4) = 'state'", rule)
+        self.assertIn("topic(5) = 'v1'", rule)
+        self.assertIn("def _envelope_events", HANDLER)
+        self.assertIn('suffix == "telemetry/state/v1"', HANDLER)
+        self.assertIn('envelope.get("vehicleId") != vehicle_id', HANDLER)
+        self.assertIn("ENVELOPE_SIGNAL_TYPES.get(suffix)", HANDLER)
+        self.assertIn('"vehicle/vcu_software_version": "string"', HANDLER)
+        self.assertIn('"vehicle/ipc_software_version": "string"', HANDLER)
+        self.assertIn('"vehicle/bdu_software_version": "string"', HANDLER)
+        self.assertIn("not 1 <= len(values) <= 64", HANDLER)
+        self.assertIn("handler(child, context)", HANDLER)
 
     def test_sms_publish_and_email_subscribe_are_separate_permissions(self):
         self.assertIn("Action: [sns:Publish]", TEMPLATE)
-        self.assertIn("Resource: !Ref EmailTopic", TEMPLATE)
+        self.assertIn("- !Ref EmailTopic", TEMPLATE)
         self.assertNotIn('Resource: [!Ref EmailTopic, "*"]', TEMPLATE)
         self.assertIn("Action: [sns:Subscribe, sns:GetSubscriptionAttributes]", TEMPLATE)
+        self.assertIn("Action: [sns:CreateTopic, sns:TagResource]", TEMPLATE)
+        self.assertIn("user-email-index", TEMPLATE)
+        self.assertIn("user-notifications-*", TEMPLATE)
         self.assertIn("dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem", TEMPLATE)
 
     def test_sms_dispatcher_has_all_fail_closed_gates(self):
@@ -98,6 +136,12 @@ class TemplateContractTests(unittest.TestCase):
         self.assertIn("Resource: !GetAtt VehicleProfileTable.Arn", TEMPLATE)
         self.assertIn("chargingSummaryEmailEnabled", PREFERENCE_API)
         self.assertIn("CHARGING_SUMMARY_DELAY_SECONDS", HANDLER)
+        self.assertIn('notificationSuppressedReason', summary)
+        self.assertIn('MINIMAL_TOP_UP', summary)
+        self.assertLess(
+            summary.index('events.put_item'),
+            summary.rindex('if suppress_minimal_top_up'),
+        )
 
     def test_dashboard_charge_balance_is_separate_from_email_session(self):
         self.assertIn('item.get("chargingDisplay")', HANDLER)
@@ -108,6 +152,9 @@ class TemplateContractTests(unittest.TestCase):
         self.assertNotIn("send_charging_summaries", state_update)
         self.assertNotIn("sns.publish", state_update)
         self.assertIn("update_charging_states(", HANDLER)
+        self.assertIn("if suffix in CHARGING_DISPLAY_SUFFIXES", HANDLER)
+        self.assertIn("SESSION_UPDATE_ATTEMPTS = 12", HANDLER)
+        self.assertIn("_session_retry_delay(attempt)", HANDLER)
 
     def test_drive_since_charge_totals_are_persisted_with_journey_finalization(self):
         self.assertIn('item.get("driveSinceCharge")', HANDLER)
@@ -129,6 +176,34 @@ class TemplateContractTests(unittest.TestCase):
         self.assertNotIn("sms_delivery", daily)
         self.assertIn("dailySummaryEmailEnabled", PREFERENCE_API)
         self.assertIn("attribute_not_exists(eventId)", HANDLER)
+
+    def test_supply_undervoltage_is_event_driven_and_reuses_gated_channels(self):
+        self.assertIn("'supply_voltage', 'supply_undervoltage', 'supply_overvoltage'", TEMPLATE)
+        self.assertIn('"system/supply_overvoltage"', HANDLER)
+        self.assertIn('"SUPPLY_OVERVOLTAGE"', HANDLER)
+        self.assertIn("supplyUndervoltageEmailEnabled", PREFERENCE_API)
+        self.assertIn("supplyUndervoltageSmsEnabled", PREFERENCE_API)
+        self.assertIn("sms_delivery(", HANDLER)
+        self.assertNotIn("supply_undervoltage_poll", HANDLER)
+
+    def test_tyre_pressure_alarm_is_in_the_envelope_and_opt_in(self):
+        self.assertIn("'tyre_pressure_front_left'", TEMPLATE)
+        self.assertIn('"vehicle/tyre_pressure_alarm"', HANDLER)
+        self.assertIn("tyrePressureEmailEnabled", PREFERENCE_API)
+        self.assertIn("tyrePressureSmsEnabled", PREFERENCE_API)
+        self.assertIn('"eventType": "TYRE_PRESSURE_DAILY"', HANDLER)
+        self.assertIn("reserve_daily_tyre_alarm", HANDLER)
+        daily = HANDLER.split("def send_daily_summaries", 1)[1].split(
+            "def dispatch_journey", 1
+        )[0]
+        self.assertIn('item.get("eventType") == "TYRE_PRESSURE_DAILY"', daily)
+        self.assertIn("tyre_pressure_alarm_email", daily)
+        self.assertNotIn("sms_delivery", daily)
+        immediate = HANDLER.split("def dispatch_tyre_pressure_alarm", 1)[1].split(
+            "def _daily_tyre_event_id", 1
+        )[0]
+        self.assertNotIn("EMAIL", immediate)
+        self.assertIn("tyrePressureSmsEnabled", immediate)
 
     def test_legacy_plain_counter_id_is_narrowly_accepted(self):
         self.assertIn("allow_plain_counter_id", HANDLER)
@@ -200,7 +275,10 @@ class TemplateContractTests(unittest.TestCase):
     def test_journey_finalizer_is_bounded_and_can_scan_session_state(self):
         self.assertIn("JourneyFinalizerRule:", TEMPLATE)
         self.assertIn("ScheduleExpression: rate(5 minutes)", TEMPLATE)
-        self.assertIn("dynamodb:GetItem, dynamodb:PutItem, dynamodb:Scan", TEMPLATE)
+        self.assertIn(
+            "dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:Scan",
+            TEMPLATE,
+        )
 
     def test_charging_stop_uses_durable_delayed_queue(self):
         self.assertIn("ChargingStopQueue:", TEMPLATE)

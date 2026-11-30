@@ -4,7 +4,7 @@
 >
 > **Audience:** Developer and maintainer
 >
-> **Last verified:** 2026-07-31 against repository configuration; runtime not revalidated
+> **Last verified:** 2026-10-21 against current governance and product paths
 
 ## Principles
 
@@ -21,6 +21,10 @@
 - [Telemetry data flow](telemetry-data-flow.md)
 - [Firmware architecture](../firmware/architecture.md)
 - [AWS IoT and portal architecture](aws-iot.md)
+- [Authorized AWS snapshot bridge to private MQTT](../tools/aws-private-mqtt-bridge.md)
+- [Remote device management and product firmware targets](remote-device-management.md)
+- [MOT Display product and local BLE boundary](../hardware/mot-display.md)
+- [Local 12-V battery and tyre-pressure sensors](../hardware/local-vehicle-sensors.md)
 - [Telemetry history pilot](telemetry-history.md)
 - [Bounded telemetry debug capture](telemetry-debug.md)
 - [Authentication](authentication.md)

@@ -36,6 +36,13 @@ Before creating a second TLS session it checks total free heap and the largest
 free allocation block; a low-memory request is deferred rather than risking AWS,
 WebUI or CAN/GPS service.
 
+From C6 REV36, direct ABRP uses the same activity scheduler as AWS and secure
+local MQTT while retaining its own HTTPS payload and 60-second active base
+interval. It slows to five minutes after ten minutes parked and ten minutes
+after thirty minutes parked. Relevant scheduler transitions queue immediately;
+the existing network, TLS-memory and in-flight guards still decide whether that
+request can start.
+
 The ABRP HTTP/TLS objects are destroyed before their FreeRTOS sender task deletes
 itself. This ordering is required: deleting the task while C++ objects are still
 in its stack skips their destructors and previously leaked TLS allocations on

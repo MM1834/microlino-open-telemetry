@@ -62,6 +62,47 @@ class LandingI18nOnboardingTests(unittest.TestCase):
         for language in ('de:', 'en:', 'fr:', 'it:'):
             self.assertIn(language, FLOW)
 
+    def test_german_and_english_processes_explain_both_required_restarts(self):
+        self.assertIn('data-language-only="de"', ONBOARDING_HTML)
+        self.assertIn('data-language-only="en"', ONBOARDING_HTML)
+        self.assertIn("Neustart 1", ONBOARDING_HTML)
+        self.assertIn("Neustart 2", ONBOARDING_HTML)
+        self.assertIn("restart 1", ONBOARDING_HTML)
+        self.assertIn("restart 2", ONBOARDING_HTML)
+        self.assertIn("Secure device &amp; reboot", ONBOARDING_HTML)
+        self.assertIn("Apply settings &amp; restart", ONBOARDING_HTML)
+        self.assertIn("Complete onboarding", ONBOARDING_HTML)
+        self.assertIn('[data-language-only]', I18N)
+
+    def test_mot_display_is_a_distinct_local_product(self):
+        self.assertIn('id="mot-display"', HOME_HTML)
+        self.assertIn('class="product-card product-display"', HOME_HTML)
+        self.assertIn('src="img/mot-display.svg"', HOME_HTML)
+        self.assertEqual(HOME_HTML.count('class="product-card product-'), 3)
+        self.assertIn('data-i18n="displayPrototype"', HOME_HTML)
+        self.assertIn('data-i18n="displayLocalText"', HOME_HTML)
+
+    def test_local_vehicle_sensors_keep_product_status_explicit(self):
+        self.assertIn('id="vehicle-sensors"', HOME_HTML)
+        self.assertIn('data-i18n="batteryTitle"', HOME_HTML)
+        self.assertIn('data-i18n="tpmsTitle"', HOME_HTML)
+        self.assertIn('class="sensor-card sensor-active"', HOME_HTML)
+        self.assertIn('class="sensor-card sensor-pilot"', HOME_HTML)
+        self.assertIn('Der TPMS-Pfad ist auf B.025 qualifiziert', HOME_HTML)
+        self.assertIn('.sensor-pilot', CSS)
+        self.assertNotIn('border-style: dashed', CSS)
+        for phrase in (
+            'The TPMS path is qualified on B.025',
+            'Le chemin TPMS est qualifié sur B.025',
+            'Il percorso TPMS è qualificato su B.025',
+        ):
+            self.assertIn(phrase, I18N)
+
+    def test_display_update_paths_are_explicit(self):
+        self.assertIn('lokalem BLE-OTA-Kandidaten', HOME_HTML)
+        for phrase in ('local BLE OTA candidate', 'candidat OTA BLE local', 'candidato OTA BLE locale'):
+            self.assertIn(phrase, I18N)
+
 
 if __name__ == "__main__":
     unittest.main()

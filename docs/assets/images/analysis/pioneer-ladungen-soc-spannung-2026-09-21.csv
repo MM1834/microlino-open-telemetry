@@ -1,0 +1,458 @@
+timestamp_utc,signal,label,value
+2026-09-19T09:40:00+00:00,soc,Display-SoC,64.0
+2026-09-21T05:50:00+00:00,soc,Display-SoC,99.0
+2026-09-21T05:55:00+00:00,soc,Display-SoC,97.0
+2026-09-21T06:00:00+00:00,soc,Display-SoC,96.0
+2026-09-21T06:05:00+00:00,soc,Display-SoC,95.0
+2026-09-21T06:10:00+00:00,soc,Display-SoC,94.0
+2026-09-21T06:15:00+00:00,soc,Display-SoC,91.0
+2026-09-21T06:20:00+00:00,soc,Display-SoC,87.0
+2026-09-21T06:25:00+00:00,soc,Display-SoC,87.0
+2026-09-21T06:30:00+00:00,soc,Display-SoC,83.0
+2026-09-21T06:35:00+00:00,soc,Display-SoC,78.0
+2026-09-21T06:40:00+00:00,soc,Display-SoC,74.0
+2026-09-21T06:45:00+00:00,soc,Display-SoC,74.0
+2026-09-21T06:50:00+00:00,soc,Display-SoC,72.0
+2026-09-21T06:55:00+00:00,soc,Display-SoC,70.0
+2026-09-21T07:00:00+00:00,soc,Display-SoC,69.0
+2026-09-21T07:05:00+00:00,soc,Display-SoC,68.0
+2026-09-21T07:10:00+00:00,soc,Display-SoC,67.0
+2026-09-21T07:15:00+00:00,soc,Display-SoC,66.0
+2026-09-21T07:20:00+00:00,soc,Display-SoC,65.0
+2026-09-21T07:25:00+00:00,soc,Display-SoC,64.0
+2026-09-21T07:30:00+00:00,soc,Display-SoC,63.0
+2026-09-21T07:35:00+00:00,soc,Display-SoC,60.0
+2026-09-21T07:40:00+00:00,soc,Display-SoC,59.0
+2026-09-21T07:45:00+00:00,soc,Display-SoC,59.0
+2026-09-21T07:50:00+00:00,soc,Display-SoC,59.0
+2026-09-21T07:55:00+00:00,soc,Display-SoC,59.0
+2026-09-21T08:05:00+00:00,soc,Display-SoC,59.0
+2026-09-21T08:10:00+00:00,soc,Display-SoC,59.0
+2026-09-21T11:20:00+00:00,soc,Display-SoC,59.0
+2026-09-21T11:25:00+00:00,soc,Display-SoC,59.0
+2026-09-21T11:30:00+00:00,soc,Display-SoC,59.0
+2026-09-21T11:35:00+00:00,soc,Display-SoC,59.0
+2026-09-21T11:40:00+00:00,soc,Display-SoC,59.0
+2026-09-21T12:40:00+00:00,soc,Display-SoC,59.0
+2026-09-21T12:45:00+00:00,soc,Display-SoC,59.0
+2026-09-21T12:50:00+00:00,soc,Display-SoC,60.0
+2026-09-21T12:55:00+00:00,soc,Display-SoC,62.0
+2026-09-21T13:00:00+00:00,soc,Display-SoC,64.0
+2026-09-21T13:05:00+00:00,soc,Display-SoC,66.0
+2026-09-21T13:10:00+00:00,soc,Display-SoC,68.0
+2026-09-21T13:15:00+00:00,soc,Display-SoC,70.0
+2026-09-21T13:20:00+00:00,soc,Display-SoC,72.0
+2026-09-21T13:25:00+00:00,soc,Display-SoC,73.0
+2026-09-21T13:30:00+00:00,soc,Display-SoC,75.0
+2026-09-21T13:35:00+00:00,soc,Display-SoC,76.0
+2026-09-21T13:40:00+00:00,soc,Display-SoC,78.0
+2026-09-21T13:45:00+00:00,soc,Display-SoC,79.0
+2026-09-21T13:50:00+00:00,soc,Display-SoC,78.0
+2026-09-21T13:55:00+00:00,soc,Display-SoC,76.0
+2026-09-21T14:00:00+00:00,soc,Display-SoC,75.0
+2026-09-21T14:05:00+00:00,soc,Display-SoC,74.0
+2026-09-21T14:10:00+00:00,soc,Display-SoC,72.0
+2026-09-21T14:15:00+00:00,soc,Display-SoC,66.0
+2026-09-21T14:20:00+00:00,soc,Display-SoC,64.0
+2026-09-21T14:25:00+00:00,soc,Display-SoC,59.0
+2026-09-21T14:30:00+00:00,soc,Display-SoC,60.0
+2026-09-21T14:35:00+00:00,soc,Display-SoC,56.0
+2026-09-21T14:40:00+00:00,soc,Display-SoC,52.0
+2026-09-21T14:45:00+00:00,soc,Display-SoC,47.0
+2026-09-21T14:50:00+00:00,soc,Display-SoC,44.0
+2026-09-21T14:55:00+00:00,soc,Display-SoC,42.0
+2026-09-21T15:00:00+00:00,soc,Display-SoC,36.0
+2026-09-21T15:05:00+00:00,soc,Display-SoC,37.0
+2026-09-21T15:10:00+00:00,soc,Display-SoC,38.0
+2026-09-21T15:15:00+00:00,soc,Display-SoC,40.0
+2026-09-21T15:20:00+00:00,soc,Display-SoC,41.0
+2026-09-21T15:25:00+00:00,soc,Display-SoC,42.0
+2026-09-21T15:30:00+00:00,soc,Display-SoC,43.0
+2026-09-21T15:35:00+00:00,soc,Display-SoC,45.0
+2026-09-21T15:40:00+00:00,soc,Display-SoC,46.0
+2026-09-21T15:45:00+00:00,soc,Display-SoC,47.0
+2026-09-21T15:50:00+00:00,soc,Display-SoC,48.0
+2026-09-21T15:55:00+00:00,soc,Display-SoC,49.0
+2026-09-21T16:00:00+00:00,soc,Display-SoC,50.0
+2026-09-21T16:05:00+00:00,soc,Display-SoC,51.0
+2026-09-21T16:10:00+00:00,soc,Display-SoC,52.0
+2026-09-21T16:15:00+00:00,soc,Display-SoC,53.0
+2026-09-21T16:20:00+00:00,soc,Display-SoC,54.0
+2026-09-21T16:25:00+00:00,soc,Display-SoC,55.0
+2026-09-21T16:30:00+00:00,soc,Display-SoC,56.0
+2026-09-21T16:35:00+00:00,soc,Display-SoC,58.0
+2026-09-21T16:40:00+00:00,soc,Display-SoC,59.0
+2026-09-21T16:45:00+00:00,soc,Display-SoC,60.0
+2026-09-21T16:50:00+00:00,soc,Display-SoC,61.0
+2026-09-21T16:55:00+00:00,soc,Display-SoC,62.0
+2026-09-21T17:00:00+00:00,soc,Display-SoC,63.0
+2026-09-21T17:05:00+00:00,soc,Display-SoC,64.0
+2026-09-21T17:10:00+00:00,soc,Display-SoC,65.0
+2026-09-21T17:15:00+00:00,soc,Display-SoC,66.0
+2026-09-21T17:20:00+00:00,soc,Display-SoC,67.0
+2026-09-21T17:25:00+00:00,soc,Display-SoC,68.0
+2026-09-21T17:30:00+00:00,soc,Display-SoC,69.0
+2026-09-21T17:35:00+00:00,soc,Display-SoC,70.0
+2026-09-21T17:40:00+00:00,soc,Display-SoC,71.0
+2026-09-21T17:45:00+00:00,soc,Display-SoC,70.0
+2026-09-21T17:50:00+00:00,soc,Display-SoC,70.0
+2026-09-21T17:55:00+00:00,soc,Display-SoC,70.0
+2026-09-21T18:00:00+00:00,soc,Display-SoC,70.0
+2026-09-21T18:05:00+00:00,soc,Display-SoC,70.0
+2026-09-21T18:10:00+00:00,soc,Display-SoC,70.0
+2026-09-21T18:25:00+00:00,soc,Display-SoC,70.0
+2026-09-21T18:30:00+00:00,soc,Display-SoC,70.0
+2026-09-21T18:35:00+00:00,soc,Display-SoC,70.0
+2026-09-21T18:40:00+00:00,soc,Display-SoC,70.0
+2026-09-21T18:45:00+00:00,soc,Display-SoC,70.0
+2026-09-21T18:50:00+00:00,soc,Display-SoC,70.0
+2026-09-21T18:55:00+00:00,soc,Display-SoC,70.0
+2026-09-21T19:00:00+00:00,soc,Display-SoC,70.0
+2026-09-21T19:20:00+00:00,soc,Display-SoC,70.0
+2026-09-21T19:25:00+00:00,soc,Display-SoC,70.0
+2026-09-21T19:30:00+00:00,soc,Display-SoC,70.0
+2026-09-21T19:35:00+00:00,soc,Display-SoC,70.0
+2026-09-21T19:40:00+00:00,soc,Display-SoC,70.0
+2026-09-21T19:45:00+00:00,soc,Display-SoC,70.0
+2026-09-19T09:40:00+00:00,socInternal,Interner SoC,59.0
+2026-09-21T05:50:00+00:00,socInternal,Interner SoC,91.0
+2026-09-21T05:55:00+00:00,socInternal,Interner SoC,89.0
+2026-09-21T06:00:00+00:00,socInternal,Interner SoC,88.0
+2026-09-21T06:05:00+00:00,socInternal,Interner SoC,87.0
+2026-09-21T06:10:00+00:00,socInternal,Interner SoC,87.0
+2026-09-21T06:15:00+00:00,socInternal,Interner SoC,84.0
+2026-09-21T06:20:00+00:00,socInternal,Interner SoC,80.0
+2026-09-21T06:25:00+00:00,socInternal,Interner SoC,80.0
+2026-09-21T06:30:00+00:00,socInternal,Interner SoC,77.0
+2026-09-21T06:35:00+00:00,socInternal,Interner SoC,72.0
+2026-09-21T06:40:00+00:00,socInternal,Interner SoC,69.0
+2026-09-21T06:45:00+00:00,socInternal,Interner SoC,68.0
+2026-09-21T06:50:00+00:00,socInternal,Interner SoC,66.0
+2026-09-21T06:55:00+00:00,socInternal,Interner SoC,65.0
+2026-09-21T07:00:00+00:00,socInternal,Interner SoC,64.0
+2026-09-21T07:05:00+00:00,socInternal,Interner SoC,63.0
+2026-09-21T07:10:00+00:00,socInternal,Interner SoC,62.0
+2026-09-21T07:15:00+00:00,socInternal,Interner SoC,61.0
+2026-09-21T07:20:00+00:00,socInternal,Interner SoC,60.0
+2026-09-21T07:25:00+00:00,socInternal,Interner SoC,59.0
+2026-09-21T07:30:00+00:00,socInternal,Interner SoC,58.0
+2026-09-21T07:35:00+00:00,socInternal,Interner SoC,56.0
+2026-09-21T07:40:00+00:00,socInternal,Interner SoC,55.0
+2026-09-21T07:45:00+00:00,socInternal,Interner SoC,54.0
+2026-09-21T07:50:00+00:00,socInternal,Interner SoC,54.0
+2026-09-21T07:55:00+00:00,socInternal,Interner SoC,54.0
+2026-09-21T08:05:00+00:00,socInternal,Interner SoC,54.0
+2026-09-21T08:10:00+00:00,socInternal,Interner SoC,54.0
+2026-09-21T11:20:00+00:00,socInternal,Interner SoC,54.0
+2026-09-21T11:25:00+00:00,socInternal,Interner SoC,54.0
+2026-09-21T11:30:00+00:00,socInternal,Interner SoC,54.0
+2026-09-21T11:35:00+00:00,socInternal,Interner SoC,54.0
+2026-09-21T11:40:00+00:00,socInternal,Interner SoC,54.0
+2026-09-21T12:40:00+00:00,socInternal,Interner SoC,54.0
+2026-09-21T12:45:00+00:00,socInternal,Interner SoC,54.0
+2026-09-21T12:50:00+00:00,socInternal,Interner SoC,55.0
+2026-09-21T12:55:00+00:00,socInternal,Interner SoC,58.0
+2026-09-21T13:00:00+00:00,socInternal,Interner SoC,60.0
+2026-09-21T13:05:00+00:00,socInternal,Interner SoC,61.0
+2026-09-21T13:10:00+00:00,socInternal,Interner SoC,63.0
+2026-09-21T13:15:00+00:00,socInternal,Interner SoC,64.0
+2026-09-21T13:20:00+00:00,socInternal,Interner SoC,66.0
+2026-09-21T13:25:00+00:00,socInternal,Interner SoC,68.0
+2026-09-21T13:30:00+00:00,socInternal,Interner SoC,69.0
+2026-09-21T13:35:00+00:00,socInternal,Interner SoC,70.0
+2026-09-21T13:40:00+00:00,socInternal,Interner SoC,72.0
+2026-09-21T13:45:00+00:00,socInternal,Interner SoC,73.0
+2026-09-21T13:50:00+00:00,socInternal,Interner SoC,72.0
+2026-09-21T13:55:00+00:00,socInternal,Interner SoC,70.0
+2026-09-21T14:00:00+00:00,socInternal,Interner SoC,69.0
+2026-09-21T14:05:00+00:00,socInternal,Interner SoC,68.0
+2026-09-21T14:10:00+00:00,socInternal,Interner SoC,66.0
+2026-09-21T14:15:00+00:00,socInternal,Interner SoC,61.0
+2026-09-21T14:20:00+00:00,socInternal,Interner SoC,59.0
+2026-09-21T14:25:00+00:00,socInternal,Interner SoC,55.0
+2026-09-21T14:30:00+00:00,socInternal,Interner SoC,56.0
+2026-09-21T14:35:00+00:00,socInternal,Interner SoC,52.0
+2026-09-21T14:40:00+00:00,socInternal,Interner SoC,49.0
+2026-09-21T14:45:00+00:00,socInternal,Interner SoC,44.0
+2026-09-21T14:50:00+00:00,socInternal,Interner SoC,41.0
+2026-09-21T14:55:00+00:00,socInternal,Interner SoC,39.0
+2026-09-21T15:00:00+00:00,socInternal,Interner SoC,34.0
+2026-09-21T15:05:00+00:00,socInternal,Interner SoC,34.0
+2026-09-21T15:10:00+00:00,socInternal,Interner SoC,36.0
+2026-09-21T15:15:00+00:00,socInternal,Interner SoC,37.0
+2026-09-21T15:20:00+00:00,socInternal,Interner SoC,38.0
+2026-09-21T15:25:00+00:00,socInternal,Interner SoC,39.0
+2026-09-21T15:30:00+00:00,socInternal,Interner SoC,41.0
+2026-09-21T15:35:00+00:00,socInternal,Interner SoC,42.0
+2026-09-21T15:40:00+00:00,socInternal,Interner SoC,43.0
+2026-09-21T15:45:00+00:00,socInternal,Interner SoC,44.0
+2026-09-21T15:50:00+00:00,socInternal,Interner SoC,44.0
+2026-09-21T15:55:00+00:00,socInternal,Interner SoC,45.0
+2026-09-21T16:00:00+00:00,socInternal,Interner SoC,46.0
+2026-09-21T16:05:00+00:00,socInternal,Interner SoC,47.0
+2026-09-21T16:10:00+00:00,socInternal,Interner SoC,48.0
+2026-09-21T16:15:00+00:00,socInternal,Interner SoC,49.0
+2026-09-21T16:20:00+00:00,socInternal,Interner SoC,50.0
+2026-09-21T16:25:00+00:00,socInternal,Interner SoC,51.0
+2026-09-21T16:30:00+00:00,socInternal,Interner SoC,52.0
+2026-09-21T16:35:00+00:00,socInternal,Interner SoC,53.0
+2026-09-21T16:40:00+00:00,socInternal,Interner SoC,54.0
+2026-09-21T16:45:00+00:00,socInternal,Interner SoC,55.0
+2026-09-21T16:50:00+00:00,socInternal,Interner SoC,56.0
+2026-09-21T16:55:00+00:00,socInternal,Interner SoC,57.0
+2026-09-21T17:00:00+00:00,socInternal,Interner SoC,58.0
+2026-09-21T17:05:00+00:00,socInternal,Interner SoC,59.0
+2026-09-21T17:10:00+00:00,socInternal,Interner SoC,60.0
+2026-09-21T17:15:00+00:00,socInternal,Interner SoC,61.0
+2026-09-21T17:20:00+00:00,socInternal,Interner SoC,62.0
+2026-09-21T17:25:00+00:00,socInternal,Interner SoC,63.0
+2026-09-21T17:30:00+00:00,socInternal,Interner SoC,64.0
+2026-09-21T17:35:00+00:00,socInternal,Interner SoC,65.0
+2026-09-21T17:40:00+00:00,socInternal,Interner SoC,65.0
+2026-09-21T17:45:00+00:00,socInternal,Interner SoC,65.0
+2026-09-21T17:50:00+00:00,socInternal,Interner SoC,65.0
+2026-09-21T17:55:00+00:00,socInternal,Interner SoC,65.0
+2026-09-21T18:00:00+00:00,socInternal,Interner SoC,65.0
+2026-09-21T18:05:00+00:00,socInternal,Interner SoC,65.0
+2026-09-21T18:10:00+00:00,socInternal,Interner SoC,65.0
+2026-09-21T18:25:00+00:00,socInternal,Interner SoC,65.0
+2026-09-21T18:30:00+00:00,socInternal,Interner SoC,65.0
+2026-09-21T18:35:00+00:00,socInternal,Interner SoC,65.0
+2026-09-21T18:40:00+00:00,socInternal,Interner SoC,65.0
+2026-09-21T18:45:00+00:00,socInternal,Interner SoC,65.0
+2026-09-21T18:50:00+00:00,socInternal,Interner SoC,65.0
+2026-09-21T18:55:00+00:00,socInternal,Interner SoC,65.0
+2026-09-21T19:20:00+00:00,socInternal,Interner SoC,65.0
+2026-09-21T19:25:00+00:00,socInternal,Interner SoC,65.0
+2026-09-21T19:30:00+00:00,socInternal,Interner SoC,65.0
+2026-09-21T19:35:00+00:00,socInternal,Interner SoC,65.0
+2026-09-21T19:40:00+00:00,socInternal,Interner SoC,65.0
+2026-09-21T19:45:00+00:00,socInternal,Interner SoC,65.0
+2026-09-19T09:40:00+00:00,charging,Laden,False
+2026-09-21T05:50:00+00:00,charging,Laden,False
+2026-09-21T05:55:00+00:00,charging,Laden,False
+2026-09-21T06:00:00+00:00,charging,Laden,False
+2026-09-21T06:05:00+00:00,charging,Laden,False
+2026-09-21T06:10:00+00:00,charging,Laden,False
+2026-09-21T06:15:00+00:00,charging,Laden,False
+2026-09-21T06:20:00+00:00,charging,Laden,False
+2026-09-21T06:25:00+00:00,charging,Laden,False
+2026-09-21T06:30:00+00:00,charging,Laden,False
+2026-09-21T06:35:00+00:00,charging,Laden,False
+2026-09-21T06:40:00+00:00,charging,Laden,False
+2026-09-21T06:45:00+00:00,charging,Laden,False
+2026-09-21T06:50:00+00:00,charging,Laden,False
+2026-09-21T06:55:00+00:00,charging,Laden,False
+2026-09-21T07:00:00+00:00,charging,Laden,False
+2026-09-21T07:05:00+00:00,charging,Laden,False
+2026-09-21T07:10:00+00:00,charging,Laden,False
+2026-09-21T07:15:00+00:00,charging,Laden,False
+2026-09-21T07:20:00+00:00,charging,Laden,False
+2026-09-21T07:25:00+00:00,charging,Laden,False
+2026-09-21T07:30:00+00:00,charging,Laden,False
+2026-09-21T07:35:00+00:00,charging,Laden,False
+2026-09-21T07:40:00+00:00,charging,Laden,False
+2026-09-21T07:45:00+00:00,charging,Laden,False
+2026-09-21T07:50:00+00:00,charging,Laden,False
+2026-09-21T07:55:00+00:00,charging,Laden,False
+2026-09-21T08:05:00+00:00,charging,Laden,False
+2026-09-21T08:10:00+00:00,charging,Laden,False
+2026-09-21T11:20:00+00:00,charging,Laden,False
+2026-09-21T11:25:00+00:00,charging,Laden,False
+2026-09-21T11:30:00+00:00,charging,Laden,False
+2026-09-21T11:35:00+00:00,charging,Laden,False
+2026-09-21T11:40:00+00:00,charging,Laden,False
+2026-09-21T12:40:00+00:00,charging,Laden,False
+2026-09-21T12:45:00+00:00,charging,Laden,False
+2026-09-21T12:50:00+00:00,charging,Laden,True
+2026-09-21T12:55:00+00:00,charging,Laden,True
+2026-09-21T13:00:00+00:00,charging,Laden,True
+2026-09-21T13:05:00+00:00,charging,Laden,True
+2026-09-21T13:10:00+00:00,charging,Laden,True
+2026-09-21T13:15:00+00:00,charging,Laden,True
+2026-09-21T13:20:00+00:00,charging,Laden,True
+2026-09-21T13:25:00+00:00,charging,Laden,True
+2026-09-21T13:30:00+00:00,charging,Laden,True
+2026-09-21T13:35:00+00:00,charging,Laden,True
+2026-09-21T13:40:00+00:00,charging,Laden,True
+2026-09-21T13:45:00+00:00,charging,Laden,False
+2026-09-21T13:50:00+00:00,charging,Laden,False
+2026-09-21T13:55:00+00:00,charging,Laden,False
+2026-09-21T14:00:00+00:00,charging,Laden,False
+2026-09-21T14:05:00+00:00,charging,Laden,False
+2026-09-21T14:10:00+00:00,charging,Laden,False
+2026-09-21T14:15:00+00:00,charging,Laden,False
+2026-09-21T14:20:00+00:00,charging,Laden,False
+2026-09-21T14:25:00+00:00,charging,Laden,False
+2026-09-21T14:30:00+00:00,charging,Laden,False
+2026-09-21T14:35:00+00:00,charging,Laden,False
+2026-09-21T14:40:00+00:00,charging,Laden,False
+2026-09-21T14:45:00+00:00,charging,Laden,False
+2026-09-21T14:50:00+00:00,charging,Laden,False
+2026-09-21T14:55:00+00:00,charging,Laden,False
+2026-09-21T15:00:00+00:00,charging,Laden,False
+2026-09-21T15:05:00+00:00,charging,Laden,True
+2026-09-21T15:10:00+00:00,charging,Laden,True
+2026-09-21T15:15:00+00:00,charging,Laden,True
+2026-09-21T15:20:00+00:00,charging,Laden,True
+2026-09-21T15:25:00+00:00,charging,Laden,True
+2026-09-21T15:30:00+00:00,charging,Laden,True
+2026-09-21T15:35:00+00:00,charging,Laden,True
+2026-09-21T15:40:00+00:00,charging,Laden,True
+2026-09-21T15:45:00+00:00,charging,Laden,True
+2026-09-21T15:50:00+00:00,charging,Laden,True
+2026-09-21T15:55:00+00:00,charging,Laden,True
+2026-09-21T16:00:00+00:00,charging,Laden,True
+2026-09-21T16:05:00+00:00,charging,Laden,True
+2026-09-21T16:10:00+00:00,charging,Laden,True
+2026-09-21T16:15:00+00:00,charging,Laden,True
+2026-09-21T16:20:00+00:00,charging,Laden,True
+2026-09-21T16:25:00+00:00,charging,Laden,True
+2026-09-21T16:30:00+00:00,charging,Laden,True
+2026-09-21T16:35:00+00:00,charging,Laden,True
+2026-09-21T16:40:00+00:00,charging,Laden,True
+2026-09-21T16:45:00+00:00,charging,Laden,True
+2026-09-21T16:50:00+00:00,charging,Laden,True
+2026-09-21T16:55:00+00:00,charging,Laden,True
+2026-09-21T17:00:00+00:00,charging,Laden,True
+2026-09-21T17:05:00+00:00,charging,Laden,True
+2026-09-21T17:10:00+00:00,charging,Laden,True
+2026-09-21T17:15:00+00:00,charging,Laden,True
+2026-09-21T17:20:00+00:00,charging,Laden,True
+2026-09-21T17:25:00+00:00,charging,Laden,True
+2026-09-21T17:30:00+00:00,charging,Laden,True
+2026-09-21T17:35:00+00:00,charging,Laden,True
+2026-09-21T17:40:00+00:00,charging,Laden,False
+2026-09-21T17:45:00+00:00,charging,Laden,False
+2026-09-21T17:50:00+00:00,charging,Laden,False
+2026-09-21T17:55:00+00:00,charging,Laden,False
+2026-09-21T18:00:00+00:00,charging,Laden,False
+2026-09-21T18:05:00+00:00,charging,Laden,False
+2026-09-21T18:10:00+00:00,charging,Laden,False
+2026-09-21T18:25:00+00:00,charging,Laden,False
+2026-09-21T18:30:00+00:00,charging,Laden,False
+2026-09-21T18:35:00+00:00,charging,Laden,False
+2026-09-21T18:40:00+00:00,charging,Laden,False
+2026-09-21T18:45:00+00:00,charging,Laden,False
+2026-09-21T18:50:00+00:00,charging,Laden,False
+2026-09-21T18:55:00+00:00,charging,Laden,False
+2026-09-21T19:20:00+00:00,charging,Laden,False
+2026-09-21T19:25:00+00:00,charging,Laden,False
+2026-09-21T19:30:00+00:00,charging,Laden,False
+2026-09-21T19:35:00+00:00,charging,Laden,False
+2026-09-21T19:40:00+00:00,charging,Laden,False
+2026-09-21T19:45:00+00:00,charging,Laden,False
+2026-09-19T09:40:00+00:00,plugged,Kabel,False
+2026-09-21T05:50:00+00:00,plugged,Kabel,False
+2026-09-21T05:55:00+00:00,plugged,Kabel,False
+2026-09-21T06:00:00+00:00,plugged,Kabel,False
+2026-09-21T06:05:00+00:00,plugged,Kabel,False
+2026-09-21T06:10:00+00:00,plugged,Kabel,False
+2026-09-21T06:15:00+00:00,plugged,Kabel,False
+2026-09-21T06:20:00+00:00,plugged,Kabel,False
+2026-09-21T06:25:00+00:00,plugged,Kabel,False
+2026-09-21T06:30:00+00:00,plugged,Kabel,False
+2026-09-21T06:35:00+00:00,plugged,Kabel,False
+2026-09-21T06:40:00+00:00,plugged,Kabel,False
+2026-09-21T06:45:00+00:00,plugged,Kabel,False
+2026-09-21T06:50:00+00:00,plugged,Kabel,False
+2026-09-21T06:55:00+00:00,plugged,Kabel,False
+2026-09-21T07:00:00+00:00,plugged,Kabel,False
+2026-09-21T07:05:00+00:00,plugged,Kabel,False
+2026-09-21T07:10:00+00:00,plugged,Kabel,False
+2026-09-21T07:15:00+00:00,plugged,Kabel,False
+2026-09-21T07:20:00+00:00,plugged,Kabel,False
+2026-09-21T07:25:00+00:00,plugged,Kabel,False
+2026-09-21T07:30:00+00:00,plugged,Kabel,False
+2026-09-21T07:35:00+00:00,plugged,Kabel,False
+2026-09-21T07:40:00+00:00,plugged,Kabel,False
+2026-09-21T07:45:00+00:00,plugged,Kabel,False
+2026-09-21T07:50:00+00:00,plugged,Kabel,False
+2026-09-21T07:55:00+00:00,plugged,Kabel,False
+2026-09-21T08:05:00+00:00,plugged,Kabel,False
+2026-09-21T08:10:00+00:00,plugged,Kabel,False
+2026-09-21T11:20:00+00:00,plugged,Kabel,False
+2026-09-21T11:25:00+00:00,plugged,Kabel,True
+2026-09-21T11:30:00+00:00,plugged,Kabel,False
+2026-09-21T11:35:00+00:00,plugged,Kabel,False
+2026-09-21T11:40:00+00:00,plugged,Kabel,False
+2026-09-21T12:40:00+00:00,plugged,Kabel,False
+2026-09-21T12:45:00+00:00,plugged,Kabel,False
+2026-09-21T12:50:00+00:00,plugged,Kabel,True
+2026-09-21T12:55:00+00:00,plugged,Kabel,True
+2026-09-21T13:00:00+00:00,plugged,Kabel,True
+2026-09-21T13:05:00+00:00,plugged,Kabel,True
+2026-09-21T13:10:00+00:00,plugged,Kabel,True
+2026-09-21T13:15:00+00:00,plugged,Kabel,True
+2026-09-21T13:20:00+00:00,plugged,Kabel,True
+2026-09-21T13:25:00+00:00,plugged,Kabel,True
+2026-09-21T13:30:00+00:00,plugged,Kabel,True
+2026-09-21T13:35:00+00:00,plugged,Kabel,True
+2026-09-21T13:40:00+00:00,plugged,Kabel,True
+2026-09-21T13:45:00+00:00,plugged,Kabel,False
+2026-09-21T13:50:00+00:00,plugged,Kabel,False
+2026-09-21T13:55:00+00:00,plugged,Kabel,False
+2026-09-21T14:00:00+00:00,plugged,Kabel,False
+2026-09-21T14:05:00+00:00,plugged,Kabel,False
+2026-09-21T14:10:00+00:00,plugged,Kabel,False
+2026-09-21T14:15:00+00:00,plugged,Kabel,False
+2026-09-21T14:20:00+00:00,plugged,Kabel,False
+2026-09-21T14:25:00+00:00,plugged,Kabel,False
+2026-09-21T14:30:00+00:00,plugged,Kabel,False
+2026-09-21T14:35:00+00:00,plugged,Kabel,False
+2026-09-21T14:40:00+00:00,plugged,Kabel,False
+2026-09-21T14:45:00+00:00,plugged,Kabel,False
+2026-09-21T14:50:00+00:00,plugged,Kabel,False
+2026-09-21T14:55:00+00:00,plugged,Kabel,False
+2026-09-21T15:00:00+00:00,plugged,Kabel,False
+2026-09-21T15:05:00+00:00,plugged,Kabel,True
+2026-09-21T15:10:00+00:00,plugged,Kabel,True
+2026-09-21T15:15:00+00:00,plugged,Kabel,True
+2026-09-21T15:20:00+00:00,plugged,Kabel,True
+2026-09-21T15:25:00+00:00,plugged,Kabel,True
+2026-09-21T15:30:00+00:00,plugged,Kabel,True
+2026-09-21T15:35:00+00:00,plugged,Kabel,True
+2026-09-21T15:40:00+00:00,plugged,Kabel,True
+2026-09-21T15:45:00+00:00,plugged,Kabel,True
+2026-09-21T15:50:00+00:00,plugged,Kabel,True
+2026-09-21T15:55:00+00:00,plugged,Kabel,True
+2026-09-21T16:00:00+00:00,plugged,Kabel,True
+2026-09-21T16:05:00+00:00,plugged,Kabel,True
+2026-09-21T16:10:00+00:00,plugged,Kabel,True
+2026-09-21T16:15:00+00:00,plugged,Kabel,True
+2026-09-21T16:20:00+00:00,plugged,Kabel,True
+2026-09-21T16:25:00+00:00,plugged,Kabel,True
+2026-09-21T16:30:00+00:00,plugged,Kabel,True
+2026-09-21T16:35:00+00:00,plugged,Kabel,True
+2026-09-21T16:40:00+00:00,plugged,Kabel,True
+2026-09-21T16:45:00+00:00,plugged,Kabel,True
+2026-09-21T16:50:00+00:00,plugged,Kabel,True
+2026-09-21T16:55:00+00:00,plugged,Kabel,True
+2026-09-21T17:00:00+00:00,plugged,Kabel,True
+2026-09-21T17:05:00+00:00,plugged,Kabel,True
+2026-09-21T17:10:00+00:00,plugged,Kabel,True
+2026-09-21T17:15:00+00:00,plugged,Kabel,True
+2026-09-21T17:20:00+00:00,plugged,Kabel,True
+2026-09-21T17:25:00+00:00,plugged,Kabel,True
+2026-09-21T17:30:00+00:00,plugged,Kabel,True
+2026-09-21T17:35:00+00:00,plugged,Kabel,True
+2026-09-21T17:40:00+00:00,plugged,Kabel,True
+2026-09-21T17:45:00+00:00,plugged,Kabel,True
+2026-09-21T17:50:00+00:00,plugged,Kabel,True
+2026-09-21T17:55:00+00:00,plugged,Kabel,True
+2026-09-21T18:00:00+00:00,plugged,Kabel,True
+2026-09-21T18:05:00+00:00,plugged,Kabel,True
+2026-09-21T18:10:00+00:00,plugged,Kabel,True
+2026-09-21T18:25:00+00:00,plugged,Kabel,True
+2026-09-21T18:30:00+00:00,plugged,Kabel,True
+2026-09-21T18:35:00+00:00,plugged,Kabel,True
+2026-09-21T18:40:00+00:00,plugged,Kabel,True
+2026-09-21T18:45:00+00:00,plugged,Kabel,True
+2026-09-21T18:50:00+00:00,plugged,Kabel,True
+2026-09-21T18:55:00+00:00,plugged,Kabel,True
+2026-09-21T19:20:00+00:00,plugged,Kabel,True
+2026-09-21T19:25:00+00:00,plugged,Kabel,True
+2026-09-21T19:30:00+00:00,plugged,Kabel,True
+2026-09-21T19:35:00+00:00,plugged,Kabel,True
+2026-09-21T19:40:00+00:00,plugged,Kabel,True
+2026-09-21T19:45:00+00:00,plugged,Kabel,True

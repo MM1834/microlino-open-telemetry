@@ -42,6 +42,11 @@ class FakeAws:
                 return {"Item": {"status": {"S": "ACTIVE"}}} if self.access else {}
             if table == "approvals":
                 return {"Item": self.existing} if self.existing else {}
+            if table == "preferences":
+                return {"Item": {
+                    "phoneE164": {"S": "+41791234567"},
+                    "smsConfirmed": {"BOOL": True},
+                }}
         if (service, operation) == ("dynamodb", "transact-write-items"):
             return {}
         raise AssertionError(args)
@@ -50,8 +55,9 @@ class FakeAws:
 def args(*, action="approve", apply=False, phone="+41791234567"):
     return Namespace(
         action=action, stack_name="stack", region="eu-north-1",
-        access_table_name="access", user_sub="user-a", vehicle_id="pioneer",
-        phone_e164=phone, expires_days=30, reason="sms-001-test", apply=apply,
+        access_table_name="access", preference_table_name="preferences",
+        user_sub="user-a", vehicle_id="pioneer", phone_e164=phone,
+        use_stored_phone=False, expires_days=30, reason="sms-001-test", apply=apply,
     )
 
 
@@ -85,6 +91,13 @@ class SmsApprovalAdminTests(unittest.TestCase):
         self.assertEqual(2, len(json.loads(payload)))
         self.assertNotIn("+41791234567", payload)
         self.assertIn("destinationFingerprint", payload)
+
+    def test_confirmed_stored_phone_can_be_used_without_plaintext_argument(self):
+        request = args(phone=None)
+        request.use_stored_phone = True
+        result = MODULE.operate(request, FakeAws())
+        self.assertEqual("CH", result["country"])
+        self.assertNotIn("+41791234567", json.dumps(result))
 
     def test_renewal_uses_optimistic_version_condition(self):
         aws = FakeAws(existing=active(version=4))

@@ -13,9 +13,26 @@ read-only commands before making a change. Do not place tokens, passwords or dev
 credentials in assignment records or command transcripts.
 
 Each change requires a reviewed operator ticket or work-package reference. Record
-`createdAt`, `updatedAt` and a non-personal `source`. The current roles are `OWNER`
-and, when later required, explicitly designed support roles; an unknown role must
-not be invented during an incident.
+`createdAt`, `updatedAt` and a non-personal `source`. The current roles are the
+single vehicle `OWNER` and zero or more read-only `VIEWER` assignments. An unknown
+role must not be invented during an incident.
+
+## Grant or revoke shared read access
+
+Use the guarded viewer workflow for an existing Cognito username. It is read-only
+without `--apply`, requires exactly one active owner, refuses owner conversion and
+writes the access change plus audit event atomically:
+
+```bash
+python3 tools/aws/admin_vehicle_viewer_access.py grant \
+  --username <COGNITO_USERNAME> \
+  --vehicle-id <VEHICLE_ID> \
+  --source <WORK_PACKAGE_OR_TICKET>
+```
+
+After reviewing the plan, repeat with `--apply`. Revocation uses `revoke` with the
+same arguments. It changes only an existing `ACTIVE/VIEWER` record to `REVOKED`.
+Never create a second `OWNER` to approximate sharing.
 
 ## Read-only verification
 

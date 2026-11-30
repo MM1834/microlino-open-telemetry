@@ -39,7 +39,8 @@ class DailySummaryTests(unittest.TestCase):
             {"eventType": "JOURNEY_SUMMARY", "receivedAt": 1500,
              "distanceKm": Decimal("12.5"), "durationMinutes": 31,
              "energyDrawnKwh": Decimal("2.4"), "energyRegenKwh": Decimal("0.4"),
-             "energyNetKwh": Decimal("2.0")},
+             "energyNetKwh": Decimal("2.0"), "altitudeAscentM": Decimal("120"),
+             "altitudeDescentM": Decimal("40"), "odometerAnomalyCount": 2},
             {"eventType": "JOURNEY_SUMMARY", "receivedAt": 1800,
              "distanceKm": Decimal("7.5"), "durationMinutes": 19,
              "energyDrawnKwh": Decimal("1.2"), "energyRegenKwh": Decimal("0.2"),
@@ -56,6 +57,10 @@ class DailySummaryTests(unittest.TestCase):
         self.assertEqual(1, summary["chargingCount"])
         self.assertEqual(120, summary["chargingDurationMinutes"])
         self.assertEqual(3.7, summary["energyChargedKwh"])
+        self.assertEqual(1, summary["altitudeJourneyCount"])
+        self.assertEqual(120, summary["altitudeAscentM"])
+        self.assertEqual(40, summary["altitudeDescentM"])
+        self.assertEqual(1, summary["odometerAnomalyJourneyCount"])
         self.assertTrue(has_activity(summary))
 
     def test_empty_window_has_no_activity(self):

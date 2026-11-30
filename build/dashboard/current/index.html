@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#07111f" />
   <title>MOT Dashboard</title>
   <link rel="stylesheet" href="css/dashboard.css?v=20261103-trip-reset1" />
+  <link rel="stylesheet" href="css/portal-notice.css" />
   <link rel="stylesheet" href="css/history.css?v=20260921-history-tooltips1">
   <link rel="stylesheet" href="css/history-controls.css">
   <link rel="stylesheet" href="css/history-soc-speed.css">
@@ -138,6 +139,12 @@
         </form>
       </section>
 
+      <div id="portal-notice" aria-live="polite" hidden>
+        <aside id="portal-notice-card" class="card compact" aria-labelledby="portal-notice-title" hidden>
+          <strong id="portal-notice-title"></strong>
+          <div id="portal-notice-message"></div>
+        </aside>
+      </div>
       <section id="overview" class="hero card">
         <div class="hero-title">
           <h1 id="vehicle-name">Microlino Pioneer</h1>
@@ -252,6 +259,7 @@
           <small id="vehicle-supply-updated" class="muted vehicle-supply-note">Stand: unbekannt</small>
           <small id="vehicle-supply-source" class="muted vehicle-supply-note">Quelle: nicht verfügbar</small>
           <div class="vehicle-supply-grid">
+            <div><label>BM6 Temperatur</label><strong id="vehicle-supply-temperature">--</strong></div>
             <div><label>GEL Warnbereich</label><strong>11,80–12,19 V / 14,21–14,40 V</strong></div>
             <div><label>Alarm</label><strong>&lt; 11,80 V / &gt; 14,40 V</strong></div>
           </div>
@@ -446,6 +454,7 @@
 </main>
   </div>
   <script src="config.js?v=20261026-abrp-stable1"></script>
+  <script src="js/portal-notice.js?v=2" defer></script>
   <script src="js/auth/pkce.js"></script>
   <script src="js/auth/token-store.js?v=20260814-persist1"></script>
   <script src="js/auth/auth-manager.js?v=20261001-beta-path1"></script>
@@ -458,7 +467,7 @@
   <script src="js/app.js?v=20261106-supply-freshness1"></script>
   <script src="js/history/history-db.js"></script>
   <script src="js/history/history-recorder.js?v=20260924-mot-lite-soc1"></script>
-  <script src="js/history/history-chart.js?v=20261106-hover-gaps2"></script>
+  <script src="js/history/history-chart.js?v=20261130-supply-axis1"></script>
   <script src="js/history/history-export.js"></script>
   <script src="js/history/history-debug.js"></script>
 </body>
