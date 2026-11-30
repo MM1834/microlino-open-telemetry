@@ -1,0 +1,24 @@
+{
+  "REV67 with trip and supply validity": {
+    "display/soc": 42,
+    "display/speed_kmh": 0,
+    "display/trip_km": 12.3,
+    "system/supply_voltage_valid": true,
+    "charging/is_charging": true,
+    "bms/pack_power_w": 1369
+  },
+  "REV74 with BM6 temperature": {
+    "display/soc": 96,
+    "display/speed_kmh": 0,
+    "display/trip_km": 73,
+    "system/supply_voltage_valid": true,
+    "system/supply_voltage_stale": false,
+    "system/supply_temperature_valid": true,
+    "system/supply_temperature_c": 19,
+    "system/supply_temperature_source": "bm6_ble",
+    "system/supply_temperature_source_age_s": 62,
+    "system/supply_temperature_stale": false,
+    "charging/is_charging": true,
+    "bms/pack_power_w": 2139
+  }
+}

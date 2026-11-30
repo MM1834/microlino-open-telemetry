@@ -86,6 +86,57 @@ for every release. An unchanged dependency still requires explicit compatibility
 evidence. A newer OTA application without a matching first-install path is a
 candidate, not a complete production release.
 
+## Production telemetry compatibility
+
+Before releasing firmware that adds a telemetry field or changes its type,
+verify the field contract against the effective production AWS ingest code.
+Deploy and verify any required AWS compatibility update before promoting the
+firmware. An unknown envelope field being skipped is a fallback and does not
+qualify the field for release.
+
+Before approving a production ingest change, test representative envelopes
+from existing firmware and the candidate, including optional hardware fields
+such as BM6 telemetry. Verify that unknown additions do not suppress valid
+signals and that legacy single-topic publishers remain compatible. After
+deployment, confirm fresh broker data reaches the production live-state table.
+Record the exact firmware revision, AWS template and Lambda code hash, approved
+change set, smoke-test timestamps and recoverable previous deployment artifact.
+Review all resources in the change set, including code changes bundled with
+configuration-only work, before obtaining production approval.
+
+### State-Ingest preflight
+
+Run the read-only release check on the exact template proposed for PROD:
+
+```sh
+python3 tools/aws/check_state_ingest_release.py candidate.yaml /private/path/new-evidence-dir
+```
+
+The checker downloads the running Lambda ZIP, verifies its AWS code hash and
+saves the ZIP, source diff and revision record in a new private directory.
+The contract cases exercise the candidate handler with local storage mocks:
+REV67, REV74 with BM6 fields, unknown additions, invalid known values and a
+legacy scalar publish. Add a case for fields introduced by the firmware
+candidate. Keep real owner or location data out of checked-in fixtures.
+
+Any nonempty Lambda diff blocks the check by default, even for a
+configuration-only release. Review `code.diff` against the approved scope.
+If the candidate omits a live fix, reconcile that fix into the managed
+template and rerun. For an intentional code change, record approval of the
+template and diff hashes and rerun with `--reviewed-diff-sha256` and a new
+evidence directory. This flag records the exact reviewed diff and does not
+authorize deployment or bypass failed contract tests.
+
+Inspect the CloudFormation Change Set for the checked template, then rerun
+the preflight immediately before execution. If the production revision,
+template hash or reviewed diff has changed, stop and review again. Coordinate
+production writes across chats so no other deployment runs between the final
+check and execution. In the release record, link the evidence directory or
+its private archival location and record the firmware revisions, approved
+Change Set ID, and the post-deploy broker and live-state smoke-test timestamps.
+After a direct hotfix, reconcile CloudFormation before any subsequent stack
+update that can write the function.
+
 ## Current release candidate
 
 The active release definition is
