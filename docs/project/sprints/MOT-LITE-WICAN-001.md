@@ -1,6 +1,6 @@
 # MOT-LITE-WICAN-001 — MOT Lite for WiCAN
 
-> **Status:** Active — REV13 envelope/adaptive-cadence implementation started; backend and physical acceptance open
+> **Status:** Active — REV14 is the maintained WiCAN Lite revision; production backend and physical acceptance remain open
 >
 > **Started:** 2026-09-20
 

@@ -86,4 +86,3 @@ layout from its present bus and filter.
 - [CAN and decoder pipeline](can.md)
 - [Pioneer Standard-CAN decoder](pioneer-standard-can.md)
 - [Original WiCAN expansion assessment](../hardware/wican-original-expansion.md)
-- [Legacy formatted matrix snapshot](can-signal-matrix.pdf)

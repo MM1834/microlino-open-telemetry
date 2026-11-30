@@ -302,8 +302,6 @@ not part of the current firmware capability.
 
 - [Current CAN signal matrix — Display port, Standard-CAN V1/V2 and WiCAN Lite](can-signal-matrix.md)
 - [Pioneer Standard-CAN passive diagnostic candidates](pioneer-standard-can-candidates.md)
-- [CAN signal matrix — formatted PDF](can-signal-matrix.pdf)
-- [CAN signal matrix — editable RTF source](can-signal-matrix.rtf)
 - [Pioneer Standard-CAN decoder and charge evidence](pioneer-standard-can.md)
 - [Firmware architecture](architecture.md)
 - [Hardware comparison](../hardware/comparison.md)

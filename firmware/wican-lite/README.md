@@ -1,5 +1,9 @@
 # MOT Lite for WiCAN
 
+The active firmware revision in this repository is `MOT-LITE-WICAN-001-REV14`.
+Earlier revisions, including REV10, are documented below for release history.
+Production promotion still requires the AWS compatibility and on-device checks.
+
 This is the independent ESP32-C3/4-MB firmware target for an original MeatPi
 WiCAN. It is not compatible with WiCAN Pro.
 
