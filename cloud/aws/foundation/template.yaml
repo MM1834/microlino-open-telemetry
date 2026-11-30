@@ -642,7 +642,6 @@ Resources:
               "display/speed_kmh": "number",
               "display/odometer_km": "number",
               "display/estimated_range_km": "number",
-              "display/trip_km": "number",
               "access/central_lock_valid": "boolean",
               "access/central_locked": "boolean",
               "access/door_open": "boolean",
@@ -673,17 +672,10 @@ Resources:
               "journey/energy_regen_wh": "number",
               "journey/regen_peak_w": "number",
               "system/supply_voltage": "number",
-              "system/supply_voltage_valid": "boolean",
-              "system/supply_voltage_stale": "boolean",
               "system/supply_undervoltage": "boolean",
               "system/supply_overvoltage": "boolean",
               "system/supply_voltage_source": "string",
               "system/supply_voltage_source_age_s": "number",
-              "system/supply_temperature_c": "number",
-              "system/supply_temperature_valid": "boolean",
-              "system/supply_temperature_stale": "boolean",
-              "system/supply_temperature_source": "string",
-              "system/supply_temperature_source_age_s": "number",
               "vehicle/tyre_pressure_front_left": "number",
               "vehicle/tyre_pressure_front_right": "number",
               "vehicle/tyre_pressure_rear_left": "number",
@@ -704,6 +696,14 @@ Resources:
               "vehicle/vcu_software_version": "string",
               "vehicle/ipc_software_version": "string",
               "vehicle/bdu_software_version": "string",
+              "display/trip_km": "number",
+              "system/supply_voltage_valid": "boolean",
+              "system/supply_voltage_stale": "boolean",
+              "system/supply_temperature_valid": "boolean",
+              "system/supply_temperature_c": "number",
+              "system/supply_temperature_source": "string",
+              "system/supply_temperature_source_age_s": "number",
+              "system/supply_temperature_stale": "boolean",
           }
 
           def envelope_values(envelope, vehicle_id, received_at, payload_bytes):
@@ -727,6 +727,9 @@ Resources:
               normalized = []
               for suffix, value in values.items():
                   expected = ENVELOPE_SIGNAL_TYPES.get(suffix)
+                  if expected is None:
+                      print(json.dumps({"eventType": "unknown_envelope_signal", "vehicleId": vehicle_id, "signal": suffix}))
+                      continue
                   if expected == "boolean" and isinstance(value, bool):
                       value_type = "boolean"
                   elif (
