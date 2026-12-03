@@ -142,6 +142,7 @@ bool startupSequence = false;
 bool backlightDimmed = false;
 bool consumeWakeTouch = false;
 bool chargingBacklightActive = false;
+bool chargingHome = false;
 uint32_t chargingAwakeSinceMs = 0;
 
 lv_color_t *bufferA = nullptr;
@@ -1490,8 +1491,15 @@ void loop() {
   }
   MotDisplayBle::TelemetryV1 currentTelemetry{};
   uint32_t currentTelemetryAge = 0;
-  const bool charging = motBleClientLatest(currentTelemetry, currentTelemetryAge) &&
-      (currentTelemetry.flags & MotDisplayBle::kCharging);
+  const bool chargeStateValid = motBleClientLatest(currentTelemetry, currentTelemetryAge) &&
+      (currentTelemetry.flags & MotDisplayBle::kDataValid);
+  const bool charging = chargeStateValid && (currentTelemetry.flags & MotDisplayBle::kCharging);
+  const Page drivingHome = emergencyMode ? Page::Emergency : Page::Home;
+  if (!otaRunning && chargeStateValid && charging != chargingHome) {
+    chargingHome = charging;
+    showPage(chargingHome ? Page::Charging : drivingHome);
+  }
+  const Page automaticHome = chargingHome ? Page::Charging : drivingHome;
   if (charging != chargingBacklightActive) {
     chargingBacklightActive = charging;
     chargingAwakeSinceMs = now;
@@ -1527,11 +1535,12 @@ void loop() {
   // A deliberate long press must not race the automatic page timeout.  In
   // particular, the OTA action is evaluated on release after a ten-second
   // hold, so keep the current page alive for as long as touch remains down.
-  if (!touchPressed && currentPage == Page::Fun && now - lastInteractionMs >= 11000U) {
-    showPage(charging ? Page::Charging : Page::Home);
-  } else if (!touchPressed && currentPage != Page::Home && currentPage != Page::Emergency &&
+  if (!otaRunning && !touchPressed && currentPage != automaticHome &&
+      currentPage == Page::Fun && now - lastInteractionMs >= 11000U) {
+    showPage(automaticHome);
+  } else if (!otaRunning && !touchPressed && currentPage != automaticHome &&
              now - lastInteractionMs >= kHomeTimeoutMs) {
-    showPage(charging ? Page::Charging : Page::Home);
+    showPage(automaticHome);
   }
   if (now - lastRefresh >= kRefreshMs) {
     lastRefresh = now;

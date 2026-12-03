@@ -10,6 +10,28 @@
 
 **Last reviewed:** 2026-11-09
 
+On 2026-12-03 the maintainer physically accepted automatic charging-page
+navigation on S3 Long `MOT-DISPLAY-S3-LONG-1.0.6` in both normal and emergency
+mode. Charging starts the charging page and charging end restores the selected
+driving view. The accepted application is 2,114,240 bytes, SHA-256
+`9867e1c249e20d901bc55c0536dca1041d51fef9a2547b8770a9a94e45654caa`.
+The 2,179,776-byte WebFlash factory image embeds the identical application at
+`0x10000` and has SHA-256
+`f57bb10d62e450d5366d7be62604163f9a13728fca985fce4217fec50ef89363`.
+Both are private, versioned and AES256 encrypted.
+
+Change Set `display-long-webflash-106-20261203` activated that factory image
+without replacement. The grant for `ml-pilot-025` was migrated with expiry
+preserved, and the planned first-install grant for `ml-pilot-023` was created.
+At publication, `/motbeta/` exposed the Long target selector; the currently
+hosted `/dashboard/` did not yet include that selector. The OTA catalog has
+exact successor offers from 1.0.3 for `ml-pilot-033` and from 1.0.4 for
+`ml-pilot-034` and `ml-pilot-040`. B.025 reports 1.0.6 and its older offer
+is superseded. Release publication created no OTA job. The previous factory
+and OTA images remain available as rollback references. The accepted USB
+application and the new catalog metadata are verified; physical first-install
+and OTA acceptance of these exact delivery artifacts remain open.
+
 On 2026-12-03 the maintainer accepted the 1.85C `MOT-DISPLAY-1.85-0.5.6`
 production build with the revised normal driving layout. The large figure is
 instantaneous power in kW, speed moves to the smaller line, and SOC is hidden
@@ -26,11 +48,13 @@ application at `0x10000` with the built bootloader and partition table and has
 SHA-256 `26a260be938976145c1ec90db830fc7dad7f63ecb327d02c354fdbce04d44ac9`.
 The application-only USB write was hash-verified. N16, S3 Long and 1.85C
 build validation and the focused BLE/OTA contracts passed across this work.
-Production delivery remains pending: activation requires the exact WebFlash
-factory entry, the matching predecessor-bound and signed MOT OTA path, and
-read-back of their permissions and catalog metadata. Existing delivery
-artifacts remain the rollback references. This acceptance does not change
-either live catalog.
+The 0.5.6 factory image is active in WebFlash through replacement-free Change
+Set `display185-webflash-056-20261203`. The deployed Lambda reports the exact
+factory digest. No active 1.85C WebFlash grants existed to migrate. MOT OTA
+offers the matching application to `ml-pilot-021` from its reported 0.5.0.
+Pioneer and `ml-pilot-025` already report 0.5.6. Their older offers and the
+replaced `ml-pilot-021` offer are superseded. No OTA job was started by
+publication. Previous artifacts remain available for rollback.
 
 On 2026-11-11 the B.036 dual-CAN simulator exposed a production contract drift
 while physically exercising REV74 on B.025. Both CAN inputs decoded V1 and
