@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#07111f" />
   <title>MOT Dashboard</title>
-  <link rel="stylesheet" href="css/dashboard.css?v=20261103-trip-reset1" />
+  <link rel="stylesheet" href="css/dashboard.css?v=20261203-ble-status2" />
   <link rel="stylesheet" href="css/portal-notice.css" />
   <link rel="stylesheet" href="css/history.css?v=20260921-history-tooltips1">
   <link rel="stylesheet" href="css/history-controls.css">
@@ -78,13 +78,15 @@
             </div>
           </div>
 
-          <div class="connection-item">
+          <div class="connection-item vehicle-connection-item">
             <span id="vehicle-dot" class="dot vehicle-dot"></span>
             <div class="connection-copy">
               <span class="connection-label">Microlino / OBD2</span>
               <strong id="vehicle-status">Keine Daten</strong>
               <span id="vehicle-last-update" class="connection-detail">Noch kein Update empfangen</span>
+              <span id="vehicle-ble-update" class="connection-detail" hidden></span>
             </div>
+            <button id="vehicle-status-open" type="button" aria-haspopup="dialog" aria-controls="vehicle-status-dialog" aria-label="Microlino / OBD2 – Details" hidden><span aria-hidden="true">ⓘ</span></button>
           </div>
         </div>
 
@@ -194,7 +196,7 @@
           </div>
           <div class="mobile-connection-item">
             <span class="dot vehicle-dot" data-mirror-dot="vehicle-dot"></span>
-            <div><span>Microlino / OBD2</span><strong data-mirror-for="vehicle-status">Keine Daten</strong><small data-mirror-for="vehicle-last-update">Noch kein Update empfangen</small></div>
+            <div><span>Microlino / OBD2</span><strong data-mirror-for="vehicle-status">Keine Daten</strong><small data-mirror-for="vehicle-last-update">Noch kein Update empfangen</small><small data-mirror-for="vehicle-ble-update" hidden></small></div>
           </div>
         </div>
         <div id="mobile-connection-network" class="mobile-connection-network">Netzwerk: -- · WebUI: --</div>
@@ -414,6 +416,13 @@
 
 </main>
   </div>
+  <dialog id="vehicle-status-dialog" class="card" aria-labelledby="vehicle-status-dialog-title">
+    <h2 id="vehicle-status-dialog-title">Microlino / OBD2</h2>
+    <p><strong data-mirror-for="vehicle-status"></strong></p>
+    <p data-mirror-for="vehicle-last-update"></p>
+    <p data-mirror-for="vehicle-ble-update" hidden></p>
+    <form method="dialog"><button class="auth-button" autofocus>OK</button></form>
+  </dialog>
   <script src="config.js?v=20261026-abrp-stable1"></script>
   <script src="js/portal-notice.js?v=2" defer></script>
   <script src="js/auth/pkce.js"></script>
@@ -425,7 +434,7 @@
   <script src="js/providers/provider-registry.js"></script>
   <script src="js/live/websocket-client.js"></script>
   <script src="js/providers/aws-backend-provider.js?v=20261025-abrp-manual1"></script>
-  <script src="js/app.js?v=20261203-webflash1"></script>
+  <script src="js/app.js?v=20261203-ble-status2"></script>
   <script src="js/history/history-db.js"></script>
   <script src="js/history/history-recorder.js?v=20260924-mot-lite-soc1"></script>
   <script src="js/history/history-chart.js?v=20261130-supply-axis1"></script>

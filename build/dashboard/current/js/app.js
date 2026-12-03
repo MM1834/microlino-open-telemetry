@@ -394,7 +394,12 @@
     document.querySelectorAll(`[data-mirror-dot="${id}"]`).forEach(mirror => {
       mirror.className = source.className;
     });
+    if (id === 'vehicle-dot') {
+      const button = $('vehicle-status-open');
+      if (button) button.hidden = !source.classList.contains('connected') && !source.classList.contains('offline');
+    }
   }
+  $('vehicle-status-open')?.addEventListener('click', () => $('vehicle-status-dialog')?.showModal());
   function fmtNum(v, digits = 0) { const n = Number(v); return Number.isFinite(n) ? n.toFixed(digits) : '--'; }
   function fmtCoord(v, positiveSuffix, negativeSuffix) {
     const n = Number(v);
@@ -439,6 +444,43 @@
     });
   }
 
+  function updateBleDetail(obdTimestamp) {
+    let latest = null;
+    function consider(topic, ageTopic, minimum, maximum, source) {
+      const rawValue = state.values[topic];
+      const value = Number(rawValue);
+      const valid = state.values[`${topic}_valid`];
+      const receivedAt = parseTimestampMs(state.metadata[topic]?.receivedAt);
+      const rawAge = state.values[ageTopic];
+      const age = Number(rawAge);
+      if (rawValue == null || rawAge == null || rawAge === '' ||
+          valid === false || Number(valid) === 0 ||
+          !Number.isFinite(value) || value < minimum || value > maximum ||
+          !receivedAt || !Number.isFinite(age) || age < 0) return;
+      const timestamp = receivedAt - age * 1000;
+      if (timestamp > obdTimestamp && (!latest || timestamp > latest.timestamp)) {
+        latest = { timestamp, source };
+      }
+    }
+
+    if (obdTimestamp > 0) {
+      const source = state.values['system/supply_voltage_source'];
+      if (source === 'bm2_ble' || source === 'bm6_ble') {
+        consider('system/supply_voltage', 'system/supply_voltage_source_age_s', 6, 18, translate('Batteriemonitor'));
+      }
+      for (const wheel of ['front_left', 'front_right', 'rear_left', 'rear_right']) {
+        const topic = `vehicle/tyre_pressure_${wheel}`;
+        consider(topic, `${topic}_age_s`, 0.5, 5, 'TPMS');
+      }
+    }
+
+    const detail = latest ? `BLE: ${relativeTime(latest.timestamp)} (${latest.source})` : '';
+    document.querySelectorAll('#vehicle-ble-update, [data-mirror-for="vehicle-ble-update"]').forEach(element => {
+      element.textContent = detail;
+      element.hidden = !latest;
+    });
+  }
+
   function updateVehicleStatus() {
     const statusEl = $('vehicle-status');
     const detailEl = $('vehicle-last-update');
@@ -457,6 +499,7 @@
       ? Math.max(0, Date.now() - state.vehicleLastSeenMs)
       : Number.POSITIVE_INFINITY;
     const telemetryFresh = telemetryAgeMs <= VEHICLE_ONLINE_MS;
+    updateBleDetail(adapterConnected && !telemetryFresh ? state.vehicleLastSeenMs : 0);
 
     if (telemetryFresh) {
       setText('vehicle-status', translate('Sendet Daten'));
