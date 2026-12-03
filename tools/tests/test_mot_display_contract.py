@@ -15,6 +15,36 @@ ADAPTER_INI = (ROOT / "firmware/esp32-c6/platformio.ini").read_text(encoding="ut
 
 
 class MotDisplayContractTests(unittest.TestCase):
+    def test_polling_displays_receive_refreshed_optional_records(self):
+        server = (ROOT / "firmware/esp32-c6/src/c6_display_ble.cpp").read_text()
+        client = (ROOT / "firmware/mot-display-c6/src/mot_ble_client.cpp").read_text()
+        update = server.split("lastStatusPublishMs = nowMs;", 1)[1]
+        before_notify = update.split("if (clientConnected && notificationsSettled(nowMs))", 1)[0]
+        self.assertIn("softwareVersionsCharacteristic->setValue", before_notify)
+        self.assertIn("kOptionalPollIntervalMs * kOptionalPollSlots + 2400", client)
+        for name in ("Location",):
+            accessor = client.split(f"bool motBleClientLatest{name}(", 1)[1].split("\n}", 1)[0]
+            self.assertIn("receivedAgeMs <= kOptionalRecordFreshMs", accessor)
+        board = client.split("bool motBleClientLatestVehicleBoardNetwork(", 1)[1].split("\n}", 1)[0]
+        self.assertIn("freshMs = kSensorRecordFreshMs", board)
+        self.assertIn("receivedAgeMs <= freshMs", board)
+        versions = client.split("bool motBleClientLatestSoftwareVersions(", 1)[1].split("\n}", 1)[0]
+        self.assertIn("if (connected) receivedMs = latestSoftwareVersionsMs", versions)
+        self.assertNotIn("receivedAgeMs <=", versions)
+        disconnect = client.split("void onDisconnect(", 1)[1].split("telemetryCharacteristic = nullptr", 1)[0]
+        self.assertIn("latestSoftwareVersionsMs = 0;", disconnect)
+
+    def test_s3_driving_notifications_are_independent_of_the_general_stream(self):
+        server = (ROOT / "firmware/esp32-c6/src/c6_display_ble.cpp").read_text()
+        client = (ROOT / "firmware/mot-display-c6/src/mot_ble_client.cpp").read_text()
+        self.assertIn("drivingStatusCharacteristic->setCallbacks(new DrivingSubscriptionCallbacks())", server)
+        self.assertIn("drivingNotificationResumeMs = (subValue & 1U)", server)
+        self.assertIn("acceptDriving(data, length, true)", client)
+        worker = client.split("void pollWorker(void *)", 1)[1].split("}  // namespace", 1)[0]
+        self.assertLess(worker.index("drivingStatusCharacteristic->readValue()"),
+                        worker.index("telemetryCharacteristic->readValue()"))
+        self.assertIn("now - drivingNotificationMs >= kDrivingNotificationFallbackMs", worker)
+
     def test_charging_is_positive_only_at_the_rendering_boundary(self):
         self.assertIn(
             "sample.state == FlowState::Charging\n      ? fabsf(sample.powerKw) : sample.powerKw",

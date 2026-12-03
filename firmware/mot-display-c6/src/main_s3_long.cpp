@@ -1183,10 +1183,19 @@ void updateDetail() {
           for (uint8_t i = 3; i < 13; ++i) lv_span_set_text(statusSpans[i], "");
         }
       } else if (detailSubpage == 1) {
-        body = String("DISPLAY\n") + kVersion;
-        if (hasVersions) body += String("\nVCU  ") + versions.vcuMajor + "." +
-            versions.vcuMinor + " / IPC  " + versions.ipcMajor + "." +
-            versions.ipcMinor + "." + versions.ipcPatch;
+        const String adapterVersion = motBleClientAdapterFirmwareVersion();
+        const auto version = [&](uint16_t flag, uint8_t major, uint8_t minor, uint16_t patch) {
+          return hasVersions && (versions.flags & flag)
+              ? String(major) + "." + String(minor) + "." + String(patch) : String("--");
+        };
+        body = String("DISPLAY  ") + kVersion +
+            "\nADAPTER  " + (adapterVersion.length() ? adapterVersion : String("--")) +
+            "\nVCU  " + version(MotDisplayBle::kVcuSoftwareVersionValid,
+                versions.vcuMajor, versions.vcuMinor, versions.vcuBuild) +
+            "    IPC  " + version(MotDisplayBle::kIpcSoftwareVersionValid,
+                versions.ipcMajor, versions.ipcMinor, versions.ipcPatch) +
+            "\nBDU  " + version(MotDisplayBle::kBduSoftwareVersionValid,
+                versions.bduMajor, versions.bduMinor, versions.bduPatch);
       } else {
         String offeredVersion;
         const bool otaAvailable = motBleClientOtaAvailable(kTarget, kVersion, &offeredVersion);

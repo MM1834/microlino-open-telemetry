@@ -28,6 +28,7 @@ bool motBleClientLatestVehicleBoardTemperature(MotDisplayBle::VehicleBoardTemper
                                                uint32_t &receivedAgeMs);
 bool motBleClientLatestSoftwareVersions(MotDisplayBle::SoftwareVersionsV1 &packet,
                                        uint32_t &receivedAgeMs);
+String motBleClientAdapterFirmwareVersion();
 bool motBleClientLatestRangeEstimate(MotDisplayBle::RangeEstimateV1 &packet,
                                      uint32_t &receivedAgeMs);
 bool motBleClientLatestPresentationConfig(MotDisplayBle::PresentationConfigV1 &packet,

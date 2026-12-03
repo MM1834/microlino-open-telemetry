@@ -232,7 +232,7 @@ class RemoteOtaSourceContractTests(unittest.TestCase):
         self.assertIn('"waveshare-esp32-s3-touch-lcd-185c-v2"', remote)
         self.assertIn('"lilygo-t-display-s3-long"', remote)
         self.assertIn("displayReleaseContract(releaseTarget)", remote)
-        self.assertIn("C6-001-REV74-BLE-SCAN-MEMORY-GUARD", version)
+        self.assertIn("C6-001-REV77-BLE-POLL-FRESHNESS", version)
 
     def test_remote_ota_blocks_optional_ble_sensor_scan_for_full_transfer(self):
         remote = read("firmware/esp32-c6/src/c6_remote_ota.cpp")
@@ -294,8 +294,8 @@ class RemoteOtaSourceContractTests(unittest.TestCase):
         display_long = platformio.split(
             "[env:lilygo-t-display-s3-long-remote-ota-prod]", 1
         )[1].split("\n[env:", 1)[0]
-        self.assertIn("MOT-DISPLAY-1.85-0.5.2", display_185)
-        self.assertIn("MOT-DISPLAY-S3-LONG-1.0.4", display_long)
+        self.assertIn("MOT-DISPLAY-1.85-0.5.6", display_185)
+        self.assertIn("MOT-DISPLAY-S3-LONG-1.0.6", display_long)
         self.assertIn("MOT_DISPLAY_PRIVATE_WIFI_OTA=1", display_185)
         self.assertIn("MOT_DISPLAY_PRIVATE_WIFI_OTA=1", display_long)
 

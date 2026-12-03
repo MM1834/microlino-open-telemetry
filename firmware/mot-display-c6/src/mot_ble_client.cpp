@@ -107,9 +107,26 @@ uint32_t lastScanMs = 0;
 uint32_t lastExtendedPollMs = 0;
 uint32_t lastOptionalPollMs = 0;
 uint32_t lastBasePollMs = 0;
+uint32_t lastDrivingPollMs = 0;
+constexpr uint32_t kDrivingPollIntervalMs = 250;
+constexpr uint32_t kDrivingNotificationFallbackMs = 750;
+uint32_t lastDrivingNotificationMs = 0;
+#ifdef MOT_DISPLAY_PRIVATE_WIFI_OTA
+constexpr uint32_t kSensorPollIntervalMs = 15000;
+constexpr uint32_t kSensorRecordFreshMs = 25000;
+uint32_t lastBoardNetworkPollMs = 0;
+uint32_t lastBoardTemperaturePollMs = 0;
+constexpr uint8_t kAllVehicleVersionFlags = MotDisplayBle::kVcuSoftwareVersionValid |
+    MotDisplayBle::kIpcSoftwareVersionValid | MotDisplayBle::kBduSoftwareVersionValid;
+#endif
 uint32_t lastStatusPollMs = 0;
 uint32_t lastManifestPollMs = 0;
 uint8_t optionalPollIndex = 0;
+constexpr uint32_t kOptionalPollIntervalMs = 450;
+constexpr uint8_t kOptionalPollSlots = 8;
+// A complete polling round plus headroom for other reads on the same link.
+constexpr uint32_t kOptionalRecordFreshMs =
+    kOptionalPollIntervalMs * kOptionalPollSlots + 2400;
 MotDisplayBle::TelemetryV1 latestPacket{};
 uint32_t latestPacketMs = 0;
 MotDisplayBle::StatusV1 latestStatus{};
@@ -138,6 +155,7 @@ MotDisplayBle::DisplayOtaManifestV1 latestOtaManifest{};
 bool latestOtaManifestValid = false;
 char latestOtaOfferedVersion[MotDisplayBle::kOtaVersionBytes]{};
 portMUX_TYPE packetMux = portMUX_INITIALIZER_UNLOCKED;
+char adapterFirmwareVersion[MotDisplayBle::kAdapterFirmwareVersionBytes]{};
 const char *statusText = "SUCHE MOT";
 volatile bool otaRunning = false;
 volatile bool bleReleasedForWifiOta = false;
@@ -1040,7 +1058,7 @@ void acceptRangeEstimate(const uint8_t *data, size_t length)
     portEXIT_CRITICAL(&packetMux);
 }
 
-void acceptDriving(const uint8_t *data, size_t length)
+void acceptDriving(const uint8_t *data, size_t length, bool notified = false)
 {
     if (!data || length != sizeof(MotDisplayBle::DrivingStatusV1)) return;
     MotDisplayBle::DrivingStatusV1 packet{};
@@ -1049,12 +1067,13 @@ void acceptDriving(const uint8_t *data, size_t length)
     portENTER_CRITICAL(&packetMux);
     latestDriving = packet;
     latestDrivingMs = millis();
+    if (notified) lastDrivingNotificationMs = latestDrivingMs;
     portEXIT_CRITICAL(&packetMux);
 }
 
 void drivingNotificationCallback(BLERemoteCharacteristic *, uint8_t *data, size_t length, bool)
 {
-    acceptDriving(data, length);
+    acceptDriving(data, length, true);
 }
 
 void acceptPresentationConfig(const uint8_t *data, size_t length)
@@ -1084,6 +1103,10 @@ class ClientCallbacks final : public BLEClientCallbacks {
         connected = false;
         portENTER_CRITICAL(&packetMux);
         latestOtaManifestValid = false;
+        adapterFirmwareVersion[0] = '\0';
+        latestSoftwareVersionsMs = 0;
+        lastDrivingNotificationMs = 0;
+        latestDrivingMs = 0;
         portEXIT_CRITICAL(&packetMux);
         telemetryCharacteristic = nullptr;
         statusCharacteristic = nullptr;
@@ -1279,11 +1302,11 @@ bool connectToCandidate(BLEAdvertisedDevice *target)
             const auto value = drivingStatusCharacteristic->readValue();
             acceptDriving(reinterpret_cast<const uint8_t *>(value.c_str()), value.length());
         }
+        else drivingStatusCharacteristic = nullptr;
 #ifndef MOT_DISPLAY_PRIVATE_WIFI_OTA
         if (drivingStatusCharacteristic && drivingStatusCharacteristic->canNotify())
             drivingStatusCharacteristic->registerForNotify(drivingNotificationCallback);
 #endif
-        else drivingStatusCharacteristic = nullptr;
     }
     if (capabilities.featureFlags & MotDisplayBle::kPresentationConfigV1Feature) {
         presentationConfigCharacteristic = service->getCharacteristic(
@@ -1352,6 +1375,20 @@ bool connectToCandidate(BLEAdvertisedDevice *target)
     } else {
         vehicleBoardTemperatureCharacteristic = nullptr;
     }
+    char versionBuffer[MotDisplayBle::kAdapterFirmwareVersionBytes]{};
+    auto *adapterVersion = service->getCharacteristic(
+        BLEUUID(MotDisplayBle::kAdapterFirmwareVersionUuid));
+    if (adapterVersion && adapterVersion->canRead()) {
+        const auto value = adapterVersion->readValue();
+        const size_t length = value.length();
+        if (length < sizeof(versionBuffer) && strlen(value.c_str()) == length &&
+            strspn(value.c_str(), "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._") == length) {
+            memcpy(versionBuffer, value.c_str(), length);
+        }
+    }
+    portENTER_CRITICAL(&packetMux);
+    memcpy(adapterFirmwareVersion, versionBuffer, sizeof(adapterFirmwareVersion));
+    portEXIT_CRITICAL(&packetMux);
     if (capabilities.featureFlags & MotDisplayBle::kSoftwareVersionsV1Feature) {
         softwareVersionsCharacteristic = service->getCharacteristic(
             BLEUUID(MotDisplayBle::kSoftwareVersionsUuid));
@@ -1484,6 +1521,10 @@ bool connectToCandidate(BLEAdvertisedDevice *target)
         Serial.println("BLE: display OTA manifest polling active");
 #endif
     }
+#ifdef MOT_DISPLAY_PRIVATE_WIFI_OTA
+    if (connected && drivingStatusCharacteristic && drivingStatusCharacteristic->canNotify())
+        drivingStatusCharacteristic->registerForNotify(drivingNotificationCallback);
+#endif
     return true;
 }
 
@@ -1512,6 +1553,16 @@ void pollWorker(void *)
         }
         const uint32_t now = millis();
         pollIoActive = true;
+        portENTER_CRITICAL(&packetMux);
+        const uint32_t drivingNotificationMs = lastDrivingNotificationMs;
+        portEXIT_CRITICAL(&packetMux);
+        if (drivingStatusCharacteristic && now - lastDrivingPollMs >= kDrivingPollIntervalMs &&
+            (!drivingNotificationMs ||
+             now - drivingNotificationMs >= kDrivingNotificationFallbackMs)) {
+            lastDrivingPollMs = now;
+            const auto value = drivingStatusCharacteristic->readValue();
+            acceptDriving(reinterpret_cast<const uint8_t *>(value.c_str()), value.length());
+        }
         if (now - lastBasePollMs >= 500U && telemetryCharacteristic) {
             lastBasePollMs = now;
             const auto value = telemetryCharacteristic->readValue();
@@ -1521,11 +1572,6 @@ void pollWorker(void *)
             lastStatusPollMs = now;
             const auto value = statusCharacteristic->readValue();
             acceptStatus(reinterpret_cast<const uint8_t *>(value.c_str()), value.length());
-            if (drivingStatusCharacteristic) {
-                const auto driving = drivingStatusCharacteristic->readValue();
-                acceptDriving(reinterpret_cast<const uint8_t *>(driving.c_str()),
-                              driving.length());
-            }
         }
         if (connected && now - lastManifestPollMs >= 5000U) {
             lastManifestPollMs = now;
@@ -1550,11 +1596,11 @@ void pollWorker(void *)
             const auto value = extendedTelemetryCharacteristic->readValue();
             acceptExtended(reinterpret_cast<const uint8_t *>(value.c_str()), value.length());
         }
-        if (connected && now - lastOptionalPollMs >= 450U) {
+        if (connected && now - lastOptionalPollMs >= kOptionalPollIntervalMs) {
             lastOptionalPollMs = now;
             BLERemoteCharacteristic *characteristic = nullptr;
             void (*accept)(const uint8_t *, size_t) = nullptr;
-            switch (optionalPollIndex++ % 8U) {
+            switch (optionalPollIndex++ % kOptionalPollSlots) {
                 case 0: characteristic = presentationConfigCharacteristic;
                         accept = acceptPresentationConfig; break;
                 case 1: characteristic = chargeSummaryCharacteristic;
@@ -1563,12 +1609,29 @@ void pollWorker(void *)
                         accept = acceptJourneyAltitude; break;
                 case 3: characteristic = locationCharacteristic;
                         accept = acceptLocation; break;
-                case 4: characteristic = vehicleBoardNetworkCharacteristic;
-                        accept = acceptVehicleBoardNetwork; break;
-                case 5: characteristic = vehicleBoardTemperatureCharacteristic;
-                        accept = acceptVehicleBoardTemperature; break;
-                case 6: characteristic = softwareVersionsCharacteristic;
-                        accept = acceptSoftwareVersions; break;
+                case 4:
+                    if (now - lastBoardNetworkPollMs >= kSensorPollIntervalMs) {
+                        lastBoardNetworkPollMs = now;
+                        characteristic = vehicleBoardNetworkCharacteristic;
+                        accept = acceptVehicleBoardNetwork;
+                    }
+                    break;
+                case 5:
+                    if (now - lastBoardTemperaturePollMs >= kSensorPollIntervalMs) {
+                        lastBoardTemperaturePollMs = now;
+                        characteristic = vehicleBoardTemperatureCharacteristic;
+                        accept = acceptVehicleBoardTemperature;
+                    }
+                    break;
+                case 6:
+                    portENTER_CRITICAL(&packetMux);
+                    if (!latestSoftwareVersionsMs ||
+                        (latestSoftwareVersions.flags & kAllVehicleVersionFlags) != kAllVehicleVersionFlags) {
+                        characteristic = softwareVersionsCharacteristic;
+                        accept = acceptSoftwareVersions;
+                    }
+                    portEXIT_CRITICAL(&packetMux);
+                    break;
                 default: characteristic = rangeEstimateCharacteristic;
                          accept = acceptRangeEstimate; break;
             }
@@ -1748,9 +1811,9 @@ void motBleClientLoop()
             const auto value = extendedTelemetryCharacteristic->readValue();
             acceptExtended(reinterpret_cast<const uint8_t *>(value.c_str()), value.length());
         }
-        if (now - lastOptionalPollMs >= 450U) {
+        if (now - lastOptionalPollMs >= kOptionalPollIntervalMs) {
             lastOptionalPollMs = now;
-            switch (optionalPollIndex++ % 8U) {
+            switch (optionalPollIndex++ % kOptionalPollSlots) {
                 case 0:
                     if (presentationConfigCharacteristic) {
                         const auto value = presentationConfigCharacteristic->readValue();
@@ -1873,7 +1936,7 @@ bool motBleClientLatestChargeSummary(MotDisplayBle::ChargeSummaryV1 &packet,
     portEXIT_CRITICAL(&packetMux);
     if (!receivedMs) return false;
     receivedAgeMs = millis() - receivedMs;
-    return receivedAgeMs <= 3500U && MotDisplayBle::valid(packet);
+    return receivedAgeMs <= kOptionalRecordFreshMs && MotDisplayBle::valid(packet);
 }
 
 bool motBleClientLatestJourneyAltitude(MotDisplayBle::JourneyAltitudeV1 &packet,
@@ -1886,7 +1949,7 @@ bool motBleClientLatestJourneyAltitude(MotDisplayBle::JourneyAltitudeV1 &packet,
     portEXIT_CRITICAL(&packetMux);
     if (!receivedMs) return false;
     receivedAgeMs = millis() - receivedMs;
-    return receivedAgeMs <= 3500U && MotDisplayBle::valid(packet);
+    return receivedAgeMs <= kOptionalRecordFreshMs && MotDisplayBle::valid(packet);
 }
 
 bool motBleClientLatestLocation(MotDisplayBle::LocationV1 &packet,
@@ -1899,7 +1962,7 @@ bool motBleClientLatestLocation(MotDisplayBle::LocationV1 &packet,
     portEXIT_CRITICAL(&packetMux);
     if (!receivedMs) return false;
     receivedAgeMs = millis() - receivedMs;
-    return receivedAgeMs <= 3500U && MotDisplayBle::valid(packet);
+    return receivedAgeMs <= kOptionalRecordFreshMs && MotDisplayBle::valid(packet);
 }
 
 bool motBleClientLatestPresentationConfig(MotDisplayBle::PresentationConfigV1 &packet,
@@ -1925,7 +1988,12 @@ bool motBleClientLatestVehicleBoardNetwork(MotDisplayBle::VehicleBoardNetworkV1 
     portEXIT_CRITICAL(&packetMux);
     if (!receivedMs) return false;
     receivedAgeMs = millis() - receivedMs;
-    return receivedAgeMs <= 3500U && MotDisplayBle::valid(packet) &&
+#ifdef MOT_DISPLAY_PRIVATE_WIFI_OTA
+    constexpr uint32_t freshMs = kSensorRecordFreshMs;
+#else
+    constexpr uint32_t freshMs = kOptionalRecordFreshMs;
+#endif
+    return receivedAgeMs <= freshMs && MotDisplayBle::valid(packet) &&
         packet.historyCount <= MotDisplayBle::kBoardVoltageHistorySamples;
 }
 
@@ -1939,7 +2007,12 @@ bool motBleClientLatestVehicleBoardTemperature(
     portEXIT_CRITICAL(&packetMux);
     if (!receivedMs) return false;
     receivedAgeMs = millis() - receivedMs;
-    return receivedAgeMs <= 5000U && MotDisplayBle::valid(packet);
+#ifdef MOT_DISPLAY_PRIVATE_WIFI_OTA
+    constexpr uint32_t freshMs = kSensorRecordFreshMs;
+#else
+    constexpr uint32_t freshMs = kOptionalRecordFreshMs;
+#endif
+    return receivedAgeMs <= freshMs && MotDisplayBle::valid(packet);
 }
 
 bool motBleClientLatestSoftwareVersions(MotDisplayBle::SoftwareVersionsV1 &packet,
@@ -1948,11 +2021,22 @@ bool motBleClientLatestSoftwareVersions(MotDisplayBle::SoftwareVersionsV1 &packe
     uint32_t receivedMs = 0;
     portENTER_CRITICAL(&packetMux);
     packet = latestSoftwareVersions;
-    receivedMs = latestSoftwareVersionsMs;
+    if (connected) receivedMs = latestSoftwareVersionsMs;
     portEXIT_CRITICAL(&packetMux);
     if (!receivedMs) return false;
     receivedAgeMs = millis() - receivedMs;
-    return receivedAgeMs <= 3500U && MotDisplayBle::valid(packet);
+    // ECU firmware identifiers are static during a connection. A slow polling
+    // round must not hide them. The next valid packet replaces this snapshot.
+    return MotDisplayBle::valid(packet);
+}
+
+String motBleClientAdapterFirmwareVersion()
+{
+    char version[MotDisplayBle::kAdapterFirmwareVersionBytes]{};
+    portENTER_CRITICAL(&packetMux);
+    if (connected) memcpy(version, adapterFirmwareVersion, sizeof(version));
+    portEXIT_CRITICAL(&packetMux);
+    return String(version);
 }
 
 bool motBleClientLatestRangeEstimate(MotDisplayBle::RangeEstimateV1 &packet,
@@ -1965,7 +2049,7 @@ bool motBleClientLatestRangeEstimate(MotDisplayBle::RangeEstimateV1 &packet,
     portEXIT_CRITICAL(&packetMux);
     if (!receivedMs) return false;
     receivedAgeMs = millis() - receivedMs;
-    return receivedAgeMs <= 3500U && MotDisplayBle::valid(packet) &&
+    return receivedAgeMs <= kOptionalRecordFreshMs && MotDisplayBle::valid(packet) &&
         packet.targetSocPercent <= 50 && packet.confidencePercent <= 100;
 }
 

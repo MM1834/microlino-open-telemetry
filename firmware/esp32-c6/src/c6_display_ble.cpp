@@ -26,6 +26,7 @@
 #include "c6_range_profile.h"
 #include "c6_tpms.h"
 #include "system/device_id.h"
+#include "system/version.h"
 #include "telemetry/telemetry.h"
 #ifdef MOT_DISPLAY_BLE_OTA_BUNDLE
 #include "generated/mot_display_ota_bundle.h"
@@ -69,6 +70,7 @@ uint32_t notifications = 0;
 uint32_t statusNotifications = 0;
 uint32_t lastStatusPublishMs = 0;
 volatile uint32_t notificationResumeMs = 0;
+volatile uint32_t drivingNotificationResumeMs = 0;
 uint16_t statusSequence = 0;
 uint16_t extendedSequence = 0;
 uint16_t drivingSequence = 0;
@@ -128,6 +130,16 @@ class SubscriptionCallbacks final : public BLECharacteristicCallbacks {
             // subscription; the last one is the OTA manifest.
             notificationResumeMs = millis() + kSubscriptionSettleMs;
         }
+    }
+#endif
+};
+
+class DrivingSubscriptionCallbacks final : public BLECharacteristicCallbacks {
+#if defined(CONFIG_NIMBLE_ENABLED)
+    void onSubscribe(BLECharacteristic *, ble_gap_conn_desc *, uint16_t subValue) override
+    {
+        drivingNotificationResumeMs = (subValue & 1U)
+            ? millis() + kSubscriptionSettleMs : 0;
     }
 #endif
 };
@@ -565,6 +577,7 @@ class ServerCallbacks final : public BLEServerCallbacks {
     {
         clientConnected = true;
         notificationResumeMs = 0;
+        drivingNotificationResumeMs = 0;
         Serial.println("Display BLE: client connected");
     }
 
@@ -572,6 +585,7 @@ class ServerCallbacks final : public BLEServerCallbacks {
     {
         clientConnected = false;
         notificationResumeMs = 0;
+        drivingNotificationResumeMs = 0;
         BLEDevice::startAdvertising();
         Serial.println("Display BLE: client disconnected; advertising resumed");
     }
@@ -896,6 +910,7 @@ void c6DisplayBleSetup()
     // retain a connection flag belonging to the deleted server instance.
     clientConnected = false;
     notificationResumeMs = 0;
+    drivingNotificationResumeMs = 0;
     String name = "MOT-" + motDeviceId();
     if (name.length() > 24) name = name.substring(0, 24);
     BLEDevice::init(name.c_str());
@@ -946,6 +961,12 @@ void c6DisplayBleSetup()
     softwareVersionsCharacteristic = service->createCharacteristic(
         MotDisplayBle::kSoftwareVersionsUuid,
         BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
+    auto *adapterVersionCharacteristic = service->createCharacteristic(
+        MotDisplayBle::kAdapterFirmwareVersionUuid, BLECharacteristic::PROPERTY_READ);
+    adapterVersionCharacteristic->setAccessPermissions(ESP_GATT_PERM_READ_ENCRYPTED);
+    static_assert(sizeof(MOT_VERSION) <= MotDisplayBle::kAdapterFirmwareVersionBytes,
+                  "Adapter firmware identifier exceeds the display BLE limit");
+    adapterVersionCharacteristic->setValue(MOT_VERSION);
     rangeEstimateCharacteristic = service->createCharacteristic(
         MotDisplayBle::kRangeEstimateUuid,
         BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
@@ -972,6 +993,7 @@ void c6DisplayBleSetup()
 #endif
 #endif
     telemetryCharacteristic->setCallbacks(new SubscriptionCallbacks());
+    drivingStatusCharacteristic->setCallbacks(new DrivingSubscriptionCallbacks());
     statusCharacteristic->setCallbacks(new SubscriptionCallbacks());
 #ifdef MOT_DISPLAY_BLE_OTA_SERVER
     otaManifestCharacteristic->setCallbacks(new SubscriptionCallbacks());
@@ -1142,6 +1164,10 @@ void c6DisplayBleLoop()
         telemetryCharacteristic->notify();
         ++notifications;
         extendedTelemetryCharacteristic->notify();
+    }
+    const uint32_t drivingResumeMs = drivingNotificationResumeMs;
+    if (clientConnected && ((drivingResumeMs && static_cast<int32_t>(nowMs - drivingResumeMs) >= 0) ||
+                            (!drivingResumeMs && notificationsSettled(nowMs)))) {
         drivingStatusCharacteristic->notify();
     }
     if (nowMs - lastStatusPublishMs >= 1000U) {
@@ -1168,6 +1194,10 @@ void c6DisplayBleLoop()
         MotDisplayBle::RangeEstimateV1 rangeEstimate = makeRangeEstimate();
         rangeEstimateCharacteristic->setValue(
             reinterpret_cast<uint8_t *>(&rangeEstimate), sizeof(rangeEstimate));
+        // Polling displays read this value without subscribing to notifications.
+        MotDisplayBle::SoftwareVersionsV1 softwareVersions = makeSoftwareVersions();
+        softwareVersionsCharacteristic->setValue(
+            reinterpret_cast<uint8_t *>(&softwareVersions), sizeof(softwareVersions));
         if (clientConnected && notificationsSettled(nowMs)) {
             statusCharacteristic->notify();
             chargeSummaryCharacteristic->notify();
@@ -1176,9 +1206,6 @@ void c6DisplayBleLoop()
             vehicleBoardNetworkCharacteristic->notify();
             vehicleBoardTemperatureCharacteristic->notify();
             rangeEstimateCharacteristic->notify();
-            MotDisplayBle::SoftwareVersionsV1 softwareVersions = makeSoftwareVersions();
-            softwareVersionsCharacteristic->setValue(
-                reinterpret_cast<uint8_t *>(&softwareVersions), sizeof(softwareVersions));
             softwareVersionsCharacteristic->notify();
 #ifdef MOT_DISPLAY_BLE_OTA_SERVER
             MotDisplayBle::DisplayOtaManifestV1 otaManifest = makeOtaManifest();

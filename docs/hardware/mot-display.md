@@ -124,6 +124,14 @@ on `MOT STATUS` starts an offered update; the existing three-second action keeps
 its re-pairing meaning. The adapter build currently carries only the exact
 1.85-inch target image to keep flash growth bounded.
 
+The S3 Long status versions subpage shows the display and adapter firmware
+alongside VCU, IPC and BDU. The 1.85C shows the adapter firmware with VCU, IPC
+and BDU on its existing Software Versions page. The adapter firmware is read
+once per BLE connection via an optional encrypted characteristic. Older adapter
+firmware and disconnected displays show `--` for that field. Vehicle version
+fields show `--` when their BLE record is unavailable or the corresponding
+validity bit is clear.
+
 The display also reports its actually running target and firmware version back
 to the bonded adapter over an encrypted additive characteristic. The adapter
 forwards a changed value, or a daily refresh, to AWS. The authenticated portal

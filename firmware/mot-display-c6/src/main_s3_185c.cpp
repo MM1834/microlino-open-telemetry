@@ -186,7 +186,7 @@ void savePresentationPreferences() {
 
 void applyDrivingModeLayout() {
   lv_obj_t *emergencyOnly[] = {
-      leftLabel, rightLabel, gearLabel, parkingLabel, lightLabel, modeLabel,
+      socLabel, leftLabel, rightLabel, gearLabel, parkingLabel, lightLabel, modeLabel,
       warningLabel,
   };
   lv_obj_t *standardOnly[] = {
@@ -197,12 +197,21 @@ void applyDrivingModeLayout() {
     if (emergencyDriveMode) lv_obj_remove_flag(object, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(object, LV_OBJ_FLAG_HIDDEN);
   }
+  lv_obj_set_style_text_font(speedLabel, emergencyDriveMode
+      ? &lv_font_montserrat_48 : &lv_font_montserrat_28, 0);
+  lv_obj_set_style_text_font(powerLabel, emergencyDriveMode
+      ? &lv_font_montserrat_28 : &lv_font_montserrat_48, 0);
+  lv_obj_align(speedLabel, LV_ALIGN_CENTER, 0, emergencyDriveMode ? -45 : 31);
+  lv_obj_align(powerLabel, LV_ALIGN_CENTER, 0, emergencyDriveMode ? 31 : -45);
+  lv_obj_set_size(speedWarningRing, emergencyDriveMode ? 166 : 154,
+                  emergencyDriveMode ? 140 : 36);
+  lv_obj_align(speedWarningRing, LV_ALIGN_CENTER, 0, emergencyDriveMode ? -45 : 31);
   for (lv_obj_t *object : standardOnly) {
     if (!object) continue;
     if (emergencyDriveMode) lv_obj_add_flag(object, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_remove_flag(object, LV_OBJ_FLAG_HIDDEN);
   }
-  lv_obj_align(rangeLabel, LV_ALIGN_CENTER, 0, emergencyDriveMode ? 65 : 52);
+  lv_obj_align(rangeLabel, LV_ALIGN_CENTER, 0, emergencyDriveMode ? 65 : 62);
   lv_obj_align(stateLabel, LV_ALIGN_BOTTOM_MID, 0, emergencyDriveMode ? -18 : -16);
   lv_obj_align(modeLabel, LV_ALIGN_BOTTOM_MID, 0, -72);
   lv_obj_align(warningLabel, LV_ALIGN_BOTTOM_MID, 0, -43);
@@ -712,6 +721,7 @@ void createSoftwareVersionsPage() {
   lv_obj_set_style_text_align(softwareVersionsTitle, LV_TEXT_ALIGN_CENTER, 0);
   lv_obj_align(softwareVersionsTitle, LV_ALIGN_TOP_MID, 0, 24);
   lv_obj_align(softwareVersionsBody, LV_ALIGN_CENTER, 0, 20);
+  lv_obj_set_style_text_font(softwareVersionsBody, &lv_font_montserrat_18, 0);
 }
 
 void createChargingPage() {
@@ -1019,7 +1029,10 @@ void updateSoftwareVersionsPage() {
       ? version(packet.ipcMajor, packet.ipcMinor, packet.ipcPatch) : "--";
   const String bdu = fresh && (packet.flags & MotDisplayBle::kBduSoftwareVersionValid)
       ? version(packet.bduMajor, packet.bduMinor, packet.bduPatch) : "--";
-  const String body = "VCU   " + vcu + "\n\nIPC   " + ipc + "\n\nBDU   " + bdu +
+  const String adapterVersion = motBleClientAdapterFirmwareVersion();
+  const String body = String("ADAPTER\n") +
+      (adapterVersion.length() ? adapterVersion : String("--")) +
+      "\n\nVCU   " + vcu + "\nIPC   " + ipc + "\nBDU   " + bdu +
       "\n\n" + textFor("Passiv empfangen", "Received passively",
                         "Recu passivement", "Ricevuto passivamente");
   lv_label_set_text(softwareVersionsBody, body.c_str());
@@ -1412,12 +1425,12 @@ void updatePowerPage() {
   const bool speedValid = drivingFresh && (driving.flags & MotDisplayBle::kDrivingSpeedValid);
   if (speedValid) {
     const float speedKmh = driving.speedDeciKmh / 10.0F;
-    lv_label_set_text_fmt(speedLabel, "%u\n%s",
+    lv_label_set_text_fmt(speedLabel, emergencyDriveMode ? "%u\n%s" : "%u %s",
                           static_cast<unsigned>(lroundf(presentationUnits == MotDisplayBle::kUnitsUk
                               ? speedKmh * kKmToMiles : speedKmh)),
                           presentationUnits == MotDisplayBle::kUnitsUk ? "mph" : "km/h");
   } else {
-    lv_label_set_text_fmt(speedLabel, "--\n%s",
+    lv_label_set_text_fmt(speedLabel, emergencyDriveMode ? "--\n%s" : "-- %s",
                           presentationUnits == MotDisplayBle::kUnitsUk ? "mph" : "km/h");
   }
   updateSpeedWarning(speedValid, driving);

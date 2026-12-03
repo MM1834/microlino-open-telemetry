@@ -10,6 +10,28 @@
 
 **Last reviewed:** 2026-11-09
 
+On 2026-12-03 the maintainer accepted the 1.85C `MOT-DISPLAY-1.85-0.5.6`
+production build with the revised normal driving layout. The large figure is
+instantaneous power in kW, speed moves to the smaller line, and SOC is hidden
+on that page. The emergency layout retains the large speed and SOC. The
+maintainer confirmed the layout on hardware and reported successful automatic
+BLE reconnection on repeated display power cycles with B.025 left powered on.
+The earlier intermittent reconnect issue was not reproduced in that setup.
+
+The PROD-approved application is **2,225,712 bytes** with SHA-256
+`a783d4f8e6f79a5aea590d4907940722e826c60258e1be1f3d1eed7fbc741a74`.
+This digest identifies the accepted build among local images carrying the same
+version string. The 2,291,248-byte factory image embeds the identical
+application at `0x10000` with the built bootloader and partition table and has
+SHA-256 `26a260be938976145c1ec90db830fc7dad7f63ecb327d02c354fdbce04d44ac9`.
+The application-only USB write was hash-verified. N16, S3 Long and 1.85C
+build validation and the focused BLE/OTA contracts passed across this work.
+Production delivery remains pending: activation requires the exact WebFlash
+factory entry, the matching predecessor-bound and signed MOT OTA path, and
+read-back of their permissions and catalog metadata. Existing delivery
+artifacts remain the rollback references. This acceptance does not change
+either live catalog.
+
 On 2026-11-11 the B.036 dual-CAN simulator exposed a production contract drift
 while physically exercising REV74 on B.025. Both CAN inputs decoded V1 and
 Display-CAN without errors and REV74 retained a complete
