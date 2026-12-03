@@ -44,6 +44,16 @@ const TARGETS = {
     requiresLayoutMarker: true,
     usbIds: [[0x303a, 0x1001]]
   },
+  'lilygo-t-display-s3-long': {
+    chipFamily: ESP32_S3_FAMILY,
+    flashSizeBytes: 16 * 1024 * 1024,
+    flashSizeLabel: '16MB',
+    offset: 0,
+    installMode: 'factory-install',
+    boardModel: 'LILYGO T-Display-S3 Long (3.4-inch, 16 MB)',
+    requiresModelConfirmation: true,
+    usbIds: [[0x303a, 0x1001]]
+  },
   'waveshare-esp32-s3-touch-lcd-185c-v2': {
     chipFamily: ESP32_S3_FAMILY,
     flashSizeBytes: 16 * 1024 * 1024,
@@ -282,10 +292,13 @@ export function createWebFlasher({ onStatus, onProgress, onLog } = {}) {
       }
     },
 
-    async flash({ authorizeDownload, reportResult }) {
+    async flash({ authorizeDownload, reportResult, modelConfirmed = false }) {
       if (busy) return;
       if (!selectedPort || !deviceInfo || !approvedRelease) {
         throw new Error('Bitte zuerst das USB-Gerät auswählen.');
+      }
+      if (targetProfile(approvedRelease).requiresModelConfirmation && modelConfirmed !== true) {
+        throw new Error('Bitte die Gerätekennzeichnung des LILYGO T-Display-S3 Long bestätigen.');
       }
       busy = true;
       let operationId = '';

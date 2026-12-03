@@ -16,6 +16,220 @@
     if (message) $('ota-denied-message').textContent = message;
   }
 
+  const translate = text => window.MOT_I18N?.translate(text) || text;
+  const activeLocale = () => window.MOT_I18N?.locale || 'de-CH';
+
+  function renderFirmwareAccess(message = '') {
+    const panel = $('firmware-flasher');
+    const access = state.firmwareAccess;
+    const authorized = access?.authorized === true && access.release;
+    if (!panel) return;
+    panel.hidden = !authorized;
+    if (!authorized) return;
+
+    const release = access.release;
+    const targetSelect = $('firmware-target-select');
+    targetSelect.disabled = state.firmwareBusy;
+    $('firmware-target-choice').querySelector('span').textContent = translate('Firmware auswählen');
+    const displayLong = release.target === 'lilygo-t-display-s3-long';
+    const displayInstall = release.installMode === 'factory-install'
+      && ['lilygo-t-display-s3-long', 'waveshare-esp32-c6-lcd-128-b', 'waveshare-esp32-s3-touch-lcd-185c-v2']
+        .includes(release.target);
+    const displayUpdate = release.installMode === 'application-update'
+      && release.target === 'waveshare-esp32-c6-lcd-128-b-update';
+    const displayTouch185 = release.installMode === 'factory-install'
+      && release.target === 'waveshare-esp32-s3-touch-lcd-185c-v2';
+    $('firmware-title').textContent = translate(displayInstall ? 'MOT Display einrichten'
+      : displayUpdate ? 'MOT Display aktualisieren' : 'Adapter-Firmware');
+    $('firmware-subtitle').textContent = translate(displayLong
+      ? 'Freigegebene Erstinstallation · MOT Display Long'
+      : displayInstall
+      ? 'Freigegebene Erstinstallation · Waveshare-Demo wird ersetzt'
+      : displayUpdate ? 'Freigegebenes Display-Update · Kopplung bleibt erhalten'
+      : 'Freigegebenes Update · Konfiguration bleibt erhalten');
+    $('firmware-step-connect').textContent = translate(displayInstall
+      ? 'MOT Display ausschließlich über ein USB-C-Datenkabel mit dem Computer verbinden.'
+      : displayUpdate ? 'MOT Display über ein USB-C-Datenkabel mit dem Computer verbinden.'
+      : 'Adapter vom Fahrzeug trennen und nur über ein USB-C-Datenkabel mit dem Computer verbinden.');
+    $('firmware-step-select').textContent = translate(displayLong
+      ? 'Nur das LILYGO T-Display-S3 Long anschliessen und als USB-Gerät auswählen.'
+      : displayInstall
+      ? 'USB-Gerät auswählen. Bis zur abschließenden Bestätigung bleibt die Waveshare-Demo unverändert.'
+      : displayUpdate ? 'USB-Gerät auswählen. Das Display bleibt bis zur Bestätigung unverändert.'
+      : 'USB-Gerät auswählen. Der Adapter bleibt dabei normal im Netzwerk.');
+    $('firmware-step-install').textContent = translate(displayInstall
+      ? 'Modell bestätigen und MOT Display installieren. Erst dann werden Bootloader, Partitionstabelle und Anwendung geschrieben.'
+      : displayUpdate ? 'Update bestätigen. Vor dem Schreiben werden MOT-Layoutkennung und Partitionstabelle geprüft.'
+      : 'Danach bestätigen und Firmware aktualisieren. Erst dann wird der Adapter für Prüfung und Schreiben vorübergehend offline genommen.');
+    $('firmware-write-scope').textContent = translate(displayInstall
+      ? 'Vollständige Erstinstallation ab 0x0 · Hersteller-Demo wird ersetzt'
+      : displayUpdate ? 'Nur Display-Anwendung ab 0x10000 · Kopplung bleibt erhalten'
+      : 'Applikation ab 0x10000 · kein Factory Reset');
+    $('firmware-confirm-text').textContent = translate(displayLong
+      ? 'Ich habe die Gerätekennzeichnung geprüft. Angeschlossen ist ein LILYGO T-Display-S3 Long (3,4 Zoll, 16 MB). Die Hersteller-Firmware darf durch MOT Display ersetzt werden.'
+      : displayTouch185
+      ? 'Ich bestätige das Modell Waveshare ESP32-S3-Touch-LCD-1.85C V2 (360x360, 16 MB). Die Hersteller-Firmware darf vollständig durch MOT Display ersetzt werden.'
+      : displayInstall
+      ? 'Ich bestätige das Modell Waveshare ESP32-C6-LCD-1.28-B (SKU 35451). Die Hersteller-Demo darf vollständig durch MOT Display ersetzt werden.'
+      : displayUpdate ? 'Ich bestätige das Modell Waveshare ESP32-C6-LCD-1.28-B (SKU 35451) und lasse das vorhandene MOT-Layout vor dem Update prüfen.'
+      : 'Der Adapter ist vom Fahrzeug getrennt und bleibt während des Updates per USB verbunden.');
+    $('firmware-flash').textContent = translate(displayInstall
+      ? 'MOT Display installieren'
+      : displayUpdate ? 'MOT Display aktualisieren'
+      : 'Firmware aktualisieren – Konfiguration behalten');
+    $('firmware-release-version').textContent = release.version || '--';
+    const flashMb = Number(release.flashSizeBytes) / (1024 * 1024);
+    $('firmware-release-target').textContent = `${release.target} · ${release.chipFamily} · ${flashMb} MB`;
+    $('firmware-release-sha').textContent = release.sha256 || '--';
+    $('firmware-access-expiry').textContent = new Date(access.expiresAt * 1000).toLocaleString(activeLocale());
+    const supported = Boolean(window.isSecureContext && navigator.serial && window.crypto?.subtle);
+    $('firmware-browser-warning').hidden = supported;
+    $('firmware-connect').disabled = state.firmwareBusy || !supported || !state.firmwareFlasher;
+    $('firmware-confirm').disabled = state.firmwareBusy || !state.firmwareFlasher?.getDeviceInfo();
+    $('firmware-flash').disabled = state.firmwareBusy
+      || !$('firmware-confirm').checked || !state.firmwareFlasher?.getDeviceInfo();
+    if (message) $('firmware-status').textContent = message;
+  }
+
+  function setFirmwareStatus(message, level = 'info') {
+    const status = $('firmware-status');
+    if (!status) return;
+    status.textContent = translate(message);
+    status.dataset.level = level;
+  }
+
+  async function loadFirmwareAccess() {
+    const accessStatus = $('webflash-access-status');
+    accessStatus.hidden = false;
+    accessStatus.textContent = 'WebFlash · Freigaben werden geprüft…';
+    try {
+      const targets = [
+        'lilygo-t-display-s3-long', 'waveshare-esp32-s3-touch-lcd-185c-v2',
+        'waveshare-esp32-c6-lcd-128-b-update', 'waveshare-esp32-c6-lcd-128-b',
+        'nanoesp32c6-n16', 'xiao-esp32c6'
+      ];
+      const results = await Promise.allSettled(targets.map(target => state.dataProvider.getFirmwareAccess(target)));
+      const offers = results.filter(result => result.status === 'fulfilled').map(result => result.value);
+      const incomplete = results.some(result => result.status === 'rejected');
+      state.firmwareOffers = offers.filter(offer => offer?.authorized && offer.release);
+      state.firmwareAccess = state.firmwareOffers[0] ?? null;
+      $('firmware-target-select').replaceChildren(...state.firmwareOffers.map(({ release }) =>
+        new Option(`${release.boardModel || release.target} · ${release.version}`, release.target)
+      ));
+      $('firmware-target-choice').hidden = state.firmwareOffers.length < 2;
+      if (!state.firmwareAccess?.authorized) {
+        accessStatus.textContent = incomplete
+          ? 'WebFlash · Freigaben konnten nicht vollständig geprüft werden. Bitte lade die Seite erneut.'
+          : 'WebFlash · Für dieses Konto liegt keine gültige USB-Freigabe vor.';
+        renderFirmwareAccess();
+        return;
+      }
+      renderFirmwareAccess();
+      accessStatus.hidden = !incomplete;
+      if (incomplete) accessStatus.textContent = 'WebFlash · Einzelne Freigaben konnten nicht geprüft werden.';
+      if ($('firmware-browser-warning').hidden === false) return;
+      const module = await import('./firmware/web-flasher.js?v=20261202-display-long');
+      state.firmwareFlasher = module.createWebFlasher({
+        onStatus: setFirmwareStatus,
+        onProgress: percent => {
+          const progress = $('firmware-progress');
+          progress.hidden = false;
+          progress.value = percent;
+        },
+        onLog: line => {
+          const output = $('firmware-log');
+          output.textContent += `${line}\n`;
+          output.scrollTop = output.scrollHeight;
+        }
+      });
+      renderFirmwareAccess();
+      accessStatus.hidden = !incomplete;
+      if (incomplete) accessStatus.textContent = 'WebFlash · Einzelne Freigaben konnten nicht geprüft werden.';
+    } catch (error) {
+      console.error('Firmware access failed:', error);
+      renderFirmwareAccess();
+      accessStatus.hidden = false;
+      accessStatus.textContent = 'WebFlash konnte nicht geladen werden. Bitte lade die Seite erneut.';
+    }
+  }
+
+
+  async function connectFirmwareAdapter() {
+    if (state.firmwareBusy || !state.firmwareFlasher) return;
+    state.firmwareBusy = true;
+    $('firmware-confirm').checked = false;
+    $('firmware-log').textContent = '';
+    $('firmware-progress').hidden = true;
+    renderFirmwareAccess();
+    try {
+      const device = await state.firmwareFlasher.connect(state.firmwareAccess.release);
+      $('firmware-device').textContent = `${translate('USB ausgewählt')} · ${device.target}`;
+    } catch (error) {
+      console.error('Firmware USB selection failed:', error);
+      $('firmware-device').textContent = translate('USB-Auswahl fehlgeschlagen');
+    } finally {
+      state.firmwareBusy = false;
+      renderFirmwareAccess();
+    }
+  }
+
+  async function flashFirmware() {
+    if (state.firmwareBusy || !state.firmwareFlasher || !$('firmware-confirm').checked) return;
+    state.firmwareBusy = true;
+    renderFirmwareAccess();
+    try {
+      await state.firmwareFlasher.flash({
+        modelConfirmed: $('firmware-confirm').checked,
+        authorizeDownload: () => state.dataProvider.authorizeFirmwareDownload(
+          state.firmwareAccess.release.target
+        ),
+        reportResult: (operationId, result, target) => state.dataProvider.reportFirmwareResult(operationId, result, target)
+      });
+      const displayInstall = state.firmwareAccess?.release?.installMode === 'factory-install';
+      const displayUpdate = state.firmwareAccess?.release?.target === 'waveshare-esp32-c6-lcd-128-b-update';
+      $('firmware-device').textContent = translate(displayInstall
+        ? 'Installation abgeschlossen · Display neu gestartet'
+        : displayUpdate ? 'Update abgeschlossen · Display neu gestartet'
+        : 'Update abgeschlossen · Adapter neu gestartet');
+      $('firmware-confirm').checked = false;
+    } catch (error) {
+      console.error('Firmware update failed:', error);
+    } finally {
+      state.firmwareBusy = false;
+      renderFirmwareAccess();
+    }
+  }
+
+  function updateFirmwareConfirmation() {
+    renderFirmwareAccess();
+  }
+
+  async function selectFirmwareTarget() {
+    if (state.firmwareBusy || !state.firmwareFlasher) return;
+    const target = $('firmware-target-select').value;
+    const offer = state.firmwareOffers.find(({ release }) => release.target === target);
+    if (!offer) return;
+    state.firmwareBusy = true;
+    $('firmware-confirm').checked = false;
+    renderFirmwareAccess();
+    try {
+      await state.firmwareFlasher.disconnect();
+      state.firmwareAccess = offer;
+      $('firmware-device').textContent = '–';
+      $('firmware-status').textContent = '';
+      $('firmware-log').textContent = '';
+      $('firmware-progress').hidden = true;
+    } finally {
+      state.firmwareBusy = false;
+      renderFirmwareAccess();
+    }
+  }
+
+
+  $('firmware-connect')?.addEventListener('click', connectFirmwareAdapter);
+  $('firmware-confirm')?.addEventListener('change', updateFirmwareConfirmation);
+  $('firmware-target-select')?.addEventListener('change', selectFirmwareTarget);
+  $('firmware-flash')?.addEventListener('click', flashFirmware);
   function thingFor(vehicleId) {
     return String(otaCfg.targets?.[vehicleId] || '');
   }
@@ -153,11 +367,15 @@
   }
 
   async function bootstrap() {
-    if (!otaCfg.enabled) return showAccess('unavailable', 'Remote-OTA ist in dieser Portalumgebung nicht aktiviert.');
+    const accessStatus = $('webflash-access-status');
+    accessStatus.textContent = 'WebFlash · Melde dich an, um deine USB-Freigaben zu prüfen.';
     if (!auth?.isConfigured()) return showAccess('signed-out', 'Cognito ist nicht vollständig konfiguriert.');
     await auth.restoreSession();
     if (!auth.isAuthenticated()) return showAccess('signed-out', 'Bitte zuerst anmelden.');
     const provider = window.MOTDataProviders.create('aws-backend', { config: { ...(cfg.awsBackend || {}), vehicleId: cfg.mqtt?.vehicleId || 'pioneer', getAccessToken: auth.getAccessToken } });
+    state.dataProvider = provider;
+    void loadFirmwareAccess();
+    if (!otaCfg.enabled) return showAccess('unavailable', 'Remote-OTA ist in dieser Portalumgebung nicht aktiviert.');
     state.vehicles = (await provider.getVehicles()).filter(vehicle => thingFor(vehicle.vehicleId));
     if (!state.vehicles.length) return showAccess('unavailable', 'Für dieses Konto ist kein Remote-OTA-fähiges Fahrzeug freigegeben.');
     state.vehicles.forEach(vehicle => { const option = document.createElement('option'); option.value = vehicle.vehicleId; option.textContent = vehicle.vehicleId; $('ota-vehicle').appendChild(option); });

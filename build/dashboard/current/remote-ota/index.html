@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#07111f" />
   <title>MOT Software-Updates</title>
   <link rel="stylesheet" href="../css/dashboard.css?v=20261103-trip-reset1" />
-  <link rel="stylesheet" href="../css/remote-ota.css?v=20261105-portal1" />
+  <link rel="stylesheet" href="../css/remote-ota.css?v=20261203-webflash-order1" />
 </head>
 <body class="settings-page">
   <div class="app-shell">
@@ -20,7 +20,7 @@
     </aside>
     <main class="main settings-main">
       <header class="topbar card compact settings-topbar">
-        <div><h1>Software-Updates</h1><span class="muted">Vorbereitete Remote-Updates für Adapter und gekoppeltes Display</span></div>
+        <div><h1>Software-Updates</h1><span class="muted">WebFlash über USB und Remote-OTA</span></div>
         <div class="top-spacer"></div>
         <div class="auth-controls">
           <span id="ota-auth-status" class="auth-status" aria-live="polite">Sitzung wird geprüft…</span>
@@ -31,7 +31,7 @@
       </header>
 
       <section id="ota-denied" class="card admin-access-card" hidden>
-        <h2>Software-Updates nicht verfügbar</h2>
+        <h2>Remote-OTA nicht verfügbar</h2>
         <p id="ota-denied-message">Diese Funktion ist für dieses Portal nicht aktiviert.</p>
       </section>
 
@@ -70,14 +70,59 @@
           <p id="ota-jobs-empty" class="muted">Noch keine Update-Aufträge vorhanden.</p>
         </section>
       </div>
+      <p id="webflash-access-status" class="card compact" aria-live="polite">WebFlash · Freigaben werden geprüft…</p>
+<section id="firmware-flasher" class="card firmware-card" hidden>
+  <h2>WebFlash über USB</h2>
+  <div class="card-header">
+    <div>
+      <h2 id="firmware-title">Adapter-Firmware</h2>
+      <span id="firmware-subtitle" class="muted">Freigegebenes Update · Konfiguration bleibt erhalten</span>
+    </div>
+    <strong id="firmware-release-version">--</strong>
+  </div>
+  <div id="firmware-browser-warning" class="firmware-warning" hidden>
+    Dieser Browser unterstützt Web Serial nicht. Bitte Chrome oder Edge über HTTPS auf macOS oder Windows verwenden.
+  </div>
+  <label id="firmware-target-choice" hidden>
+    <span>Firmware auswählen</span>
+    <select id="firmware-target-select"></select>
+  </label>
+  <ol class="firmware-steps">
+    <li id="firmware-step-connect">Adapter vom Fahrzeug trennen und nur über ein USB-C-Datenkabel mit dem Computer verbinden.</li>
+    <li id="firmware-step-select"><strong>USB-Gerät auswählen</strong> wählen. Der Adapter bleibt dabei normal im Netzwerk.</li>
+    <li id="firmware-step-install">Danach bestätigen und <strong>Firmware aktualisieren</strong> starten. Erst dann wird der Adapter für Prüfung und Schreiben vorübergehend offline genommen.</li>
+  </ol>
+  <dl class="firmware-meta">
+    <div><dt>Ziel</dt><dd id="firmware-release-target">--</dd></div>
+    <div><dt>Flash-Bereich</dt><dd id="firmware-write-scope">Applikation ab 0x10000 · kein Factory Reset</dd></div>
+    <div><dt>Freigabe gültig bis</dt><dd id="firmware-access-expiry">--</dd></div>
+    <div><dt>SHA-256</dt><dd><code id="firmware-release-sha">--</code></dd></div>
+    <div><dt>Erkanntes Gerät</dt><dd id="firmware-device">Noch nicht geprüft</dd></div>
+  </dl>
+  <div class="firmware-actions">
+    <button id="firmware-connect" class="auth-button secondary" type="button">USB-Gerät auswählen</button>
+    <label class="firmware-confirmation">
+      <input id="firmware-confirm" type="checkbox" disabled />
+      <span id="firmware-confirm-text">Der Adapter ist vom Fahrzeug getrennt und bleibt während des Updates per USB verbunden.</span>
+    </label>
+    <button id="firmware-flash" class="auth-button" type="button" disabled>Firmware aktualisieren – Konfiguration behalten</button>
+  </div>
+  <progress id="firmware-progress" max="100" value="0" hidden></progress>
+  <p id="firmware-status" class="connection-detail" aria-live="polite">Bereit für die Adapterprüfung.</p>
+  <details class="firmware-log-wrap">
+    <summary>Technische Details</summary>
+    <pre id="firmware-log" class="firmware-log"></pre>
+  </details>
+</section>
     </main>
   </div>
-  <script src="../config.js?v=20261109-rev74-ml026"></script>
+  <script src="../config.js?v=20261201-rev75-ml040"></script>
   <script src="../js/auth/pkce.js"></script>
   <script src="../js/auth/token-store.js?v=20260814-persist1"></script>
   <script src="../js/auth/auth-manager.js?v=20261001-beta-path1"></script>
   <script src="../js/providers/provider-registry.js"></script>
-  <script src="../js/providers/aws-backend-provider.js?v=20260910-drv-eff1"></script>
-  <script src="../js/remote-ota.js?v=20261106-display-state1"></script>
+  <script src="../js/providers/aws-backend-provider.js?v=20261025-abrp-manual1"></script>
+  <script src="../js/i18n.js?v=20261103-trip-reset1"></script>
+  <script src="../js/remote-ota.js?v=20261203-webflash3"></script>
 </body>
 </html>

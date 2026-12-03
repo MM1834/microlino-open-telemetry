@@ -17,3 +17,7 @@
   .remote-ota-target-card > div:first-child { grid-column: auto; }
   .remote-ota-history-card .admin-grants-table-wrap { overflow-x: auto; }
 }
+/* Follow document order on mobile as well as desktop. */
+.settings-main #firmware-flasher {
+  order: 0;
+}

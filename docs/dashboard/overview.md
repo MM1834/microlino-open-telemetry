@@ -354,7 +354,9 @@ server-side authorization boundary.
 
 USB-DIAG-001 extends the same Administration surface with a third, independent
 active-grant inventory and grant/revoke form. An authorized user receives a
-read-only USB diagnosis card near the WebFlasher. It issues only existing status
+read-only USB diagnosis card in the main dashboard. WebFlash initial installation
+and USB updates are on the Software-Updates page, independently of Remote-OTA
+eligibility. The USB diagnosis card issues only existing status
 commands and renders an explicit allowlist of WiFi, AWS, profile and offline-cache
 lines. The serial content never leaves the browser; the backend audits only the
 grant lifecycle and operation outcome.

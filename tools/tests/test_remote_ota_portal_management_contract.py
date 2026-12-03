@@ -87,7 +87,7 @@ class RemoteOtaPortalManagementContractTests(unittest.TestCase):
         ):
             self.assertIn(text, html)
         self.assertIn(
-            '../config.js?v=20261109-rev74-ml026',
+            '../config.js?v=20261201-rev75-ml040',
             html,
         )
 

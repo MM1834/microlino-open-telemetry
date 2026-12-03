@@ -343,45 +343,6 @@
   <div id="soc-history-meta" class="history-meta"></div>
 </section>
 
-<section id="firmware-flasher" class="card firmware-card" hidden>
-  <div class="card-header">
-    <div>
-      <h2 id="firmware-title">Adapter-Firmware</h2>
-      <span id="firmware-subtitle" class="muted">Freigegebenes Update · Konfiguration bleibt erhalten</span>
-    </div>
-    <strong id="firmware-release-version">--</strong>
-  </div>
-  <div id="firmware-browser-warning" class="firmware-warning" hidden>
-    Dieser Browser unterstützt Web Serial nicht. Bitte Chrome oder Edge über HTTPS auf macOS oder Windows verwenden.
-  </div>
-  <ol class="firmware-steps">
-    <li id="firmware-step-connect">Adapter vom Fahrzeug trennen und nur über ein USB-C-Datenkabel mit dem Computer verbinden.</li>
-    <li id="firmware-step-select"><strong>USB-Gerät auswählen</strong> wählen. Der Adapter bleibt dabei normal im Netzwerk.</li>
-    <li id="firmware-step-install">Danach bestätigen und <strong>Firmware aktualisieren</strong> starten. Erst dann wird der Adapter für Prüfung und Schreiben vorübergehend offline genommen.</li>
-  </ol>
-  <dl class="firmware-meta">
-    <div><dt>Ziel</dt><dd id="firmware-release-target">--</dd></div>
-    <div><dt>Flash-Bereich</dt><dd id="firmware-write-scope">Applikation ab 0x10000 · kein Factory Reset</dd></div>
-    <div><dt>Freigabe gültig bis</dt><dd id="firmware-access-expiry">--</dd></div>
-    <div><dt>SHA-256</dt><dd><code id="firmware-release-sha">--</code></dd></div>
-    <div><dt>Erkanntes Gerät</dt><dd id="firmware-device">Noch nicht geprüft</dd></div>
-  </dl>
-  <div class="firmware-actions">
-    <button id="firmware-connect" class="auth-button secondary" type="button">USB-Gerät auswählen</button>
-    <label class="firmware-confirmation">
-      <input id="firmware-confirm" type="checkbox" disabled />
-      <span id="firmware-confirm-text">Der Adapter ist vom Fahrzeug getrennt und bleibt während des Updates per USB verbunden.</span>
-    </label>
-    <button id="firmware-flash" class="auth-button" type="button" disabled>Firmware aktualisieren – Konfiguration behalten</button>
-  </div>
-  <progress id="firmware-progress" max="100" value="0" hidden></progress>
-  <p id="firmware-status" class="connection-detail" aria-live="polite">Bereit für die Adapterprüfung.</p>
-  <details class="firmware-log-wrap">
-    <summary>Technische Details</summary>
-    <pre id="firmware-log" class="firmware-log"></pre>
-  </details>
-</section>
-
 <section id="usb-diagnostics" class="card firmware-card" hidden>
   <div class="card-header">
     <div>
@@ -464,7 +425,7 @@
   <script src="js/providers/provider-registry.js"></script>
   <script src="js/live/websocket-client.js"></script>
   <script src="js/providers/aws-backend-provider.js?v=20261025-abrp-manual1"></script>
-  <script src="js/app.js?v=20261106-supply-freshness1"></script>
+  <script src="js/app.js?v=20261203-webflash1"></script>
   <script src="js/history/history-db.js"></script>
   <script src="js/history/history-recorder.js?v=20260924-mot-lite-soc1"></script>
   <script src="js/history/history-chart.js?v=20261130-supply-axis1"></script>

@@ -9,7 +9,7 @@ DASHBOARD = ROOT / "build" / "dashboard" / "current"
 
 class DashboardWebFlasherContractTests(unittest.TestCase):
     def test_pilot_ui_has_no_arbitrary_file_or_erase_control(self) -> None:
-        html = (DASHBOARD / "index.html").read_text(encoding="utf-8")
+        html = (DASHBOARD / "remote-ota/index.html").read_text(encoding="utf-8")
         self.assertIn('id="firmware-flasher"', html)
         self.assertIn('id="firmware-confirm"', html)
         self.assertNotIn('type="file"', html)
@@ -123,7 +123,7 @@ class DashboardWebFlasherContractTests(unittest.TestCase):
         )
 
     def test_usb_selection_keeps_adapter_online_until_confirmed_update(self) -> None:
-        html = (DASHBOARD / "index.html").read_text(encoding="utf-8")
+        html = (DASHBOARD / "remote-ota/index.html").read_text(encoding="utf-8")
         source = (DASHBOARD / "js/firmware/web-flasher.js").read_text(encoding="utf-8")
         self.assertIn("USB-Gerät auswählen", html)
         self.assertIn("Der Adapter bleibt dabei normal im Netzwerk", html)
@@ -131,7 +131,7 @@ class DashboardWebFlasherContractTests(unittest.TestCase):
         self.assertIn("remains online until the", source)
 
     def test_backend_authorization_controls_visibility_and_download(self) -> None:
-        app = (DASHBOARD / "js/app.js").read_text(encoding="utf-8")
+        app = (DASHBOARD / "js/remote-ota.js").read_text(encoding="utf-8")
         provider = (DASHBOARD / "js/providers/aws-backend-provider.js").read_text(encoding="utf-8")
         self.assertIn("access?.authorized === true", app)
         self.assertIn("panel.hidden = !authorized", app)
@@ -150,19 +150,32 @@ class DashboardWebFlasherContractTests(unittest.TestCase):
         self.assertIn("'/api/firmware/grants'", admin_js)
         self.assertIn("'/api/firmware/grants/revoke'", admin_js)
         self.assertIn("approvedRelease.target", (DASHBOARD / "js/firmware/web-flasher.js").read_text(encoding="utf-8"))
-        self.assertIn("web-flasher.js?v=20261028-display-185-pre18", app)
+        self.assertIn("web-flasher.js?v=20261202-display-long", app)
         for path in (
             "/api/firmware/access", "/api/firmware/download", "/api/firmware/result",
             "/api/firmware/grants", "/api/firmware/grants/revoke",
         ):
             self.assertIn(path, provider)
 
-    def test_mobile_flasher_remains_near_end_after_settings_move(self) -> None:
+    def test_long_factory_install_requires_fresh_model_confirmation(self) -> None:
+        app = (DASHBOARD / "js/remote-ota.js").read_text(encoding="utf-8")
+        source = (DASHBOARD / "js/firmware/web-flasher.js").read_text(encoding="utf-8")
+        long_profile = source.split("'lilygo-t-display-s3-long': {", 1)[1].split("},", 1)[0]
+        self.assertIn("offset: 0", long_profile)
+        self.assertIn("requiresModelConfirmation: true", long_profile)
+        flash = source.split("async flash(", 1)[1]
+        self.assertLess(flash.index("modelConfirmed !== true"), flash.index("await authorizeDownload()"))
+        self.assertIn("modelConfirmed: $('firmware-confirm').checked", app)
+        change_target = app.split("async function selectFirmwareTarget()", 1)[1].split("async function", 1)[0]
+        self.assertIn("checked = false", change_target)
+        self.assertIn("await state.firmwareFlasher.disconnect()", change_target)
+
+    def test_webflash_moves_while_usb_support_panels_remain(self) -> None:
         css = (DASHBOARD / "css/dashboard.css").read_text(encoding="utf-8")
         html = (DASHBOARD / "index.html").read_text(encoding="utf-8")
         self.assertNotIn('id="settings"', html)
         self.assertIn('href="settings/"', html)
-        self.assertIn("#firmware-flasher{order:71;width:100%}", css)
+        self.assertNotIn('id="firmware-flasher"', html)
         self.assertIn("#usb-diagnostics{order:72;width:100%}", css)
         self.assertIn("#password-recovery{order:73;width:100%}", css)
         self.assertIn("dashboard.css?v=20261103-trip-reset1", html)

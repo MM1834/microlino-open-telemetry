@@ -29,9 +29,6 @@
     onboardingBusy: false,
     onboardingRequired: false,
     onboardingExpanded: false,
-    firmwareAccess: null,
-    firmwareFlasher: null,
-    firmwareBusy: false,
     passwordRecoveryAccess: null,
     passwordRecovery: null,
     passwordRecoveryBusy: false,
@@ -92,7 +89,7 @@
       link.hidden = !authenticated;
     });
     document.querySelectorAll('[data-remote-ota-nav]').forEach(link => {
-      link.hidden = !(authenticated && cfg.remoteOta?.enabled === true);
+      link.hidden = !authenticated;
     });
     renderOnboarding(state.onboardingRequired, '');
   }
@@ -159,113 +156,6 @@
       state.onboardingBusy = false;
       const stillRequired = state.availableVehicles.length === 0;
       renderOnboarding(stillRequired, stillRequired ? $('onboarding-status')?.textContent || '' : '');
-    }
-  }
-
-  function renderFirmwareAccess(message = '') {
-    const panel = $('firmware-flasher');
-    const access = state.firmwareAccess;
-    const authorized = access?.authorized === true && access.release;
-    if (!panel) return;
-    panel.hidden = !authorized;
-    if (!authorized) return;
-
-    const release = access.release;
-    const displayInstall = release.installMode === 'factory-install'
-      && ['waveshare-esp32-c6-lcd-128-b', 'waveshare-esp32-s3-touch-lcd-185c-v2']
-        .includes(release.target);
-    const displayUpdate = release.installMode === 'application-update'
-      && release.target === 'waveshare-esp32-c6-lcd-128-b-update';
-    const displayTouch185 = release.installMode === 'factory-install'
-      && release.target === 'waveshare-esp32-s3-touch-lcd-185c-v2';
-    $('firmware-title').textContent = translate(displayInstall ? 'MOT Display einrichten'
-      : displayUpdate ? 'MOT Display aktualisieren' : 'Adapter-Firmware');
-    $('firmware-subtitle').textContent = translate(displayInstall
-      ? 'Freigegebene Erstinstallation · Waveshare-Demo wird ersetzt'
-      : displayUpdate ? 'Freigegebenes Display-Update · Kopplung bleibt erhalten'
-      : 'Freigegebenes Update · Konfiguration bleibt erhalten');
-    $('firmware-step-connect').textContent = translate(displayInstall
-      ? 'MOT Display ausschließlich über ein USB-C-Datenkabel mit dem Computer verbinden.'
-      : displayUpdate ? 'MOT Display über ein USB-C-Datenkabel mit dem Computer verbinden.'
-      : 'Adapter vom Fahrzeug trennen und nur über ein USB-C-Datenkabel mit dem Computer verbinden.');
-    $('firmware-step-select').textContent = translate(displayInstall
-      ? 'USB-Gerät auswählen. Bis zur abschließenden Bestätigung bleibt die Waveshare-Demo unverändert.'
-      : displayUpdate ? 'USB-Gerät auswählen. Das Display bleibt bis zur Bestätigung unverändert.'
-      : 'USB-Gerät auswählen. Der Adapter bleibt dabei normal im Netzwerk.');
-    $('firmware-step-install').textContent = translate(displayInstall
-      ? 'Modell bestätigen und MOT Display installieren. Erst dann werden Bootloader, Partitionstabelle und Anwendung geschrieben.'
-      : displayUpdate ? 'Update bestätigen. Vor dem Schreiben werden MOT-Layoutkennung und Partitionstabelle geprüft.'
-      : 'Danach bestätigen und Firmware aktualisieren. Erst dann wird der Adapter für Prüfung und Schreiben vorübergehend offline genommen.');
-    $('firmware-write-scope').textContent = translate(displayInstall
-      ? 'Vollständige Erstinstallation ab 0x0 · Hersteller-Demo wird ersetzt'
-      : displayUpdate ? 'Nur Display-Anwendung ab 0x10000 · Kopplung bleibt erhalten'
-      : 'Applikation ab 0x10000 · kein Factory Reset');
-    $('firmware-confirm-text').textContent = translate(displayTouch185
-      ? 'Ich bestätige das Modell Waveshare ESP32-S3-Touch-LCD-1.85C V2 (360x360, 16 MB). Die Hersteller-Firmware darf vollständig durch MOT Display ersetzt werden.'
-      : displayInstall
-      ? 'Ich bestätige das Modell Waveshare ESP32-C6-LCD-1.28-B (SKU 35451). Die Hersteller-Demo darf vollständig durch MOT Display ersetzt werden.'
-      : displayUpdate ? 'Ich bestätige das Modell Waveshare ESP32-C6-LCD-1.28-B (SKU 35451) und lasse das vorhandene MOT-Layout vor dem Update prüfen.'
-      : 'Der Adapter ist vom Fahrzeug getrennt und bleibt während des Updates per USB verbunden.');
-    $('firmware-flash').textContent = translate(displayInstall
-      ? 'MOT Display installieren'
-      : displayUpdate ? 'MOT Display aktualisieren'
-      : 'Firmware aktualisieren – Konfiguration behalten');
-    $('firmware-release-version').textContent = release.version || '--';
-    const flashMb = Number(release.flashSizeBytes) / (1024 * 1024);
-    $('firmware-release-target').textContent = `${release.target} · ${release.chipFamily} · ${flashMb} MB`;
-    $('firmware-release-sha').textContent = release.sha256 || '--';
-    $('firmware-access-expiry').textContent = new Date(access.expiresAt * 1000).toLocaleString(activeLocale());
-    const supported = Boolean(state.firmwareFlasher?.supported());
-    $('firmware-browser-warning').hidden = supported;
-    $('firmware-connect').disabled = state.firmwareBusy || !supported;
-    $('firmware-confirm').disabled = state.firmwareBusy || !state.firmwareFlasher?.getDeviceInfo();
-    $('firmware-flash').disabled = state.firmwareBusy
-      || !$('firmware-confirm').checked || !state.firmwareFlasher?.getDeviceInfo();
-    if (message) $('firmware-status').textContent = message;
-  }
-
-  function setFirmwareStatus(message, level = 'info') {
-    const status = $('firmware-status');
-    if (!status) return;
-    status.textContent = translate(message);
-    status.dataset.level = level;
-  }
-
-  async function loadFirmwareAccess() {
-    if (!state.dataProvider?.getFirmwareAccess) return;
-    try {
-      const displayTouch185Access = await state.dataProvider.getFirmwareAccess('waveshare-esp32-s3-touch-lcd-185c-v2');
-      const displayUpdateAccess = displayTouch185Access?.authorized ? null
-        : await state.dataProvider.getFirmwareAccess('waveshare-esp32-c6-lcd-128-b-update');
-      const displayFactoryAccess = displayTouch185Access?.authorized || displayUpdateAccess?.authorized ? null
-        : await state.dataProvider.getFirmwareAccess('waveshare-esp32-c6-lcd-128-b');
-      state.firmwareAccess = displayTouch185Access?.authorized ? displayTouch185Access
-        : displayUpdateAccess?.authorized ? displayUpdateAccess
-        : displayFactoryAccess?.authorized ? displayFactoryAccess
-          : await state.dataProvider.getFirmwareAccess();
-      if (!state.firmwareAccess?.authorized) {
-        renderFirmwareAccess();
-        return;
-      }
-      const module = await import('./firmware/web-flasher.js?v=20261028-display-185-pre18');
-      state.firmwareFlasher = module.createWebFlasher({
-        onStatus: setFirmwareStatus,
-        onProgress: percent => {
-          const progress = $('firmware-progress');
-          progress.hidden = false;
-          progress.value = percent;
-        },
-        onLog: line => {
-          const output = $('firmware-log');
-          output.textContent += `${line}\n`;
-          output.scrollTop = output.scrollHeight;
-        }
-      });
-      renderFirmwareAccess();
-    } catch (error) {
-      console.error('Firmware access failed:', error);
-      state.firmwareAccess = null;
-      renderFirmwareAccess();
     }
   }
 
@@ -424,55 +314,6 @@
     } catch (_) {
       setUsbDiagnosticsStatus('Diagnose konnte nicht kopiert werden.', 'error');
     }
-  }
-
-  async function connectFirmwareAdapter() {
-    if (state.firmwareBusy || !state.firmwareFlasher) return;
-    state.firmwareBusy = true;
-    $('firmware-confirm').checked = false;
-    $('firmware-log').textContent = '';
-    $('firmware-progress').hidden = true;
-    renderFirmwareAccess();
-    try {
-      const device = await state.firmwareFlasher.connect(state.firmwareAccess.release);
-      $('firmware-device').textContent = `${translate('USB ausgewählt')} · ${device.target}`;
-    } catch (error) {
-      console.error('Firmware USB selection failed:', error);
-      $('firmware-device').textContent = translate('USB-Auswahl fehlgeschlagen');
-    } finally {
-      state.firmwareBusy = false;
-      renderFirmwareAccess();
-    }
-  }
-
-  async function flashFirmware() {
-    if (state.firmwareBusy || !state.firmwareFlasher || !$('firmware-confirm').checked) return;
-    state.firmwareBusy = true;
-    renderFirmwareAccess();
-    try {
-      await state.firmwareFlasher.flash({
-        authorizeDownload: () => state.dataProvider.authorizeFirmwareDownload(
-          state.firmwareAccess.release.target
-        ),
-        reportResult: (operationId, result, target) => state.dataProvider.reportFirmwareResult(operationId, result, target)
-      });
-      const displayInstall = state.firmwareAccess?.release?.installMode === 'factory-install';
-      const displayUpdate = state.firmwareAccess?.release?.target === 'waveshare-esp32-c6-lcd-128-b-update';
-      $('firmware-device').textContent = translate(displayInstall
-        ? 'Installation abgeschlossen · Display neu gestartet'
-        : displayUpdate ? 'Update abgeschlossen · Display neu gestartet'
-        : 'Update abgeschlossen · Adapter neu gestartet');
-      $('firmware-confirm').checked = false;
-    } catch (error) {
-      console.error('Firmware update failed:', error);
-    } finally {
-      state.firmwareBusy = false;
-      renderFirmwareAccess();
-    }
-  }
-
-  function updateFirmwareConfirmation() {
-    renderFirmwareAccess();
   }
 
   async function beginLogin() {
@@ -2102,9 +1943,6 @@ function startDataProvider() {
   $('auth-logout')?.addEventListener('click', beginLogout);
   $('vehicle-add')?.addEventListener('click', toggleOnboarding);
   $('onboarding-form')?.addEventListener('submit', submitOnboarding);
-  $('firmware-connect')?.addEventListener('click', connectFirmwareAdapter);
-  $('firmware-confirm')?.addEventListener('change', updateFirmwareConfirmation);
-  $('firmware-flash')?.addEventListener('click', flashFirmware);
   $('password-recovery-confirm')?.addEventListener('change', () => renderPasswordRecoveryAccess());
   $('password-recovery-start')?.addEventListener('click', recoverLocalPassword);
   $('password-recovery-clear')?.addEventListener('click', clearRecoveredPassword);
@@ -2161,7 +1999,7 @@ function startDataProvider() {
     startDataProvider();
     window.setInterval(() => loadLastCharge().catch(error => console.warn('Last charge refresh failed:', error)), 60000);
     window.setInterval(() => refreshAbrpManualSocAccess().catch(error => console.warn('ABRP manual SOC access refresh failed:', error)), 300000);
-    await Promise.all([loadFirmwareAccess(), loadPasswordRecoveryAccess(), loadUsbDiagnosticsAccess()]);
+    await Promise.all([loadPasswordRecoveryAccess(), loadUsbDiagnosticsAccess()]);
   }
 
   bootstrap().catch(error => {
