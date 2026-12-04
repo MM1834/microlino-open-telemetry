@@ -7,9 +7,11 @@
 #include <time.h>
 
 #include "telemetry/telemetry.h"
+#include "network/resolved_network_client_secure.h"
 
 namespace {
 constexpr char ABRP_URL[] = "https://api.iternio.com/1/tlm/send";
+constexpr char ABRP_HOST[] = "api.iternio.com";
 constexpr uint32_t MIN_INTERVAL_MS = 15000;
 constexpr uint32_t DEFAULT_INTERVAL_MS = 60000;
 constexpr uint32_t HTTP_TIMEOUT_MS = 7000;
@@ -25,6 +27,7 @@ struct AbrpTaskInput {
 AbrpStatus currentStatus;
 SemaphoreHandle_t statusMutex = nullptr;
 uint32_t lastQueuedMs = 0;
+ResolvedNetworkClientSecure abrpTlsClient;
 
 bool validUnixTime(time_t value) { return value > 1700000000; }
 
@@ -100,13 +103,16 @@ String telemetryJson(time_t now, AbrpLocationProvider locationProvider)
     return json;
 }
 
-void finishAttempt(bool success, int httpCode, const String &message)
+void finishAttempt(bool success, int httpCode, const String &message, size_t responseBytes = 0)
 {
     lockStatus();
     currentStatus.inFlight = false;
     currentStatus.lastSuccess = success;
     currentStatus.lastHttpCode = httpCode;
     currentStatus.lastMessage = message;
+    if (success) currentStatus.successCount++;
+    else currentStatus.failureCount++;
+    currentStatus.responseBytes += responseBytes;
     if (success) currentStatus.lastSendMs = millis();
     unlockStatus();
 }
@@ -121,7 +127,7 @@ void performSend(const AbrpTaskInput &input)
     HTTPClient http;
     http.setConnectTimeout(5000);
     http.setTimeout(HTTP_TIMEOUT_MS);
-    if (!http.begin(url)) {
+    if (!http.begin(abrpTlsClient, url)) {
         finishAttempt(false, 0, "http.begin failed");
         return;
     }
@@ -130,7 +136,7 @@ void performSend(const AbrpTaskInput &input)
     if (code > 0) {
         const String body = http.getString();
         const bool success = code >= 200 && code < 300;
-        finishAttempt(success, code, body.length() ? body : "HTTP " + String(code));
+        finishAttempt(success, code, body.length() ? body : "HTTP " + String(code), body.length());
         Serial.printf("ABRP: HTTP %d %s\n", code, success ? "OK" : "FAIL");
     } else {
         const String message = http.errorToString(code);
@@ -192,6 +198,11 @@ String abrpStatusJson(const AbrpSettings &settings)
     json += "\"heapAfter\":" + String(state.heapAfter) + ',';
     json += "\"largestFreeBlock\":" + String(state.largestFreeBlock) + ',';
     json += "\"lowMemorySkips\":" + String(state.lowMemorySkips) + ',';
+    json += "\"attemptCount\":" + String(state.attemptCount) + ',';
+    json += "\"successCount\":" + String(state.successCount) + ',';
+    json += "\"failureCount\":" + String(state.failureCount) + ',';
+    json += "\"requestBytes\":" + String(static_cast<unsigned long long>(state.requestBytes)) + ',';
+    json += "\"responseBytes\":" + String(static_cast<unsigned long long>(state.responseBytes)) + ',';
     json += "\"lastPayload\":\"" + jsonEscape(state.lastPayload) + "\"}";
     return json;
 }
@@ -200,7 +211,26 @@ void setupAbrp(const AbrpSettings &settings)
 {
     if (statusMutex == nullptr) statusMutex = xSemaphoreCreateMutex();
     lockStatus(); currentStatus.enabled = abrpEnabled(settings); unlockStatus();
+    abrpTlsClient.configureServerIdentity(ABRP_HOST, "");
+    abrpTlsClient.setInsecure();
     Serial.println(abrpEnabled(settings) ? "ABRP: enabled" : "ABRP: disabled");
+}
+
+bool abrpPrepareNetwork() { return abrpTlsClient.resolveOnLoopTask(); }
+
+bool abrpTelemetryDue(const AbrpSettings &settings)
+{
+    const uint32_t interval = settings.intervalMs < MIN_INTERVAL_MS
+        ? DEFAULT_INTERVAL_MS : settings.intervalMs;
+    return millis() - lastQueuedMs >= interval;
+}
+
+bool abrpInFlight()
+{
+    lockStatus();
+    const bool value = currentStatus.inFlight;
+    unlockStatus();
+    return value;
 }
 
 bool queueAbrpTelemetry(const AbrpSettings &settings, AbrpLocationProvider locationProvider)
@@ -252,11 +282,18 @@ bool queueAbrpTelemetry(const AbrpSettings &settings, AbrpLocationProvider locat
     input->userToken = settings.userToken;
     input->payload = telemetryJson(now, locationProvider);
 
+    String measuredUrl = ABRP_URL;
+    measuredUrl += "?api_key=" + urlEncode(input->apiKey);
+    measuredUrl += "&token=" + urlEncode(input->userToken);
+    measuredUrl += "&tlm=" + urlEncode(input->payload);
+
     lockStatus();
     currentStatus.inFlight = true;
     currentStatus.lastAttemptMs = nowMs;
     currentStatus.lastPayload = input->payload;
     currentStatus.lastMessage = "Queued";
+    currentStatus.attemptCount++;
+    currentStatus.requestBytes += measuredUrl.length();
     currentStatus.heapBefore = freeHeap;
     currentStatus.largestFreeBlock = largestBlock;
     unlockStatus();
@@ -273,7 +310,6 @@ bool queueAbrpTelemetry(const AbrpSettings &settings, AbrpLocationProvider locat
 void abrpLoop(const AbrpSettings &settings, AbrpLocationProvider locationProvider)
 {
     if (!abrpEnabled(settings)) return;
-    const uint32_t interval = settings.intervalMs < MIN_INTERVAL_MS ? DEFAULT_INTERVAL_MS : settings.intervalMs;
-    if (millis() - lastQueuedMs < interval) return;
+    if (!abrpTelemetryDue(settings)) return;
     queueAbrpTelemetry(settings, locationProvider);
 }

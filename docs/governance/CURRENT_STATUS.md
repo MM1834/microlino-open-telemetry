@@ -17,6 +17,28 @@ validated when the repository contains corresponding evidence. Historical sprint
 notes remain useful audit material, but are not by themselves proof of the current
 revision.
 
+### Firmware source baseline (2026-12-04)
+
+This source integration includes the N16 REV78 diagnostics-copy production
+profile, the current XIAO profile (REV62-AWS), MOT Lite WiCAN REV14, and four
+display targets: Waveshare C6 1.28 (1.2.0-RC16), S3 DualEye 1.28 (0.1-PRE16),
+S3 1.85C (0.5.6) and T-Display-S3 Long (1.0.6 plus 1.0.7-PRE1).
+The source baseline includes pre-release profiles for development.
+
+The XIAO build links after adding the disabled BM6 history handler. Its
+1,540,192-byte image occupies 90.39% of the 1,703,936-byte OTA slot and fails
+the maintained 85% release gate for new XIAO images. The maintainer reports one
+remaining XIAO device in service and plans to retire the target. Keep its build
+profile in the source baseline for maintenance of that last device.
+
+Prior acceptance records confirm N16 REV78 diagnostics copy on an iPhone,
+the S3 1.85C 0.5.6 layout and BLE reconnect, and S3 Long 1.0.6 charging-page
+transitions. Full physical acceptance of Long 1.0.7-PRE1 and of this baseline
+on XIAO, WiCAN and the two 1.28-inch displays is not established by this
+integration. The local MQTT/TLS client is present in the C6 sources.
+End-to-end acceptance with a Let's Encrypt broker and a Smart Home consumer
+remains open. See [WORK_ORDER.md](WORK_ORDER.md) for follow-up.
+
 ## Current product direction
 
 OPS-001 now decouples the interactive History diagrams from the personal

@@ -7,8 +7,28 @@ struct MotDisplayTelemetry {
     float soc = NAN;
     float speedKmh = NAN;
     float odometerKm = NAN;
+    float tripKm = NAN;
     int estimatedRangeKm = -1;
+    bool gearStateValid = false;
+    uint8_t gearState = 0;
+    bool lightStateValid = false;
+    bool positionLightActive = false;
+    bool lowBeamActive = false;
+    bool driveModeStateValid = false;
+    bool sportModeActive = false;
+    bool ecoModeActive = false;
+    bool indicatorStateValid = false;
+    bool leftIndicatorActive = false;
+    bool rightIndicatorActive = false;
+    bool safetyStateValid = false;
+    bool parkingBrakeActive = false;
+    uint8_t warning90Code = 0;
+    bool warningHblAhActive = false;
+    bool drivetrainWarningYellow = false;
     uint32_t lastUpdateMs = 0;
+    uint32_t indicatorLastUpdateMs = 0;
+    uint32_t safetyLastUpdateMs = 0;
+    uint32_t candidateStateLastUpdateMs = 0;
 };
 
 struct MotChargingTelemetry {
@@ -17,6 +37,17 @@ struct MotChargingTelemetry {
     bool plugged = false;
     uint8_t powerDisplay = 0;
     int powerSigned = 0;
+    uint32_t lastUpdateMs = 0;
+};
+
+struct MotAccessTelemetry {
+    bool centralLockValid = false;
+    bool centralLocked = false;
+    bool doorOpenValid = false;
+    bool doorOpen = false;
+    bool lockSuppressedByCharging = false;
+    bool lockRawSeen = false;
+    uint8_t lockRaw = 0;
     uint32_t lastUpdateMs = 0;
 };
 
@@ -64,10 +95,30 @@ struct MotSystemTelemetry {
     uint32_t uptimeSec = 0;
 };
 
+struct MotVehicleSoftwareTelemetry {
+    bool vcuValid = false;
+    bool ipcValid = false;
+    bool bduValid = false;
+    uint8_t vcuMajor = 0;
+    uint8_t vcuMinor = 0;
+    uint16_t vcuBuild = 0;
+    uint8_t ipcMajor = 0;
+    uint8_t ipcMinor = 0;
+    uint8_t ipcPatch = 0;
+    uint8_t bduMajor = 0;
+    uint8_t bduMinor = 0;
+    uint8_t bduPatch = 0;
+    uint32_t vcuLastUpdateMs = 0;
+    uint32_t ipcLastUpdateMs = 0;
+    uint32_t bduLastUpdateMs = 0;
+};
+
 struct MotTelemetry {
     MotDisplayTelemetry display;
     MotChargingTelemetry charging;
+    MotAccessTelemetry access;
     MotBmsTelemetry bms;
+    MotVehicleSoftwareTelemetry vehicleSoftware;
     MotSystemTelemetry system;
 };
 

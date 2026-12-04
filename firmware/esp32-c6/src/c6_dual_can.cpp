@@ -5,8 +5,11 @@
 #include "c6_config.h"
 #include "c6_can_scan.h"
 #include "c6_drive_capture.h"
+#include "c6_lock_discovery.h"
 #include "c6_soc_discovery.h"
+#include "c6_vcu_diagnostic.h"
 #include "decoders/decoder_engine.h"
+#include "decoders/decoder_display_can.h"
 
 namespace {
 
@@ -89,8 +92,18 @@ void receiveChannel(size_t index)
     }
     c6CanScanObserve(index, frame);
     c6DriveCaptureObserve(index, frame);
+    c6LockDiscoveryObserve(index, frame);
     c6SocDiscoveryObserve(index, frame);
-    const bool displayChargingFrame = frame.id == 0x603 || frame.id == 0x604;
+    c6VcuDiagnosticObserve(index, frame);
+    const bool displayChargingFrame = frame.id == 0x603;
+    if (standardCanConfigured() &&
+        channel.status.profile == DECODER_PROFILE_DISPLAY_CAN &&
+        frame.id == 0x603) {
+        // Preserve only local dashboard status for the paired MOT Display.
+        // Canonical charging and power continue to come from Standard-CAN;
+        // indicators and warnings are never forwarded to MQTT or AWS.
+        decoderDisplayCanHandleLocalStatusFrame(frame);
+    }
     if (!(standardCanConfigured() &&
           channel.status.profile == DECODER_PROFILE_DISPLAY_CAN &&
           displayChargingFrame)) {

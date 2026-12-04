@@ -22,6 +22,14 @@ String telemetryToJson(const MotTelemetry &state)
     doc["charging"]["power_signed"] = state.charging.powerSigned;
     doc["charging"]["last_update_ms"] = state.charging.lastUpdateMs;
 
+    doc["access"]["central_lock_valid"] = state.access.centralLockValid;
+    if (state.access.centralLockValid)
+        doc["access"]["central_locked"] = state.access.centralLocked;
+    doc["access"]["door_open_valid"] = state.access.doorOpenValid;
+    if (state.access.doorOpenValid)
+        doc["access"]["door_open"] = state.access.doorOpen;
+    doc["access"]["last_update_ms"] = state.access.lastUpdateMs;
+
     doc["bms"]["pack_status_valid"] = state.bms.packStatusValid;
     doc["bms"]["pack_current_valid"] = state.bms.packCurrentValid;
     doc["bms"]["cell_voltages_valid"] = state.bms.cellVoltagesValid;
@@ -53,6 +61,16 @@ String telemetryToJson(const MotTelemetry &state)
         doc["bms"]["cell_max_mv"] = state.bms.maxCellVoltageMv;
         doc["bms"]["cell_delta_mv"] = state.bms.cellVoltageDeltaMv;
     }
+
+    if (state.vehicleSoftware.vcuValid)
+        doc["vehicle_software"]["vcu"] = String(state.vehicleSoftware.vcuMajor) + "." +
+            String(state.vehicleSoftware.vcuMinor) + "." + String(state.vehicleSoftware.vcuBuild);
+    if (state.vehicleSoftware.ipcValid)
+        doc["vehicle_software"]["ipc"] = String(state.vehicleSoftware.ipcMajor) + "." +
+            String(state.vehicleSoftware.ipcMinor) + "." + String(state.vehicleSoftware.ipcPatch);
+    if (state.vehicleSoftware.bduValid)
+        doc["vehicle_software"]["bdu"] = String(state.vehicleSoftware.bduMajor) + "." +
+            String(state.vehicleSoftware.bduMinor) + "." + String(state.vehicleSoftware.bduPatch);
 
     doc["system"]["firmware_version"] = state.system.firmwareVersion;
     doc["system"]["device_id"] = state.system.deviceId;
