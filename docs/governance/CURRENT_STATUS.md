@@ -25,6 +25,10 @@ display targets: Waveshare C6 1.28 (1.2.0-RC16), S3 DualEye 1.28 (0.1-PRE16),
 S3 1.85C (0.5.6) and T-Display-S3 Long (1.0.6 plus 1.0.7-PRE1).
 The source baseline includes pre-release profiles for development.
 
+The XIAO build links after adding the disabled BM6 history handler. Its
+1,540,192-byte image occupies 90.39% of the 1,703,936-byte OTA slot and fails
+the maintained 85% release gate.
+
 Prior acceptance records confirm N16 REV78 diagnostics copy on an iPhone,
 the S3 1.85C 0.5.6 layout and BLE reconnect, and S3 Long 1.0.6 charging-page
 transitions. Full physical acceptance of Long 1.0.7-PRE1 and of this baseline
