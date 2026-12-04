@@ -17,9 +17,11 @@
 - Qualify local MQTT on a test C6 with a dedicated TLS broker and a Smart Home
   client. Check a valid Let's Encrypt chain, hostname mismatch, expired or
   untrusted certificates, certificate renewal and reconnection.
-- Record target-specific physical acceptance for XIAO REV62-AWS, MOT Lite
-  REV14, the two 1.28-inch display candidates and S3 Long 1.0.7-PRE1 before
-  treating this source baseline as release evidence for those targets.
+- Record target-specific physical acceptance for MOT Lite REV14, the two
+  1.28-inch display candidates and S3 Long 1.0.7-PRE1 before treating this
+  source baseline as release evidence for those targets.
+- Maintain the XIAO build profile until the last device is retired. A new
+  XIAO image still requires the 85% flash gate and physical acceptance.
 - On N16, qualify ABRP TLS heap stability with AWS and BLE active, and track
   the intermittent AWS TLS reconnect failure separately. The decoded CAN
   diagnostic view is still open.

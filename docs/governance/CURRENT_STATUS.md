@@ -27,7 +27,9 @@ The source baseline includes pre-release profiles for development.
 
 The XIAO build links after adding the disabled BM6 history handler. Its
 1,540,192-byte image occupies 90.39% of the 1,703,936-byte OTA slot and fails
-the maintained 85% release gate.
+the maintained 85% release gate for new XIAO images. The maintainer reports one
+remaining XIAO device in service and plans to retire the target. Keep its build
+profile in the source baseline for maintenance of that last device.
 
 Prior acceptance records confirm N16 REV78 diagnostics copy on an iPhone,
 the S3 1.85C 0.5.6 layout and BLE reconnect, and S3 Long 1.0.6 charging-page
