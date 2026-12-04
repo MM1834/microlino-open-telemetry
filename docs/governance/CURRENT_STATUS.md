@@ -10,6 +10,32 @@
 
 **Last reviewed:** 2026-11-09
 
+On 2026-12-04 the maintainer accepted copying the local Runtime Diagnostics
+snapshot on iPhone with C6 N16 `C6-001-REV78-DIAGNOSTICS-COPY`. The
+application-only installation on B.025 was flash-verified and the running
+version was confirmed over USB and in AWS.
+
+On 2026-12-04 the N16 WebFlash production catalog was updated to the exact
+2,093,712-byte REV78 application (SHA-256
+`17e720825bca638d4a2afaecef53a013dece4b66e222d432da2f6d1fd754ac59`).
+Change Set `webflash-rev78-20261204` completed without replacement. The active
+N16 grant was migrated with its expiry preserved. MOT OTA has eight exact
+REV78 successors for the existing pilot targets; B.025 already reports REV78.
+The exact S3 Long `1.0.7-PRE1` application is available via MOT OTA for
+`ml-pilot-033`, `ml-pilot-034` and `ml-pilot-040`. B.025 already reports PRE1.
+S3 Long WebFlash stays on 1.0.6 because its production version parameter
+only accepts stable numeric versions. No OTA job was started.
+
+The intermittent AWS reconnect investigation is closed for now with its
+cause unresolved. The same approximately 18-second `rc=-2` / TLS `-1`
+failure was observed on Pioneer with REV74 and REV77 and on B.025 with REV77.
+It persisted in some runs after display disconnect and a WLAN change. In
+other runs B.025 successfully started and switched between both iPhone
+hotspots with the S3 Long connected. Targeted AWS IoT logging for B.025
+did not return a broker event even for a confirmed successful connection.
+If the issue recurs, capture Runtime Diagnostics before restarting or
+opening the serial monitor.
+
 On 2026-12-03 the maintainer physically accepted automatic charging-page
 navigation on S3 Long `MOT-DISPLAY-S3-LONG-1.0.6` in both normal and emergency
 mode. Charging starts the charging page and charging end restores the selected

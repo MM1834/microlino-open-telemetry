@@ -7,6 +7,16 @@ controlled WebFlasher targets.
 
 ## 3.4-inch LILYGO Long product
 
+The `1.0.7-PRE1` test build emphasizes power on the left and shows speed
+smaller on the right of the normal driving panel. The connection footer
+distinguishes MOT BLE from AWS connectivity; stale or missing AWS status shows
+`AWS --`. A five-second hold changes the driving mode once and rearms after a
+stable release. Only the normal driving panel bridges brief invalid power
+samples (up to 700 ms since the last valid BLE packet while still connected).
+B.025 reported this exact build. It is available through controlled MOT OTA
+for the existing S3 Long pilot targets. WebFlash remains on 1.0.6, and
+full physical acceptance of the updated driving-panel interactions is pending.
+
 The independent `lilygo-t-display-s3-long` environment targets the LILYGO
 T-Display-S3 Long with its 180 x 640 AXS15231B touch panel. Production identity
 `MOT-DISPLAY-S3-LONG-1.0.0` is the remote-OTA-capable production identity. REV01 was

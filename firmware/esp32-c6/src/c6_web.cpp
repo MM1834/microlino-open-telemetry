@@ -214,7 +214,52 @@ void statusPage()
     String out = header("MOT C6 Status");
     out += "<h1>Microlino Open Telemetry</h1><p>" MOT_VERSION " · " MOT_BOARD " · " + motDeviceId() + "</p>";
     out += "<div class='card'><h2>Vehicle software versions</h2><p>VCU: <b id='sw-vcu'>--</b><br>IPC: <b id='sw-ipc'>--</b><br>BDU: <b id='sw-bdu'>--</b></p><p class='muted'>Passively received CAN broadcasts; no diagnostic request.</p></div>";
-    out += "<div class='card'><h2>Runtime diagnostics</h2><pre id='diag'>Loading…</pre><button onclick='load()'>Refresh</button></div>";
+    out += "<div class='card'><h2>Runtime diagnostics</h2><pre id='diag'>Loading…</pre>"
+           "<button onclick='load()'>Refresh</button> "
+           "<button type='button' id='copy-diag' disabled>Copy diagnostics</button> "
+           "<span id='copy-diag-result' role='status'></span>"
+           "<textarea id='diag-copy-text' aria-label='Diagnostics to copy' readonly hidden "
+           "style='width:100%;min-height:8em;font-size:16px'></textarea></div>";
+    out += R"JS(<script>
+const diagnostics = document.getElementById('diag');
+const copyDiagnostics = document.getElementById('copy-diag');
+const copyResult = document.getElementById('copy-diag-result');
+const copyText = document.getElementById('diag-copy-text');
+new MutationObserver(() => {
+    copyDiagnostics.disabled = !diagnostics.textContent.trim().startsWith('{');
+    copyResult.textContent = '';
+    copyText.hidden = true;
+    copyText.value = '';
+}).observe(diagnostics, {childList: true, characterData: true, subtree: true});
+
+copyDiagnostics.addEventListener('click', async () => {
+    const snapshot = diagnostics.textContent;
+    if (window.isSecureContext && navigator.clipboard?.writeText) {
+        try {
+            await navigator.clipboard.writeText(snapshot);
+            copyText.hidden = true;
+            copyResult.textContent = 'Diagnostics copied.';
+            return;
+        } catch (_) {
+            // Continue with text selection if clipboard access is unavailable.
+        }
+    }
+    copyText.value = snapshot;
+    copyText.hidden = false;
+    copyText.focus();
+    copyText.select();
+    copyText.setSelectionRange(0, snapshot.length);
+    let copied = false;
+    try {
+        copied = document.execCommand('copy');
+    } catch (_) {
+        // Leave the selected text visible for the browser's Copy menu.
+    }
+    copyText.hidden = copied;
+    if (copied) copyDiagnostics.focus();
+    copyResult.textContent = copied ? 'Diagnostics copied.' : 'Tap Copy in the selection menu.';
+});
+</script>)JS";
     out += "<div class='card' id='display-simulation'><h2>Display simulation</h2><p class='muted'>Local diagnostic only. Overrides BLE display packets in RAM for at most 15 minutes; CAN, AWS, MQTT, ABRP and offline history remain unchanged.</p><form class='simulation-form' method='POST' action='/api/display-simulation/start'><label>Tempo test (km/h)</label><input type='number' name='speedKmh' min='0' max='250' step='0.1' value='33.0' required><button>Start / update tempo test</button></form><form class='simulation-form' method='POST' action='/api/display-simulation/demo'><label>Presentation mode</label><select name='mode'><option value='drive'>Drive (static)</option><option value='dynamic-drive'>Drive: consumption / regeneration</option><option value='charge'>Charging (static)</option><option value='cycle'>Fast drive / charging cycle</option></select><button>Start presentation</button></form><form class='simulation-form' method='POST' action='/api/display-simulation/stop'><button class='secondary-small'>Stop simulation</button></form><pre id='simulation-status'>" + htmlEscape(c6DisplayBleSimulationStatusJson()) + "</pre></div>";
 #if defined(MOT_BM2_DIAGNOSTIC) || defined(MOT_BOARD_NETWORK_BM2)
     out += "<div class='card'><h2>Battery monitor diagnostics</h2><p>Close the BM2/BM6 smartphone app during this test; the monitor accepts only one BLE connection.</p><pre id='battery-monitor'>Waiting for automatic scan…</pre></div>";

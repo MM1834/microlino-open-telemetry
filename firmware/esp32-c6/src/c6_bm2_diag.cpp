@@ -157,6 +157,7 @@ uint32_t disconnectAttempts = 0;
 uint8_t staleDisconnectFailures = 0;
 uint32_t bleStackRecoveries = 0;
 uint8_t consecutiveLowAlarmCycles = 0;
+uint32_t lastLowAlarmSampleMs = 0;
 uint8_t consecutiveHighAlarmCycles = 0;
 bool lowAlarmQualified = false;
 bool highAlarmQualified = false;
@@ -384,11 +385,20 @@ void summarizeHistory()
     }
     historyComplete = true;
     const uint16_t liveCentiV = static_cast<uint16_t>(lroundf(lastVoltage * 100.0f));
-    if (liveCentiV < 1180U) {
-        consecutiveLowAlarmCycles = min<uint8_t>(consecutiveLowAlarmCycles + 1U, 3U);
-    } else if (liveCentiV >= 1200U) {
-        consecutiveLowAlarmCycles = 0;
-        lowAlarmQualified = false;
+    if (lastSeenMs && lastSeenMs != lastLowAlarmSampleMs &&
+        liveCentiV >= 600U && liveCentiV <= 1800U) {
+        if (lastLowAlarmSampleMs && lastSeenMs - lastLowAlarmSampleMs > 5U * 60U * 1000U)
+            consecutiveLowAlarmCycles = 0;
+        lastLowAlarmSampleMs = lastSeenMs;
+        if (liveCentiV < 1200U) {
+            lowAlarmQualified = true;
+        } else if (liveCentiV < 1250U) {
+            consecutiveLowAlarmCycles = min<uint8_t>(consecutiveLowAlarmCycles + 1U, 3U);
+            if (consecutiveLowAlarmCycles >= 3U) lowAlarmQualified = true;
+        } else {
+            consecutiveLowAlarmCycles = 0;
+            if (liveCentiV >= 1270U) lowAlarmQualified = false;
+        }
     }
     if (liveCentiV > 1440U) {
         consecutiveHighAlarmCycles = min<uint8_t>(consecutiveHighAlarmCycles + 1U, 3U);
@@ -396,7 +406,6 @@ void summarizeHistory()
         consecutiveHighAlarmCycles = 0;
         highAlarmQualified = false;
     }
-    if (consecutiveLowAlarmCycles >= 3U) lowAlarmQualified = true;
     if (consecutiveHighAlarmCycles >= 3U) highAlarmQualified = true;
     snprintf(historyMessage, sizeof(historyMessage), "complete: %lu samples (%lu min)",
              static_cast<unsigned long>(historySamples),
@@ -1555,6 +1564,8 @@ void c6Bm2PairingUnbind()
     lastSeenMs = 0;
     historyComplete = false;
     historySamples = 0;
+    lastLowAlarmSampleMs = 0;
+    consecutiveLowAlarmCycles = 0;
     lowAlarmQualified = false;
     highAlarmQualified = false;
     autoPhase = AutoDiagnosticPhase::WaitingForScan;

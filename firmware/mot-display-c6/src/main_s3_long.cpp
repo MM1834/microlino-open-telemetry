@@ -30,6 +30,8 @@ constexpr uint32_t kTileStatus = 0x5268C9;
 constexpr uint32_t kTileSettings = 0x747B83;
 constexpr uint32_t kTileMot = 0xD9682B;
 constexpr uint32_t kRefreshMs = 200;
+constexpr uint32_t kEmergencyReleaseMs = 250;
+constexpr uint32_t kDrivingPowerGraceMs = 700;
 constexpr uint32_t kEmergencyHoldMs = 5000;
 constexpr uint32_t kPairingHoldMs = 3000;
 constexpr uint32_t kOtaHoldMs = 10000;
@@ -130,14 +132,14 @@ uint16_t rawTouchStartX = 0;
 uint16_t rawTouchStartY = 0;
 uint32_t pressedAt = 0;
 uint32_t gestureStartedAt = 0;
-uint16_t pressedX = 0;
-uint16_t pressedY = 0;
 bool wasPressed = false;
+bool emergencyHoldHandled = false;
+bool emergencyHoldEligible = false;
+uint32_t emergencyLastContactMs = 0;
 bool statusHoldHandled = false;
 bool statusPairingHoldEvaluated = false;
 bool touchPressed = false;
 uint16_t touchX = 0;
-uint16_t touchY = 0;
 bool startupSequence = false;
 bool backlightDimmed = false;
 bool consumeWakeTouch = false;
@@ -242,7 +244,6 @@ void readTouch(lv_indev_t *, lv_indev_data_t *data) {
   touchPressed = pressed;
   if (pressed) {
     touchX = x;
-    touchY = y;
   }
   data->state = pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
   if (pressed) {
@@ -547,12 +548,12 @@ void buildUi() {
                    LV_ALIGN_TOP_LEFT, 18, 12);
   rangeLabel = label(live, "-- km", &lv_font_montserrat_16, kText,
                      LV_ALIGN_TOP_RIGHT, -14, 15);
-  speedLabel = label(live, "--", &lv_font_montserrat_48, kText,
-                     LV_ALIGN_LEFT_MID, 18, -3);
+  speedLabel = label(live, "--", &lv_font_montserrat_24, kText,
+                     LV_ALIGN_RIGHT_MID, -14, -9);
   speedUnitLabel = label(live, "km/h", &lv_font_montserrat_16, kMuted,
-                         LV_ALIGN_LEFT_MID, 115, 8);
-  powerLabel = label(live, "--.- kW", &lv_font_montserrat_24, kOrange,
-                     LV_ALIGN_RIGHT_MID, -14, -5);
+                         LV_ALIGN_RIGHT_MID, -14, 17);
+  powerLabel = label(live, "--.- kW", &lv_font_montserrat_32, kOrange,
+                     LV_ALIGN_LEFT_MID, 18, -5);
   efficiencyBar = lv_bar_create(live);
   lv_obj_set_pos(efficiencyBar, 18, 137);
   lv_obj_set_size(efficiencyBar, 242, 8);
@@ -830,6 +831,24 @@ void updateHome() {
       (rangeEstimate.flags & MotDisplayBle::kRangeEstimateValid) &&
       (rangeEstimate.flags & MotDisplayBle::kRangeEstimateCloudProfile);
   const bool charging = hasTelemetry && (telemetry.flags & MotDisplayBle::kCharging);
+  const char *connection = motBleClientStatus();
+  const bool connected = strcmp(connection, "MOT VERBUNDEN") == 0;
+  const uint32_t now = millis();
+  static MotDisplayBle::TelemetryV1 lastDrivingPower{};
+  static uint32_t lastDrivingPowerMs = 0;
+  static bool haveDrivingPower = false;
+  bool powerValid = hasTelemetry && (telemetry.flags & MotDisplayBle::kDataValid);
+  MotDisplayBle::TelemetryV1 powerTelemetry = telemetry;
+  if (!connected || charging || chargingHome) {
+    haveDrivingPower = false;
+  } else if (powerValid) {
+    lastDrivingPower = telemetry;
+    lastDrivingPowerMs = now - telemetryAge;
+    haveDrivingPower = true;
+  } else if (haveDrivingPower && now - lastDrivingPowerMs <= kDrivingPowerGraceMs) {
+    powerTelemetry = lastDrivingPower;
+    powerValid = true;
+  }
   const bool socValid = hasTelemetry && (telemetry.flags & MotDisplayBle::kSocValid);
   if (charging) {
     lv_label_set_text_fmt(socLabel, "LADEN  ·  SOC %s",
@@ -888,22 +907,21 @@ void updateHome() {
     setSpeedWarningActive(false);
     lv_obj_add_flag(speedWarningFrame, LV_OBJ_FLAG_HIDDEN);
   }
-  if (hasTelemetry && (telemetry.flags & MotDisplayBle::kDataValid)) {
-    const int shown = (telemetry.flags & MotDisplayBle::kCharging)
-        ? abs(telemetry.powerDeciKw) : telemetry.powerDeciKw;
+  if (powerValid) {
+    const int shown = charging ? abs(powerTelemetry.powerDeciKw) : powerTelemetry.powerDeciKw;
     const String text = tenths(shown, true) + " kW";
     lv_label_set_text(powerLabel, text.c_str());
     const uint32_t color = charging ? kGreen :
-        ((telemetry.flags & MotDisplayBle::kRegenerating) ? kGreen : kOrange);
+        ((powerTelemetry.flags & MotDisplayBle::kRegenerating) ? kGreen : kOrange);
     lv_obj_set_style_text_color(powerLabel, lv_color_hex(color), 0);
     if (!charging) {
-      const int16_t barValue = telemetry.powerDeciKw < 0
+      const int16_t barValue = powerTelemetry.powerDeciKw < 0
           ? static_cast<int16_t>(constrain(
-                static_cast<int32_t>(telemetry.powerDeciKw) *
+                static_cast<int32_t>(powerTelemetry.powerDeciKw) *
                     kConsumptionBarMaxDeciKw / kRegenBarMaxDeciKw,
                 -kConsumptionBarMaxDeciKw, 0L))
           : static_cast<int16_t>(constrain(
-                telemetry.powerDeciKw, 0, kConsumptionBarMaxDeciKw));
+                powerTelemetry.powerDeciKw, 0, kConsumptionBarMaxDeciKw));
       lv_bar_set_value(efficiencyBar, barValue, LV_ANIM_OFF);
       lv_obj_set_style_bg_color(efficiencyBar, lv_color_hex(color), LV_PART_INDICATOR);
     }
@@ -967,7 +985,19 @@ void updateHome() {
                                                     : " kWh/100  |  REKU ") +
       (regenValid ? tenths(extended.regenPeakDeciKw) : String("--.-")) + " kW";
   lv_label_set_text(homeDriveEfficiency, efficiencyText.c_str());
-  lv_label_set_text(stateLabel, motBleClientStatus());
+  MotDisplayBle::StatusV1 status{};
+  uint32_t statusAge = 0;
+  if (connected) {
+    const bool statusValid = motBleClientLatestStatus(status, statusAge);
+    const char *cloud = !statusValid ? "AWS --" :
+        (status.flags & MotDisplayBle::kAwsConnected) ? "AWS" :
+        textFor("KEIN AWS", "NO AWS", "SANS AWS", "SENZA AWS");
+    lv_label_set_text_fmt(stateLabel, "%s | %s",
+        textFor("MOT VERBUNDEN", "MOT CONNECTED", "MOT CONNECTE", "MOT CONNESSO"),
+        cloud);
+  } else {
+    lv_label_set_text(stateLabel, connection);
+  }
 }
 
 void updateDetail() {
@@ -1325,23 +1355,30 @@ void updateDetail() {
 void handleHold() {
   const bool pressed = touchPressed;
   const uint16_t x = touchX;
-  const uint16_t y = touchY;
   const uint32_t now = millis();
+  // A page switch does not end the physical touch. Ignore brief gaps in
+  // controller reports before rearming the mode switch.
+  if (pressed) emergencyLastContactMs = now;
+  else if (now - emergencyLastContactMs >= kEmergencyReleaseMs)
+    emergencyHoldHandled = false;
   if (pressed && !wasPressed) {
     pressedAt = now;
     gestureStartedAt = now;
-    pressedX = x;
-    pressedY = y;
+    emergencyHoldEligible = (currentPage == Page::Home && x < 278) ||
+        currentPage == Page::Emergency;
     lastInteractionMs = now;
     statusHoldHandled = false;
     statusPairingHoldEvaluated = false;
   }
-  if (pressed && wasPressed && now - pressedAt >= kEmergencyHoldMs &&
-      ((currentPage == Page::Home && pressedX < 292) || currentPage == Page::Emergency)) {
+  if (pressed && wasPressed && emergencyHoldEligible &&
+      !emergencyHoldHandled && !rawTouchMoved &&
+      now - pressedAt >= kEmergencyHoldMs &&
+      !chargingHome &&
+      (currentPage == Page::Home || currentPage == Page::Emergency)) {
+    emergencyHoldHandled = true;
     emergencyMode = !emergencyMode;
     preferences.putBool("emergency", emergencyMode);
     showPage(emergencyMode ? Page::Emergency : Page::Home);
-    pressedAt = now + 60000;
   }
   // Start an offered OTA as soon as the deliberate hold threshold is met.
   // Release events from the S3 Long touch controller are not sufficiently

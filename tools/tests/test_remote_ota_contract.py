@@ -232,7 +232,7 @@ class RemoteOtaSourceContractTests(unittest.TestCase):
         self.assertIn('"waveshare-esp32-s3-touch-lcd-185c-v2"', remote)
         self.assertIn('"lilygo-t-display-s3-long"', remote)
         self.assertIn("displayReleaseContract(releaseTarget)", remote)
-        self.assertIn("C6-001-REV77-BLE-POLL-FRESHNESS", version)
+        self.assertIn("C6-001-REV78-DIAGNOSTICS-COPY", version)
 
     def test_remote_ota_blocks_optional_ble_sensor_scan_for_full_transfer(self):
         remote = read("firmware/esp32-c6/src/c6_remote_ota.cpp")

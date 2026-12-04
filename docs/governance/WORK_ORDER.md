@@ -12,6 +12,29 @@
 
 ## High priority
 
+### Remaining MOT N16 firmware work after REV78
+
+**Scope agreed on 2026-11-30.** Qualify both changes on B.025. REV78
+delivered the Runtime Diagnostics copy button as a separate increment.
+
+1. **ABRP TLS heap stability.** Reproduce the reported failure with AWS and
+   ABRP enabled, and measure free heap and the largest free block before
+   and after repeated sends. Exercise normal sends, a failed send and
+   recovery with the production BLE configuration active. Accept once ABRP
+   sends recover and succeed, heap measurements show no sustained loss,
+   and AWS telemetry and the paired MOT Display recover or remain available.
+   Keep TLS certificate verification enabled.
+2. **Decoded CAN telemetry in the local WebUI.** Add an authenticated,
+   read-only diagnostic view and JSON endpoint. Show each channel's active
+   profile, decoded values and units, source, validity and sample age.
+   Include pack voltage/current, signed power, plugged and charging where
+   provided by the Standard-CAN profile, and SOC and speed where provided
+   by Display-CAN. Distinguish direct values, derived values and fallback
+   sources so a Display-CAN fallback is visible as such. Verify V1 plus
+   Display-CAN on Pioneer during plug and charge transitions, verify V2
+   with a representative trace or vehicle and check that stale, missing
+   and valid zero values are distinguishable.
+
 ### Build isolated portal-authorized remote OTA
 
 **Completed controlled-reference sprint:** [REMOTE-OTA-001 — Portal-authorized adapter and

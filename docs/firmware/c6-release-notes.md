@@ -1,6 +1,18 @@
 # ESP32-C6 Firmware Release Notes
 
-> **Current MOT N16 production release:** `C6-001-REV74-BLE-SCAN-MEMORY-GUARD`
+> **Current MOT N16 production release:** `C6-001-REV78-DIAGNOSTICS-COPY`
+
+### `C6-001-REV78-DIAGNOSTICS-COPY`
+
+The C6 local WebUI can copy the displayed Runtime Diagnostics JSON. On local
+HTTP it uses browser text selection as a fallback. Copying was accepted on
+iPhone with B.025. This build also includes the 12-V BatMon undervoltage
+qualification and BLE display polling changes from the preceding candidates.
+The intermittent AWS connection failure remains unresolved.
+
+N16 WebFlash and the existing eligible MOT OTA pilot offers use the exact
+2,093,712-byte application with SHA-256
+`17e720825bca638d4a2afaecef53a013dece4b66e222d432da2f6d1fd754ac59`.
 
 ### `C6-001-REV74-BLE-SCAN-MEMORY-GUARD` — bounded BLE discovery heap
 
