@@ -12,6 +12,22 @@
 
 ## High priority
 
+### Firmware baseline follow-up (2026-12-04)
+
+- Qualify local MQTT on a test C6 with a dedicated TLS broker and a Smart Home
+  client. Check a valid Let's Encrypt chain, hostname mismatch, expired or
+  untrusted certificates, certificate renewal and reconnection.
+- Record target-specific physical acceptance for XIAO REV62-AWS, MOT Lite
+  REV14, the two 1.28-inch display candidates and S3 Long 1.0.7-PRE1 before
+  treating this source baseline as release evidence for those targets.
+- On N16, qualify ABRP TLS heap stability with AWS and BLE active, and track
+  the intermittent AWS TLS reconnect failure separately. The decoded CAN
+  diagnostic view is still open.
+- Reconcile three imported display OTA assertions with the current code:
+  the initial readable BLE telemetry characteristic, the 1.85C update warning,
+  and the display-version field expected by the older portal source. Verify
+  the BLE subscription and OTA behavior on hardware before release promotion.
+
 ### Add an optional daily journey and charging summary
 
 **Completed work package:** [DAY-SUM-001 — Daily Journey and Charging Summary](../project/sprints/DAY-SUM-001.md)

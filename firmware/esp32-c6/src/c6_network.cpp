@@ -35,6 +35,7 @@ volatile bool managerDisconnectPending = false;
 bool attempting = false;
 bool scanRunning = false;
 bool apActive = false;
+bool peerApLeaseActive = false;
 bool mdnsStarted = false;
 bool previouslyOnline = false;
 String lastReason = "startup";
@@ -102,7 +103,7 @@ void beginProfile(WifiProfile profile, const char *reason)
 {
     if (!configured(profile)) return;
     if (scanRunning) { WiFi.scanDelete(); scanRunning = false; }
-    WiFi.mode(apActive ? WIFI_AP_STA : WIFI_STA);
+    WiFi.mode((apActive || peerApLeaseActive) ? WIFI_AP_STA : WIFI_STA);
     managerDisconnectPending = WiFi.status() == WL_CONNECTED;
     WiFi.disconnect(false, false);
     WiFi.begin(ssid(profile).c_str(), password(profile).c_str());
@@ -217,6 +218,10 @@ void c6NetworkLoop()
             if (!mdnsStarted) mdnsStarted = MDNS.begin(motHostname().c_str());
         }
         previouslyOnline = true;
+        // A private display-OTA AP shares the station radio and channel. Keep
+        // the established station association stable for the bounded transfer;
+        // scans or profile changes would tear down the peer AP mid-image.
+        if (peerApLeaseActive) return;
         const int rssi = WiFi.RSSI();
         const bool homeProfile = activeProfile == WifiProfile::HOME;
         if (homeProfile && !weakLinkSinceMs && rssi <= HOME_WEAK_RSSI_DBM) {
@@ -252,6 +257,10 @@ void c6NetworkLoop()
     }
     previouslyOnline = false;
 
+    // The local peer transfer remains usable if the Internet uplink disappears.
+    // Defer profile switching until its owner releases the AP lease.
+    if (peerApLeaseActive) return;
+
     if (attempting) {
         if (now - attemptStartedMs < CONNECT_TIMEOUT_MS) return;
         if (targetProfile == WifiProfile::HOME && configured(WifiProfile::MOBILE)) {
@@ -269,6 +278,9 @@ void c6NetworkEnsureOnboardingAp()
 {
     if (!c6Config.onboardingComplete) startFallbackAp();
 }
+
+void c6NetworkSetPeerApLease(bool active) { peerApLeaseActive = active; }
+bool c6NetworkPeerApLeaseActive() { return peerApLeaseActive; }
 
 bool c6NetworkOnline() { return stationOnline(); }
 bool c6NetworkLinkWeak()
@@ -329,4 +341,5 @@ String c6NetworkStatus()
 
 bool c6NetworkApActive() { return apActive; }
 String c6NetworkApSsid() { return motFallbackApSsid(); }
+String c6NetworkApIp() { return apActive ? WiFi.softAPIP().toString() : String(); }
 String c6NetworkApPassword() { return activeApPassword(); }

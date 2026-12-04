@@ -3,9 +3,12 @@
 #include <ArduinoJson.h>
 #include <LittleFS.h>
 #include <MotAwsIot.h>
+#include <Preferences.h>
 #include <time.h>
 
 #include "c6_config.h"
+#include "c6_journey_energy.h"
+#include "c6_charge_journal.h"
 #include "telemetry/telemetry.h"
 
 #ifndef MOT_OFFLINE_CACHE_MAX_BYTES
@@ -24,7 +27,13 @@ constexpr uint32_t SPEED_INTERVAL_SECONDS = 60;
 constexpr uint32_t REPLAY_RETRY_MS = 30000;
 constexpr size_t REPLAY_BATCH_RECORDS = 8;
 
-enum class CachedSignal : uint8_t { Soc = 1, Speed = 2 };
+enum class CachedSignal : uint8_t {
+    Soc = 1,
+    Speed = 2,
+    SupplyVoltageBm2 = 3,
+    Trip = 4,
+    SupplyVoltageBm6 = 5,
+};
 
 struct CacheRecord {
     uint32_t magic;
@@ -53,6 +62,7 @@ struct CacheState {
     uint32_t rejectedCount = 0;
     uint32_t lastSocBucket = 0;
     uint32_t lastSpeedBucket = 0;
+    float lastTripKm = NAN;
     uint32_t lastReplayAttemptMs = 0;
     uint32_t pendingBatchCount = 0;
     uint64_t oldestSampleMs = 0;
@@ -80,7 +90,10 @@ bool validRecord(const CacheRecord &record)
     return record.magic == RECORD_MAGIC &&
            record.version == RECORD_VERSION &&
            (record.signal == static_cast<uint8_t>(CachedSignal::Soc) ||
-            record.signal == static_cast<uint8_t>(CachedSignal::Speed)) &&
+            record.signal == static_cast<uint8_t>(CachedSignal::Speed) ||
+            record.signal == static_cast<uint8_t>(CachedSignal::SupplyVoltageBm2) ||
+            record.signal == static_cast<uint8_t>(CachedSignal::SupplyVoltageBm6) ||
+            record.signal == static_cast<uint8_t>(CachedSignal::Trip)) &&
            record.sampledAtMs >= static_cast<int64_t>(MIN_VALID_UTC) * 1000 &&
            isfinite(record.value) && record.checksum == checksum(record);
 }
@@ -210,6 +223,12 @@ void sampleOffline()
     }
     state.speedWasActive = moving;
 
+    if (isfinite(telemetry.display.tripKm) &&
+        (!isfinite(state.lastTripKm) || telemetry.display.tripKm != state.lastTripKm)) {
+        if (append(CachedSignal::Trip, telemetry.display.tripKm, sampledAtMs))
+            state.lastTripKm = telemetry.display.tripKm;
+    }
+
     const uint32_t socBucket = nowSeconds - nowSeconds % SOC_INTERVAL_SECONDS;
     if ((moving || chargingActive()) && socBucket != state.lastSocBucket) {
         if (append(CachedSignal::Soc, telemetry.display.soc, sampledAtMs)) {
@@ -248,18 +267,39 @@ bool publishBatch(MotAwsIotClient &client)
     size_t count = 0;
     if (!readBatch(records, count)) return false;
 
+    // Supply-history recovery can append older BM2 samples behind newer
+    // SOC/speed records already in the journal. The backend contract requires
+    // chronological samples inside one envelope, while acknowledgement still
+    // removes the same first `count` journal records.
+    const String id = batchId(records, count);
+    for (size_t i = 1; i < count; ++i) {
+        const CacheRecord candidate = records[i];
+        size_t position = i;
+        while (position && records[position - 1].sampledAtMs > candidate.sampledAtMs) {
+            records[position] = records[position - 1];
+            --position;
+        }
+        records[position] = candidate;
+    }
+
     JsonDocument doc;
     doc["version"] = 1;
     doc["vehicleId"] = client.credentials().vehicleId;
-    const String id = batchId(records, count);
     doc["batchId"] = id;
     JsonArray samples = doc["samples"].to<JsonArray>();
     for (size_t i = 0; i < count; ++i) {
         JsonObject sample = samples.add<JsonObject>();
         sample["signal"] = records[i].signal == static_cast<uint8_t>(CachedSignal::Soc)
-            ? "soc" : "speed";
+            ? "soc" : records[i].signal == static_cast<uint8_t>(CachedSignal::Speed)
+                ? "speed" : records[i].signal == static_cast<uint8_t>(CachedSignal::Trip)
+                    ? "trip" : "supplyVoltage";
         sample["sampledAt"] = records[i].sampledAtMs;
         sample["value"] = records[i].value;
+        if (records[i].signal == static_cast<uint8_t>(CachedSignal::SupplyVoltageBm2)) {
+            sample["source"] = "bm2-history-backfill-v1";
+        } else if (records[i].signal == static_cast<uint8_t>(CachedSignal::SupplyVoltageBm6)) {
+            sample["source"] = "bm6-history-backfill-v1";
+        }
     }
     String payload;
     serializeJson(doc, payload);
@@ -378,6 +418,56 @@ void c6OfflineCachePurge()
     state.pendingBatchCount = 0;
     state.pendingBatchId = "";
     state.lastReplayResult = "purged";
+    Preferences preferences;
+    if (preferences.begin("mot-cache", false)) {
+        preferences.remove("supplyCursor");
+        preferences.remove("supplyBm6");
+        preferences.end();
+    }
+    c6JourneyBackfillPurge();
+    c6ChargeJournalPurge();
+}
+
+size_t c6OfflineCacheImportSupplyHistory(
+    const uint16_t *voltageCentiV,
+    size_t count,
+    uint32_t latestUtcSeconds,
+    C6SupplyHistorySource source)
+{
+    if (!voltageCentiV || !count || !state.mounted || !c6Config.offlineCacheEnabled ||
+        latestUtcSeconds < static_cast<uint32_t>(MIN_VALID_UTC)) return 0;
+
+    // The monitor records carry no absolute UTC. Anchor the newest record to
+    // the protocol cadence bucket so repeated
+    // overlapping reads resolve to the same DynamoDB key.
+    const uint32_t cadenceSeconds = source == C6SupplyHistorySource::Bm6 ? 1800U : 120U;
+    const char *cursorKey = source == C6SupplyHistorySource::Bm6 ? "supplyBm6" : "supplyCursor";
+    const CachedSignal cachedSignal = source == C6SupplyHistorySource::Bm6
+        ? CachedSignal::SupplyVoltageBm6 : CachedSignal::SupplyVoltageBm2;
+    const uint32_t latestBucket = latestUtcSeconds - latestUtcSeconds % cadenceSeconds;
+    Preferences preferences;
+    uint32_t cursor = 0;
+    const bool preferencesOpen = preferences.begin("mot-cache", false);
+    if (preferencesOpen) cursor = preferences.getUInt(cursorKey, 0);
+
+    size_t imported = 0;
+    uint32_t newestStored = cursor;
+    for (size_t index = 0; index < count; ++index) {
+        const uint32_t age = static_cast<uint32_t>((count - 1U - index) * cadenceSeconds);
+        if (age > latestBucket) continue;
+        const uint32_t bucket = latestBucket - age;
+        const uint16_t centiV = voltageCentiV[index];
+        if (bucket <= cursor || centiV < 600U || centiV > 1800U) continue;
+        if (!append(cachedSignal, centiV / 100.0f,
+                    static_cast<int64_t>(bucket) * 1000LL)) break;
+        newestStored = bucket;
+        ++imported;
+    }
+    if (preferencesOpen && newestStored > cursor) {
+        preferences.putUInt(cursorKey, newestStored);
+    }
+    if (preferencesOpen) preferences.end();
+    return imported;
 }
 
 String c6OfflineCacheStatusJson()

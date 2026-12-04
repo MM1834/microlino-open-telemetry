@@ -1,0 +1,6 @@
+#include "../../common/telemetry/telemetry.cpp"
+#include "../../common/decoders/decoder_standard_can_v1_pioneer.cpp"
+#include "../../common/decoders/decoder_standard_can_v2.cpp"
+#include "../../common/system/device_id.cpp"
+#include "../../common/web/local_web_security.cpp"
+#include "../../common/web/local_ota.cpp"
