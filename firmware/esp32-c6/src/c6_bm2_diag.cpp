@@ -1643,6 +1643,7 @@ bool c6Bm2DiagConnect() { return false; }
 bool c6Bm6DiagConnect() { return false; }
 void c6Bm2DiagDisconnect() {}
 bool c6Bm2DiagRequestHistory() { return false; }
+bool c6Bm6DiagRequestHistory() { return false; }
 void c6Bm2DiagDumpHistory() {}
 String c6Bm2DiagStatusJson() { return "{\"enabled\":false}"; }
 String c6Bm2PairingJson() { return "{\"active\":false,\"remainingSeconds\":0,\"candidates\":[]}"; }
