@@ -13,6 +13,32 @@
 This backlog contains relevant work that is not part of the immediate active
 delivery. Moving an item into `WORK_ORDER` requires an explicit priority decision.
 
+## C6 N16 BLE, Wi-Fi and TLS resource interaction
+
+Investigate intermittent AWS connection failures and potential interactions
+between BLE display traffic, sensor scanning, Wi-Fi transitions and TLS.
+Track heap allocation and lifetime, fragmentation, and concurrent access
+to shared network clients and buffers across tasks.
+
+Pioneer on REV74/REV77 and B.025 on REV77 showed repeated `rc=-2` and TLS
+`-1` failures after about 18 seconds, including attempts with the display
+disconnected. B.025 also completed cold starts and both hotspot transitions
+with the display connected. A restart restored AWS in some runs. The logs
+do not establish a BLE, heap or TLS root cause. ABRP TLS heap stability is
+tracked separately in [Work Order](WORK_ORDER.md).
+
+Capture Runtime Diagnostics before a reboot or opening USB serial. Compare
+successful and failed runs on the same adapter and network. Record BLE scan
+and connection timing, Wi-Fi and DNS/TCP/TLS/MQTT milestones, total free heap
+and largest allocatable internal block at each stage, and which task owns
+each network client. Include cold start and repeated reconnect tests.
+
+If the measurements point to a limitation of the current Arduino-ESP32
+stack, evaluate a bounded prototype using native ESP-IDF on the same hardware
+and compare reconnect reliability, memory use and BLE/Wi-Fi coexistence.
+Assess parity for receive-only CAN, MOT Display, AWS/MQTT, WebUI, OTA and
+persistent data before deciding whether to migrate.
+
 ## Production data-use and privacy terms
 
 Before the production/public go-live after the MOT pilot phase, define and publish a versioned
