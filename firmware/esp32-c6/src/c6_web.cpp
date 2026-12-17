@@ -1,4 +1,5 @@
 #include "c6_web.h"
+#include "c6_ina226.h"
 
 #include <Arduino.h>
 #include <WebServer.h>
@@ -194,6 +195,17 @@ String diagnosticsJson()
         millis() - telemetry.display.lastUpdateMs <= 5000 &&
         telemetry.display.speedKmh > 1.0f;
     out += ",\"gps\":" + c6GpsStatusJson(gpsMoving);
+#ifdef MOT_INA226_TEST
+    const uint16_t obdMv = c6Ina226VehicleMillivolts();
+    const uint32_t obdAge = c6Ina226SampleAgeMs();
+    out += ",\"obdVoltage\":{\"source\":\"ina226\",\"valid\":";
+    out += obdMv ? "true" : "false";
+    out += ",\"voltageV\":";
+    out += obdMv ? String(obdMv / 1000.0f, 3) : String("null");
+    out += ",\"ageMs\":";
+    out += obdAge != UINT32_MAX ? String(obdAge) : String("null");
+    out += "}";
+#endif
     out += ",\"aws\":\"" + jsonEscape(c6AwsStatus()) + "\"";
     out += ",\"localMqtt\":" + c6LocalMqttStatusJson();
     out += ",\"offlineCache\":" + c6OfflineCacheStatusJson();

@@ -261,6 +261,8 @@
           <small id="vehicle-supply-updated" class="muted vehicle-supply-note">Stand: unbekannt</small>
           <small id="vehicle-supply-source" class="muted vehicle-supply-note">Quelle: nicht verfügbar</small>
           <div class="vehicle-supply-grid">
+            <div><label>Quelle: OBD</label><strong id="vehicle-obd-voltage">--</strong>
+              <small id="vehicle-obd-voltage-status" class="muted"></small></div>
             <div><label>BM6 Temperatur</label><strong id="vehicle-supply-temperature">--</strong></div>
             <div><label>GEL Warnbereich</label><strong>11,80–12,19 V / 14,21–14,40 V</strong></div>
             <div><label>Alarm</label><strong>&lt; 11,80 V / &gt; 14,40 V</strong></div>
@@ -336,6 +338,7 @@
     <div class="history-mini" data-layout-id="history-supply">
       <h3>12-V-Bordnetz Verlauf</h3>
       <div id="supply-history-status" class="history-series-status" aria-live="polite"></div>
+      <div id="supply-history-values" class="history-series-status"></div>
       <div class="history-chart-wrap">
         <div id="supply-history-empty" class="history-empty">Noch keine 12-V-History vorhanden.</div>
         <canvas id="supply-history-chart" aria-label="Verlauf der 12-V-Bordnetzspannung"></canvas>
@@ -437,7 +440,7 @@
   <script src="js/app.js?v=20261203-ble-status2"></script>
   <script src="js/history/history-db.js"></script>
   <script src="js/history/history-recorder.js?v=20260924-mot-lite-soc1"></script>
-  <script src="js/history/history-chart.js?v=20261130-supply-axis1"></script>
+  <script src="js/history/history-chart.js?v=20261217-obd-history2"></script>
   <script src="js/history/history-export.js"></script>
   <script src="js/history/history-debug.js"></script>
 </body>

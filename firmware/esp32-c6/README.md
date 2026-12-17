@@ -325,3 +325,23 @@ station connection stops the AP; loss of both configured networks restores it.
 
 For the 4 MB XIAO, run `python3 tools/check_c6_flash_gate.py` after building
 `xiao-esp32c6`. The maintained gate is 85% of one OTA application slot.
+
+## INA226 bench test (N16 only)
+
+Build with `pio run -e nanoesp32c6-n16-ina226-test` from this directory.
+This image is not a PROD release and does not accept remote OTA jobs.
+Connect INA226 VCC to 3V3, GND to GND, SDA to GPIO10 and SCL to GPIO11.
+The breakout must use I²C address 0x40 and pull-ups to 3V3. The USB serial
+console reports VBUS every five seconds. Updated S3 Long and 1.85C displays
+can read the optional encrypted BLE value and show it as **OBD 12 V**,
+independently of BatMon voltage, alarms and history.
+
+The separate `nanoesp32c6-n16-ina226-aws-test` environment adds
+`vehicle/board_voltage_v` and `vehicle/board_voltage_valid` to the AWS state
+envelope. Deploy and verify the matching State-Ingest allowlist before using
+this image on production AWS; an older allowlist can reject the entire
+envelope. No local MQTT or cloud history changes are included.
+Start with the measurement input disconnected, then use a bench supply and
+verify the breakout's VBUS terminal before connecting it. Do not attach an
+unprotected breakout to the vehicle. Compare minimum free heap and largest
+free block against the same build baseline under BLE and OTA load.

@@ -1137,6 +1137,16 @@
     return value === true || Number(value) === 1 || String(value).toLowerCase() === 'true';
   }
   function renderSupplyVoltage() {
+    const obdVoltage = Number(state.values['vehicle/board_voltage_v']);
+    const obdAt = parseTimestampMs(state.metadata['vehicle/board_voltage_v']?.receivedAt);
+    const obdFresh = topicTrue(state.values['vehicle/board_voltage_valid']) &&
+      Number.isFinite(obdVoltage) && obdVoltage >= 6 && obdVoltage <= 18 &&
+      obdAt > 0 && Date.now() - obdAt <= 120000;
+    const obdLow = obdFresh && obdVoltage < 12.5;
+    setText('vehicle-obd-voltage', obdFresh ? `${fmtNum(obdVoltage, 2)} V` : '--');
+    setText('vehicle-obd-voltage-status', obdLow ? translate('Spannung niedrig') : '');
+    const obdEl = document.getElementById('vehicle-obd-voltage');
+    if (obdEl) obdEl.style.color = obdLow ? '#ff4949' : '';
     const voltage = Number(state.values['system/supply_voltage']);
     const receivedAt = parseTimestampMs(state.metadata['system/supply_voltage']?.receivedAt);
     const explicitValid = state.values['system/supply_voltage_valid'];
@@ -1338,6 +1348,7 @@
         break;
       case 'system/uptime': case 'system/uptime_sec': setText('uptime', uptime(val)); break;
       case 'system/supply_voltage': case 'system/supply_undervoltage': case 'system/supply_overvoltage':
+      case 'vehicle/board_voltage_v': case 'vehicle/board_voltage_valid':
       case 'system/supply_voltage_source': case 'system/supply_voltage_source_age_s':
       case 'system/supply_voltage_valid': case 'system/supply_voltage_stale': renderSupplyVoltage(); break;
       case 'system/supply_temperature_c': case 'system/supply_temperature_valid':

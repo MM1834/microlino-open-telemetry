@@ -1,5 +1,9 @@
 #pragma once
 
+#include <stdint.h>
+
+uint16_t motBleClientVehicleMillivolts();
+
 #include <Arduino.h>
 
 #include "display/mot_display_ble_protocol.h"

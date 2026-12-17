@@ -2,6 +2,58 @@
 #include <esp_heap_caps.h>
 #include <esp_system.h>
 #include <time.h>
+#include <atomic>
+#include "c6_ina226.h"
+
+namespace {
+std::atomic<uint16_t> inaVehicleMillivolts{0};
+std::atomic<uint32_t> inaVehicleSampleMs{0};
+}
+
+uint32_t c6Ina226SampleAgeMs()
+{
+    const auto sampledAt = inaVehicleSampleMs.load(std::memory_order_relaxed);
+    return sampledAt ? millis() - sampledAt : UINT32_MAX;
+}
+
+uint16_t c6Ina226VehicleMillivolts()
+{
+    if (c6Ina226SampleAgeMs() > 12000U)
+        return 0;
+    return inaVehicleMillivolts.load(std::memory_order_relaxed);
+}
+
+#if defined(MOT_INA226_TEST)
+#include <Wire.h>
+
+namespace {
+constexpr uint8_t InaAddress = 0x40;
+bool inaBusReady = false;
+uint32_t inaLastPollMs = 0;
+
+void pollIna226()
+{
+    const uint32_t now = millis();
+    if (!inaBusReady || now - inaLastPollMs < 5000U) return;
+    inaLastPollMs = now;
+    Wire.beginTransmission(InaAddress);
+    Wire.write(uint8_t{0x02}); // Bus-voltage register, 1.25 mV/bit.
+    if (Wire.endTransmission(false) != 0 ||
+        Wire.requestFrom(InaAddress, size_t{2}) != 2) {
+        inaVehicleMillivolts.store(0, std::memory_order_relaxed);
+        Serial.println("INA226: no reading (check address 0x40 and wiring)");
+        return;
+    }
+    const uint16_t high = Wire.read();
+    const uint16_t raw = (high << 8) | uint16_t(Wire.read());
+    inaVehicleMillivolts.store(raw >= 4800U && raw <= 14400U
+        ? uint16_t((uint32_t(raw) * 5U + 2U) / 4U) : 0,
+        std::memory_order_relaxed);
+    inaVehicleSampleMs.store(now, std::memory_order_relaxed);
+    Serial.printf("INA226: %.3f V\n", raw * 0.00125);
+}
+}
+#endif
 
 #include "c6_board.h"
 #include "c6_abrp.h"
@@ -496,6 +548,11 @@ void setup()
         c6StatusLedSetError(true);
     }
     c6GpsSetup();
+#if defined(MOT_INA226_TEST)
+    inaBusReady = Wire.begin(10, 11, 100000);
+    Wire.setTimeOut(10);
+    Serial.println(inaBusReady ? "INA226 test: SDA GPIO10, SCL GPIO11" : "INA226 test: I2C init failed");
+#endif
     c6NetworkSetup();
     c6WebSetup();
     c6AwsSetup();
@@ -519,6 +576,10 @@ void loop()
     c6JourneyEnergyLoop();
     c6ChargeJournalLoop();
     c6GpsLoop();
+#if defined(MOT_INA226_TEST)
+    if (!c6DisplayWifiOtaExclusiveMode() && !c6RemoteOtaPriorityPending())
+        pollIna226();
+#endif
     c6TelemetryCadenceUpdate();
     c6NetworkLoop();
     if (!c6DisplayWifiOtaExclusiveMode()) {

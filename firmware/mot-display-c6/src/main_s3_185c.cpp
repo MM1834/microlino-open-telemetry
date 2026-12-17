@@ -983,11 +983,11 @@ void updateVehicleBoardPage() {
       : warning ? textFor("GEL PRUEFEN", "CHECK GEL", "VERIFIER GEL", "CONTROLLA GEL")
       : voltageStale ? textFor("LETZTER WERT", "LAST VALUE", "DERNIERE VALEUR", "ULTIMO VALORE")
       : voltage ? "GEL OK" : "--";
-  const String body = "VL " + pressure(MotDisplayBle::kTyreFrontLeftValid, 0) +
+  String body = "VL " + pressure(MotDisplayBle::kTyreFrontLeftValid, 0) +
       "   VR " + pressure(MotDisplayBle::kTyreFrontRightValid, 1) + " bar\n" +
       "HL " + pressure(MotDisplayBle::kTyreRearLeftValid, 2) +
       "   HR " + pressure(MotDisplayBle::kTyreRearRightValid, 3) + " bar\n\n" +
-      "12 V  " + (voltage ? String(packet.voltageCentiV / 100.0f, 2) : "--") + " V    " +
+      "BatMon " + (voltage ? String(packet.voltageCentiV / 100.0f, 2) : "--") + " V    " +
       "MIN " + (bounds ? String(packet.minimumCentiV / 100.0f, 2) : "--") + "  " +
       "MAX " + (bounds ? String(packet.maximumCentiV / 100.0f, 2) : "--") +
       "\n" + state + "   BM6 " +
@@ -997,6 +997,8 @@ void updateVehicleBoardPage() {
            MotDisplayBle::kTyreRearLeftStale | MotDisplayBle::kTyreRearRightStale))
           ? String("   * ") + textFor("LETZTER WERT", "LAST VALUE", "DERNIERE VALEUR", "ULTIMO VALORE")
           : "");
+  if (const uint16_t mv = motBleClientVehicleMillivolts())
+    body += String("\nOBD 12 V  ") + String(mv / 1000.0F, 2) + " V";
   lv_label_set_text(vehicleBoardBody, body.c_str());
   lv_obj_set_style_text_color(vehicleBoardBody, lv_color_hex(voltageColor), 0);
 
@@ -1421,6 +1423,12 @@ void updatePowerPage() {
       regenerating ? &lv_font_montserrat_16 : &lv_font_montserrat_20, 0);
   lv_label_set_text(stateLabel, telemetryFresh ? flowLabel(telemetry) : motBleClientStatus());
   lv_obj_set_style_text_color(stateLabel, lv_color_hex(accent), 0);
+  if (const uint16_t mv = motBleClientVehicleMillivolts()) {
+    const String status = String(telemetryFresh ? flowLabel(telemetry) : motBleClientStatus()) +
+        " | " + String(mv / 1000.0F, 2) + " V";
+    lv_label_set_text(stateLabel, status.c_str());
+    if (mv < 12500) lv_obj_set_style_text_color(stateLabel, lv_color_hex(kAlarm), 0);
+  }
 
   const bool speedValid = drivingFresh && (driving.flags & MotDisplayBle::kDrivingSpeedValid);
   if (speedValid) {

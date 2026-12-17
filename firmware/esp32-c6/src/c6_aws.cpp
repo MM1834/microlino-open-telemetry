@@ -1,4 +1,5 @@
 #include "c6_aws.h"
+#include "c6_ina226.h"
 
 #include <ArduinoJson.h>
 #include <math.h>
@@ -184,6 +185,12 @@ bool publishTelemetry()
     document["sequence"] = ++telemetrySequence;
     document["sampledAt"] = static_cast<uint64_t>(time(nullptr)) * 1000ULL;
     JsonObject values = document["values"].to<JsonObject>();
+#if defined(MOT_INA226_TEST) && defined(MOT_INA226_AWS)
+    const uint16_t vehicleMillivolts = c6Ina226VehicleMillivolts();
+    values["vehicle/board_voltage_valid"] = vehicleMillivolts != 0;
+    if (vehicleMillivolts)
+        values["vehicle/board_voltage_v"] = vehicleMillivolts / 1000.0f;
+#endif
     const String currentSoftwareFingerprint = softwareVersionFingerprint();
     const bool softwareVersionsIncluded = !currentSoftwareFingerprint.isEmpty() &&
         (lastSoftwareVersionPublishMs == 0 ||

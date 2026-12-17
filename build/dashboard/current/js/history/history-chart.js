@@ -149,30 +149,49 @@ async function render(hours=currentRangeHours){
     sample.supplyVoltage!==null&&sample.supplyVoltage!==undefined&&
     Number.isFinite(Number(sample.supplyVoltage))
   );
+  const hasObd=samples.some(sample=>sample.obdVoltage!=null&&Number.isFinite(Number(sample.obdVoltage)));
+  const hasSupply=supplyPoints.length>0;
   renderSeries({
     canvasId:"supply-history-chart",
     emptyId:"supply-history-empty",
-    samples:supplyPoints,
-    field:"supplyVoltage",
-    label:"12-V-Bordnetz",
+    samples,
+    field:hasSupply?"supplyVoltage":"obdVoltage",
+    hideLatest:true,
+    label:hasSupply?"12-V-Bordnetz":"OBD",
+    secondary:hasSupply&&hasObd?{field:"obdVoltage",label:"OBD",color:"#38bdf8",dash:[6,4]}:null,
     unit:"V",
     min:null,
     max:null,
     minAxisSpan:0.4,
-    color:"#22c55e",
+    color:hasSupply?"#22c55e":"#38bdf8",
     decimals:2,
     axisDecimals:1,
     rangeHours:hours,
     resolutionSeconds
   });
   const supplyStatus=document.getElementById("supply-history-status");
+  const supplyValues=document.getElementById("supply-history-values");
+  if(supplyValues){
+    const latest=(field)=>samples.reduce((best,point)=>
+      point[field]!=null&&Number.isFinite(Number(point[field]))&&
+      (!best||Number(point.ts)>=Number(best.ts))?point:best,null);
+    const bat=latest("supplyVoltage");
+    const obd=latest("obdVoltage");
+    const fmt=new Intl.NumberFormat(activeLocale(),{minimumFractionDigits:2,maximumFractionDigits:2});
+    supplyValues.textContent=[
+      bat?`${translated("12-V-Bordnetz")}: ${fmt.format(Number(bat.supplyVoltage))} V`:"",
+      obd?`OBD: ${fmt.format(Number(obd.obdVoltage))} V`:""
+    ].filter(Boolean).join(" · ");
+    supplyValues.hidden=!supplyValues.textContent;
+  }
   if(supplyStatus){
     const source=[...supplyPoints].reverse().find(point=>point.supplySource)?.supplySource;
-    const text=source==="bm2_ble"
-      ?"Quelle: BM2-Batteriemonitor"
+    const text=source==="bm2_ble"||source==="bm6_ble"
+      ?"Quelle: Batteriemonitor"
       :source==="bm2_ble_history"?"Quelle: rekonstruierte BM2-History (2-Minuten-Raster)"
+      :source==="bm6_ble_history"?"Quelle: rekonstruierte BM6-History (30-Minuten-Raster)"
       :source==="adapter_adc"?"Quelle: Adaptermessung":"";
-    supplyStatus.textContent=window.MOT_I18N?.translate?.(text)||text;
+    supplyStatus.textContent=[window.MOT_I18N?.translate?.(text)||text,hasObd?"OBD":""].filter(Boolean).join(" · ");
   }
 
   const meta=document.getElementById("soc-history-meta");
@@ -558,7 +577,7 @@ function draw(canvas,points,o){
   const secondaryLabel=secondaryLatest
     ?` · ${o.secondary.label}: ${Number(secondaryLatest[o.secondary.field]).toFixed(o.decimals??0)}${o.unit?" "+o.unit:""}`
     :"";
-  ctx.fillText(`${o.label}: ${latestValue}${o.unit?" "+o.unit:""}${secondaryLabel}`,w-R,T+14);
+  if(!o.hideLatest) ctx.fillText(`${o.label}: ${latestValue}${o.unit?" "+o.unit:""}${secondaryLabel}`,w-R,T+14);
 
   ctx.fillStyle="rgba(148,163,184,.9)";
   ctx.font="11px system-ui";

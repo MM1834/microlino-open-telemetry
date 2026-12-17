@@ -77,6 +77,9 @@ BLERemoteCharacteristic *journeyAltitudeCharacteristic = nullptr;
 BLERemoteCharacteristic *locationCharacteristic = nullptr;
 BLERemoteCharacteristic *vehicleBoardNetworkCharacteristic = nullptr;
 BLERemoteCharacteristic *vehicleBoardTemperatureCharacteristic = nullptr;
+BLERemoteCharacteristic *vehicleIna226VoltageCharacteristic = nullptr;
+uint16_t vehicleIna226Mv = 0;
+uint32_t vehicleIna226At = 0;
 BLERemoteCharacteristic *softwareVersionsCharacteristic = nullptr;
 BLERemoteCharacteristic *rangeEstimateCharacteristic = nullptr;
 BLERemoteCharacteristic *otaManifestCharacteristic = nullptr;
@@ -123,7 +126,7 @@ uint32_t lastStatusPollMs = 0;
 uint32_t lastManifestPollMs = 0;
 uint8_t optionalPollIndex = 0;
 constexpr uint32_t kOptionalPollIntervalMs = 450;
-constexpr uint8_t kOptionalPollSlots = 8;
+constexpr uint8_t kOptionalPollSlots = 9;
 // A complete polling round plus headroom for other reads on the same link.
 constexpr uint32_t kOptionalRecordFreshMs =
     kOptionalPollIntervalMs * kOptionalPollSlots + 2400;
@@ -1015,6 +1018,16 @@ void vehicleBoardNetworkNotificationCallback(BLERemoteCharacteristic *, uint8_t 
     acceptVehicleBoardNetwork(data, length);
 }
 
+void acceptVehicleIna226(const uint8_t *data, size_t length)
+{
+    if (!data || length != 2) return;
+    const uint16_t mv = data[0] | (uint16_t(data[1]) << 8);
+    portENTER_CRITICAL(&packetMux);
+    vehicleIna226Mv = (mv >= 6000 && mv <= 18000) ? mv : 0;
+    vehicleIna226At = millis();
+    portEXIT_CRITICAL(&packetMux);
+}
+
 void acceptVehicleBoardTemperature(const uint8_t *data, size_t length)
 {
     if (!data || length != sizeof(MotDisplayBle::VehicleBoardTemperatureV1)) return;
@@ -1118,6 +1131,10 @@ class ClientCallbacks final : public BLEClientCallbacks {
         locationCharacteristic = nullptr;
         vehicleBoardNetworkCharacteristic = nullptr;
         vehicleBoardTemperatureCharacteristic = nullptr;
+        vehicleIna226VoltageCharacteristic = nullptr;
+        portENTER_CRITICAL(&packetMux);
+        vehicleIna226Mv = 0;
+        portEXIT_CRITICAL(&packetMux);
         softwareVersionsCharacteristic = nullptr;
         rangeEstimateCharacteristic = nullptr;
         otaManifestCharacteristic = nullptr;
@@ -1367,6 +1384,8 @@ bool connectToCandidate(BLEAdvertisedDevice *target)
     // were already allocated. Its absence is expected with older adapters.
     vehicleBoardTemperatureCharacteristic = service->getCharacteristic(
         BLEUUID(MotDisplayBle::kVehicleBoardTemperatureUuid));
+    vehicleIna226VoltageCharacteristic = service->getCharacteristic(
+        BLEUUID(MotDisplayBle::kVehicleIna226VoltageUuid));
     if (vehicleBoardTemperatureCharacteristic &&
         vehicleBoardTemperatureCharacteristic->canRead()) {
         const auto value = vehicleBoardTemperatureCharacteristic->readValue();
@@ -1632,6 +1651,8 @@ void pollWorker(void *)
                     }
                     portEXIT_CRITICAL(&packetMux);
                     break;
+                case 8: characteristic = vehicleIna226VoltageCharacteristic;
+                        accept = acceptVehicleIna226; break;
                 default: characteristic = rangeEstimateCharacteristic;
                          accept = acceptRangeEstimate; break;
             }
@@ -1870,6 +1891,13 @@ void motBleClientLoop()
                                             value.length());
                     }
                     break;
+                case 8:
+                    if (vehicleIna226VoltageCharacteristic) {
+                        const auto value = vehicleIna226VoltageCharacteristic->readValue();
+                        acceptVehicleIna226(reinterpret_cast<const uint8_t *>(value.c_str()),
+                                            value.length());
+                    }
+                    break;
             }
         }
 #endif
@@ -1995,6 +2023,15 @@ bool motBleClientLatestVehicleBoardNetwork(MotDisplayBle::VehicleBoardNetworkV1 
 #endif
     return receivedAgeMs <= freshMs && MotDisplayBle::valid(packet) &&
         packet.historyCount <= MotDisplayBle::kBoardVoltageHistorySamples;
+}
+
+uint16_t motBleClientVehicleMillivolts()
+{
+    portENTER_CRITICAL(&packetMux);
+    const uint16_t mv = vehicleIna226Mv;
+    const uint32_t at = vehicleIna226At;
+    portEXIT_CRITICAL(&packetMux);
+    return millis() - at <= 12000U ? mv : 0;
 }
 
 bool motBleClientLatestVehicleBoardTemperature(

@@ -1,4 +1,5 @@
 #include "c6_display_ble.h"
+#include "c6_ina226.h"
 
 #ifdef MOT_DISPLAY_BLE
 
@@ -54,6 +55,9 @@ BLECharacteristic *journeyAltitudeCharacteristic = nullptr;
 BLECharacteristic *locationCharacteristic = nullptr;
 BLECharacteristic *vehicleBoardNetworkCharacteristic = nullptr;
 BLECharacteristic *vehicleBoardTemperatureCharacteristic = nullptr;
+#ifdef MOT_INA226_TEST
+BLECharacteristic *vehicleIna226VoltageCharacteristic = nullptr;
+#endif
 BLECharacteristic *softwareVersionsCharacteristic = nullptr;
 BLECharacteristic *rangeEstimateCharacteristic = nullptr;
 BLECharacteristic *otaManifestCharacteristic = nullptr;
@@ -1010,6 +1014,13 @@ void c6DisplayBleSetup()
     locationCharacteristic->setAccessPermissions(ESP_GATT_PERM_READ_ENCRYPTED);
     vehicleBoardNetworkCharacteristic->setAccessPermissions(ESP_GATT_PERM_READ_ENCRYPTED);
     vehicleBoardTemperatureCharacteristic->setAccessPermissions(ESP_GATT_PERM_READ_ENCRYPTED);
+#ifdef MOT_INA226_TEST
+    vehicleIna226VoltageCharacteristic = service->createCharacteristic(
+        MotDisplayBle::kVehicleIna226VoltageUuid, BLECharacteristic::PROPERTY_READ);
+    vehicleIna226VoltageCharacteristic->setAccessPermissions(ESP_GATT_PERM_READ_ENCRYPTED);
+    uint8_t unavailable[2] = {};
+    vehicleIna226VoltageCharacteristic->setValue(unavailable, sizeof(unavailable));
+#endif
     softwareVersionsCharacteristic->setAccessPermissions(ESP_GATT_PERM_READ_ENCRYPTED);
     rangeEstimateCharacteristic->setAccessPermissions(ESP_GATT_PERM_READ_ENCRYPTED);
     displayIdentityCharacteristic->setAccessPermissions(ESP_GATT_PERM_WRITE_ENCRYPTED);
@@ -1188,6 +1199,11 @@ void c6DisplayBleLoop()
             reinterpret_cast<uint8_t *>(&vehicleBoardNetwork), sizeof(vehicleBoardNetwork));
         MotDisplayBle::VehicleBoardTemperatureV1 vehicleBoardTemperature =
             makeVehicleBoardTemperature();
+#ifdef MOT_INA226_TEST
+        const uint16_t vehicleMv = c6Ina226VehicleMillivolts();
+        uint8_t vehicleVoltage[] = {uint8_t(vehicleMv), uint8_t(vehicleMv >> 8)};
+        vehicleIna226VoltageCharacteristic->setValue(vehicleVoltage, sizeof(vehicleVoltage));
+#endif
         vehicleBoardTemperatureCharacteristic->setValue(
             reinterpret_cast<uint8_t *>(&vehicleBoardTemperature),
             sizeof(vehicleBoardTemperature));

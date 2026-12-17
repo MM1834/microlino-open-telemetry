@@ -632,6 +632,7 @@ Resources:
               "charging/plugged": ("plugged", history_core_interval),
               "charging/power_signed": ("power", history_motion_interval),
               "system/supply_voltage": ("supplyVoltage", 300),
+              "vehicle/board_voltage_v": ("obdVoltage", 300),
               "system/supply_voltage_source": ("supplySource", 300),
               "display/speed_kmh": ("speed", history_motion_interval),
               "display/speed": ("speed", history_motion_interval),
@@ -672,6 +673,8 @@ Resources:
               "journey/energy_regen_wh": "number",
               "journey/regen_peak_w": "number",
               "system/supply_voltage": "number",
+              "vehicle/board_voltage_v": "number",
+              "vehicle/board_voltage_valid": "boolean",
               "system/supply_undervoltage": "boolean",
               "system/supply_overvoltage": "boolean",
               "system/supply_voltage_source": "string",
@@ -756,6 +759,8 @@ Resources:
               ):
                   return False
               signal = HISTORY_SIGNALS[topic_suffix][0]
+              if signal == "obdVoltage" and vehicle_id != "pioneer":
+                  return False
               return signal not in ("speed", "power") or history_motion_enabled
 
           def is_debug_candidate(vehicle_id, topic_suffix, value, received_at):
@@ -813,6 +818,8 @@ Resources:
               if signal not in ("charging", "plugged", "supplySource") and not isinstance(value, (int, Decimal)):
                   return False
               if signal == "odometer" and value == previous_value:
+                  return False
+              if signal == "obdVoltage" and (isinstance(value, bool) or not 6 <= value <= 18):
                   return False
               received_seconds = received_at // 1000
               bucket = received_seconds - (received_seconds % interval_seconds)
@@ -2200,6 +2207,8 @@ Resources:
 
           def load_history(vehicle_id, since_ms, until_ms, resolution_seconds):
               signals = ("soc", "socInternal", "charging", "plugged", "speed", "power", "supplyVoltage", "supplySource")
+              if vehicle_id == "pioneer":
+                  signals += ("obdVoltage",)
               buckets = {}
               aggregate_buckets = {}
               for signal in signals:

@@ -7,6 +7,13 @@
     "charging/is_charging": true,
     "bms/pack_power_w": 1369
   },
+  "INA226 and independent BatMon": {
+    "display/soc": 42,
+    "vehicle/board_voltage_v": 12.4,
+    "vehicle/board_voltage_valid": true,
+    "system/supply_voltage": 12.8,
+    "system/supply_voltage_valid": true
+  },
   "REV74 with BM6 temperature": {
     "display/soc": 96,
     "display/speed_kmh": 0,

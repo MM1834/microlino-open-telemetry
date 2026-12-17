@@ -998,6 +998,13 @@ void updateHome() {
   } else {
     lv_label_set_text(stateLabel, connection);
   }
+  lv_obj_set_style_text_color(stateLabel, lv_color_hex(kMuted), 0);
+  if (const uint16_t mv = motBleClientVehicleMillivolts()) {
+    const String status = String(lv_label_get_text(stateLabel)) +
+        " | " + String(mv / 1000.0F, 2) + " V";
+    lv_label_set_text(stateLabel, status.c_str());
+    if (mv < 12500) lv_obj_set_style_text_color(stateLabel, lv_color_hex(kRed), 0);
+  }
 }
 
 void updateDetail() {
@@ -1120,7 +1127,8 @@ void updateDetail() {
       } else if (detailSubpage == 1) {
         lv_obj_set_width(detailBody, 260);
         if (hasBoard) {
-          body = String("12 V AKTUELL\n") + String(board.voltageCentiV / 100.0F, 2) + " V";
+          body = String("BatMon  ") + ((board.flags & MotDisplayBle::kBoardVoltageValid)
+              ? String(board.voltageCentiV / 100.0F, 2) + " V" : "--");
           if (board.flags & MotDisplayBle::kBoardVoltageBoundsValid)
             body += String("\nMIN ") + String(board.minimumCentiV / 100.0F, 2) +
                 " V   MAX " + String(board.maximumCentiV / 100.0F, 2) + " V";
@@ -1129,6 +1137,8 @@ void updateDetail() {
                   ? String(boardTemperature.temperatureDeciC / 10.0F, 1) + " C"
                   : "-- C");
         } else body = "12-V-Daten noch nicht verfuegbar";
+        if (const uint16_t mv = motBleClientVehicleMillivolts())
+          body = String("OBD 12 V  ") + String(mv / 1000.0F, 2) + " V\n" + body;
         if ((board.flags & MotDisplayBle::kBoardVoltageHistoryValid) && board.historyCount) {
           lv_obj_remove_flag(vehicleChart, LV_OBJ_FLAG_HIDDEN);
           for (uint8_t i = 0; i < MotDisplayBle::kBoardVoltageHistorySamples; ++i) {
@@ -1332,8 +1342,11 @@ void updateDetail() {
           lv_color_hex(left == "<" ? kGreen : 0x26323A), 0);
       lv_obj_set_style_text_color(emergencyRight,
           lv_color_hex(right == ">" ? kGreen : 0x26323A), 0);
-      lv_label_set_text(emergencyTop,
-          (parking + "     SOC " + soc + "     " + gear).c_str());
+      const uint16_t mv = motBleClientVehicleMillivolts();
+      const String top = parking + "     SOC " + soc + "     " + gear +
+          (mv ? String("    ") + String(mv / 1000.0F, 2) + " V" : String());
+      lv_label_set_text(emergencyTop, top.c_str());
+      lv_obj_set_style_text_color(emergencyTop, lv_color_hex(mv && mv < 12500 ? kRed : kText), 0);
       lv_label_set_text(emergencySpeed, speed.c_str());
       lv_label_set_text(emergencySpeedUnit, unit.c_str());
       lv_label_set_text(emergencyPower, power.c_str());
