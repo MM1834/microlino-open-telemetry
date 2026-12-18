@@ -436,14 +436,17 @@
 .vehicle-supply-grid label,.vehicle-supply-grid strong{display:block;overflow-wrap:anywhere}
 .vehicle-supply-note{display:block;margin-top:7px}
 .board-network-reading{display:flex;align-items:flex-start;flex-direction:column;gap:8px;margin:22px 0}
-.board-network-reading>strong{font-size:clamp(2.6rem,5vw,4rem);line-height:1;color:#20d9b5}
+.board-network-source{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;font-size:1.1rem}
+.board-network-source>strong{font-size:1.25rem;color:#20d9b5}
+.board-network-source>strong[data-voltage-state="warning"]{color:#ffd447}
+.board-network-source>strong[data-voltage-state="alarm"]{color:#ff5252}
+.board-network-source>strong[data-voltage-state="unknown"],.board-network-status[data-voltage-state="unknown"]{color:#94a3b8}
 .board-network-status{font-size:1.05rem;font-weight:700;color:#20d9b5}
 .board-network-status.warning-text{color:#ffd447}
 .board-network-status.alarm-text{color:#ff5252}
 .board-network-panel[data-voltage-state="warning"]{border-color:rgba(255,212,71,.7)}
 .board-network-panel[data-voltage-state="alarm"]{border-color:rgba(255,82,82,.85)}
 .board-network-panel[data-voltage-stale="true"]{border-style:dashed;background:rgba(255,255,255,.012)}
-@media(max-width:640px){.board-network-reading>strong{font-size:3.25rem}}
 .warning-text{color:var(--amber)!important}
 @media(max-width:520px){.vehicle-supply-grid{grid-template-columns:1fr}}
 .tyre-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}

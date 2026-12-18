@@ -1136,17 +1136,27 @@
   function topicTrue(value) {
     return value === true || Number(value) === 1 || String(value).toLowerCase() === 'true';
   }
+  function renderStartVoltage() {
+    const startVoltage = Number(state.values['vehicle/board_voltage_start_v']);
+    const startValid = Number.isFinite(startVoltage) && startVoltage >= 6 && startVoltage <= 18;
+    const startAt = parseTimestampMs(state.metadata['vehicle/board_voltage_start_v']?.receivedAt);
+    const startStale = startValid && (!startAt || Date.now() - startAt > SUPPLY_STALE_MS);
+    setText('vehicle-obd-start-label', translate(startStale ? 'Letzte Startspannung' : 'OBD-Startspannung'));
+    const startLow = startValid && !startStale && topicTrue(state.values['vehicle/board_voltage_start_low']);
+    setText('vehicle-obd-start-voltage', startValid ? `${fmtNum(startVoltage, 2)} V` : '--');
+    setText('vehicle-obd-start-status', startLow ? translate('Spannung niedrig') : '');
+    const startEl = document.getElementById('vehicle-obd-start-voltage');
+    if (startEl) startEl.style.color = startLow ? '#ff4949' : '';
+  }
   function renderSupplyVoltage() {
     const obdVoltage = Number(state.values['vehicle/board_voltage_v']);
     const obdAt = parseTimestampMs(state.metadata['vehicle/board_voltage_v']?.receivedAt);
-    const obdFresh = topicTrue(state.values['vehicle/board_voltage_valid']) &&
+    const obdValid = topicTrue(state.values['vehicle/board_voltage_valid']) &&
       Number.isFinite(obdVoltage) && obdVoltage >= 6 && obdVoltage <= 18 &&
-      obdAt > 0 && Date.now() - obdAt <= 120000;
-    const obdLow = obdFresh && obdVoltage < 12.5;
-    setText('vehicle-obd-voltage', obdFresh ? `${fmtNum(obdVoltage, 2)} V` : '--');
-    setText('vehicle-obd-voltage-status', obdLow ? translate('Spannung niedrig') : '');
-    const obdEl = document.getElementById('vehicle-obd-voltage');
-    if (obdEl) obdEl.style.color = obdLow ? '#ff4949' : '';
+      obdAt > 0;
+    // Stationary adapters can publish only every ten minutes.
+    const obdFresh = obdValid && Date.now() - obdAt <= 12 * 60 * 1000;
+    renderStartVoltage();
     const voltage = Number(state.values['system/supply_voltage']);
     const receivedAt = parseTimestampMs(state.metadata['system/supply_voltage']?.receivedAt);
     const explicitValid = state.values['system/supply_voltage_valid'];
@@ -1156,35 +1166,45 @@
     const measurementAt = valid
       ? Math.max(0, receivedAt - (Number.isFinite(sourceAge) && sourceAge > 0 ? sourceAge * 1000 : 0))
       : 0;
-    const stale = valid && Date.now() - measurementAt > SUPPLY_STALE_MS;
-    const undervoltage = valid && topicTrue(state.values['system/supply_undervoltage']);
-    const overvoltage = valid && topicTrue(state.values['system/supply_overvoltage']);
+    const batmonFresh = valid && Date.now() - measurementAt <= SUPPLY_STALE_MS &&
+      !topicTrue(state.values['system/supply_voltage_stale']);
+    const undervoltage = batmonFresh && topicTrue(state.values['system/supply_undervoltage']);
+    const overvoltage = batmonFresh && topicTrue(state.values['system/supply_overvoltage']);
     const alarm = undervoltage || overvoltage;
-    const warning = valid && !alarm && (voltage < 12.2 || voltage > 14.2);
+    const batmonLow = batmonFresh && voltage < 12.5;
+    const obdLow = obdFresh && obdVoltage < 12.5;
+    const lowVoltage = batmonLow || obdLow;
+    const batmonWarning = batmonLow || (batmonFresh && voltage > 14.2);
+    const obdWarning = obdLow || (obdFresh && obdVoltage > 14.2);
+    const warning = batmonWarning || obdWarning;
+    const available = valid || obdValid;
+    const fresh = batmonFresh || obdFresh;
+    const stale = available && !fresh;
+    const voltageState = (current, caution, critical = false) =>
+      critical ? 'alarm' : caution ? 'warning' : current ? 'normal' : 'unknown';
+    const overallState = voltageState(fresh, warning, alarm);
     setText('vehicle-supply-voltage', valid ? `${fmtNum(voltage, 2)} V` : '--');
-    setText('vehicle-supply-status', valid
-      ? translate(undervoltage ? 'Unterspannungsalarm' : overvoltage ? 'Überspannungsalarm' : warning ? 'GEL-Batterie prüfen' : 'Normal')
-      : translate('Nicht verfügbar'));
-    setText('vehicle-supply-updated', measurementAt
-      ? window.MOTFreshness.status(measurementAt, SUPPLY_STALE_MS, {
-        locale: activeLocale(),
-        translate,
-        absoluteAfterMs: SUPPLY_STALE_MS,
-        fullYear: true
+    setText('vehicle-obd-voltage', obdValid ? `${fmtNum(obdVoltage, 2)} V` : '--');
+    setText('vehicle-batmon-voltage-status', valid && !batmonFresh ? translate('Veraltet') : '');
+    setText('vehicle-obd-voltage-status', obdValid && !obdFresh ? translate('Veraltet') : '');
+    $('vehicle-supply-voltage')?.setAttribute('data-voltage-state', voltageState(batmonFresh, batmonWarning, alarm));
+    $('vehicle-obd-voltage')?.setAttribute('data-voltage-state', voltageState(obdFresh, obdWarning));
+    setText('vehicle-supply-status', translate(undervoltage ? 'Unterspannungsalarm' :
+      lowVoltage ? 'Spannung niedrig' : overvoltage ? 'Überspannungsalarm' :
+      warning ? 'GEL-Batterie prüfen' : fresh ? 'Normal' :
+      stale ? 'Veraltet' : 'Nicht verfügbar'));
+    const latestAt = Math.max(batmonFresh || stale ? measurementAt : 0, obdFresh || (stale && obdValid) ? obdAt : 0);
+    const freshnessMs = latestAt === measurementAt && valid ? SUPPLY_STALE_MS : 12 * 60 * 1000;
+    setText('vehicle-supply-updated', latestAt
+      ? window.MOTFreshness.status(latestAt, freshnessMs, {
+        locale: activeLocale(), translate, absoluteAfterMs: freshnessMs, fullYear: true
       })
       : translate('Stand: unbekannt'));
     const source = String(state.values['system/supply_voltage_source'] || '');
-    const sourceLabel = source === 'bm2_ble'
-      ? translate('BM2-Batteriemonitor')
-      : source === 'adapter_adc'
-        ? translate('Adaptermessung')
-        : translate('nicht verfügbar');
-    const ageLabel = Number.isFinite(sourceAge) && sourceAge > 0
-      ? ` · ${Math.round(sourceAge)} s ${translate('Messalter')}` : '';
-    const staleLabel = stale ? ` · ${translate('Letzter Wert')}` : '';
-    setText('vehicle-supply-source', valid
-      ? `${translate('Quelle')}: ${sourceLabel}${ageLabel}${staleLabel}`
-      : `${translate('Quelle')}: ${translate('nicht verfügbar')}`);
+    const sources = [];
+    if (valid) sources.push(source === 'adapter_adc' ? translate('Adaptermessung') : translate('Batteriemonitor'));
+    if (obdValid) sources.push('OBD 12 V');
+    setText('vehicle-supply-source', `${translate('Quelle')}: ${sources.join(' · ') || translate('nicht verfügbar')}`);
     const temperature = Number(state.values['system/supply_temperature_c']);
     const temperatureReceivedAt = parseTimestampMs(
       state.metadata['system/supply_temperature_c']?.receivedAt);
@@ -1203,9 +1223,10 @@
       ? `${fmtNum(temperature, 1)} °C`
       : '--');
     const status = $('vehicle-supply-status');
-    status?.classList.toggle('warning-text', warning);
+    status?.classList.toggle('warning-text', !alarm && warning);
+    status?.setAttribute('data-voltage-state', overallState);
     status?.classList.toggle('alarm-text', alarm);
-    $('board-network')?.setAttribute('data-voltage-state', alarm ? 'alarm' : warning ? 'warning' : valid ? 'normal' : 'unknown');
+    $('board-network')?.setAttribute('data-voltage-state', overallState);
     $('board-network')?.setAttribute('data-voltage-stale', stale ? 'true' : 'false');
   }
   function renderTyrePressure() {
@@ -1349,6 +1370,7 @@
       case 'system/uptime': case 'system/uptime_sec': setText('uptime', uptime(val)); break;
       case 'system/supply_voltage': case 'system/supply_undervoltage': case 'system/supply_overvoltage':
       case 'vehicle/board_voltage_v': case 'vehicle/board_voltage_valid':
+      case 'vehicle/board_voltage_start_v': case 'vehicle/board_voltage_start_low':
       case 'system/supply_voltage_source': case 'system/supply_voltage_source_age_s':
       case 'system/supply_voltage_valid': case 'system/supply_voltage_stale': renderSupplyVoltage(); break;
       case 'system/supply_temperature_c': case 'system/supply_temperature_valid':
@@ -2051,6 +2073,7 @@ function startDataProvider() {
     });
     setLiveStatus({ state: 'connecting', detail: 'WebSocket wird initialisiert' });
     startDataProvider();
+    window.setInterval(renderSupplyVoltage, 60000);
     window.setInterval(() => loadLastCharge().catch(error => console.warn('Last charge refresh failed:', error)), 60000);
     window.setInterval(() => refreshAbrpManualSocAccess().catch(error => console.warn('ABRP manual SOC access refresh failed:', error)), 300000);
     await Promise.all([loadPasswordRecoveryAccess(), loadUsbDiagnosticsAccess()]);
