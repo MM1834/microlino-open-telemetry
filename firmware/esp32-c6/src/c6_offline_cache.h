@@ -10,6 +10,7 @@ enum class C6SupplyHistorySource : uint8_t {
 };
 
 void c6OfflineCacheSetup();
+void c6OfflineCacheCaptureBatteryWarning();
 void c6OfflineCacheLoop(
     MotAwsIotClient &client,
     bool awsConnected,

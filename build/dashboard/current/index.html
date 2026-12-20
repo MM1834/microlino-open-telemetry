@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#07111f" />
   <title>MOT Dashboard</title>
-  <link rel="stylesheet" href="css/dashboard.css?v=20261218-bordnetz-status" />
+  <link rel="stylesheet" href="css/dashboard.css?v=20261220-bordnetz-low-only" />
   <link rel="stylesheet" href="css/portal-notice.css" />
   <link rel="stylesheet" href="css/history.css?v=20260921-history-tooltips1">
   <link rel="stylesheet" href="css/history-controls.css">
@@ -275,6 +275,16 @@
             <div><label>Alarm</label><strong>&lt; 11,80 V / &gt; 14,40 V</strong></div>
           </div>
           <small class="muted vehicle-supply-note">Alarm erst nach drei aufeinanderfolgenden 60-Sekunden-Messzyklen. Ruhe-, Lade- und Temperaturzustand beachten.</small>
+          <details class="board-network-low-history">
+            <summary>Letzte Unterspannungsalarme und Messwerte</summary>
+            <p id="board-network-low-meta" class="muted" aria-live="polite"></p>
+            <div class="board-network-low-scroll">
+              <table id="board-network-low-table" hidden>
+                <thead><tr><th scope="col">Datum/Zeit</th><th scope="col">OBD 12 V</th><th scope="col">12 V BatMon</th><th scope="col">Fehlercode</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </details>
         </article>
         <article id="charging" class="card panel" data-layout-id="charging">
           <h2>⌁ Laden</h2>
@@ -447,7 +457,7 @@
   <script src="js/app.js?v=20261218-bordnetz-status"></script>
   <script src="js/history/history-db.js"></script>
   <script src="js/history/history-recorder.js?v=20260924-mot-lite-soc1"></script>
-  <script src="js/history/history-chart.js?v=20261217-obd-history2"></script>
+  <script src="js/history/history-chart.js?v=20261220-bordnetz-low-only"></script>
   <script src="js/history/history-export.js"></script>
   <script src="js/history/history-debug.js"></script>
 </body>

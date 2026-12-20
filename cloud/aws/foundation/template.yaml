@@ -633,6 +633,7 @@ Resources:
               "charging/power_signed": ("power", history_motion_interval),
               "system/supply_voltage": ("supplyVoltage", 300),
               "vehicle/board_voltage_v": ("obdVoltage", 300),
+              "vehicle/board_voltage_start_v": ("obdStartVoltage", 300),
               "system/supply_voltage_source": ("supplySource", 300),
               "display/speed_kmh": ("speed", history_motion_interval),
               "display/speed": ("speed", history_motion_interval),
@@ -675,6 +676,8 @@ Resources:
               "system/supply_voltage": "number",
               "vehicle/board_voltage_v": "number",
               "vehicle/board_voltage_valid": "boolean",
+              "vehicle/board_voltage_start_v": "number",
+              "vehicle/board_voltage_start_low": "boolean",
               "system/supply_undervoltage": "boolean",
               "system/supply_overvoltage": "boolean",
               "system/supply_voltage_source": "string",
@@ -759,7 +762,7 @@ Resources:
               ):
                   return False
               signal = HISTORY_SIGNALS[topic_suffix][0]
-              if signal == "obdVoltage" and vehicle_id != "pioneer":
+              if signal in ("obdVoltage", "obdStartVoltage") and vehicle_id != "pioneer":
                   return False
               return signal not in ("speed", "power") or history_motion_enabled
 
@@ -819,7 +822,7 @@ Resources:
                   return False
               if signal == "odometer" and value == previous_value:
                   return False
-              if signal == "obdVoltage" and (isinstance(value, bool) or not 6 <= value <= 18):
+              if signal in ("obdVoltage", "obdStartVoltage") and (isinstance(value, bool) or not 6 <= value <= 18):
                   return False
               received_seconds = received_at // 1000
               bucket = received_seconds - (received_seconds % interval_seconds)
@@ -832,20 +835,28 @@ Resources:
               )
               if motion_stopped and not motion_was_active:
                   return False
-              if motion_stopped:
+              connector_changed = signal == "plugged" and value != previous_value
+              if connector_changed:
+                  bucket = received_seconds
+              elif motion_stopped:
                   # Preserve the end of motion or power flow even if it occurs
                   # inside an already sampled minute. Continuous zero writes
                   # are suppressed above.
                   bucket = received_seconds
               elif previous_seconds - (previous_seconds % interval_seconds) == bucket:
                   return False
+              sample_key = f"{signal}#{bucket:010d}"
+              sampled_at = bucket * 1000
+              if signal == "plugged":
+                  sampled_at = received_at
+                  sample_key = f"{signal}#{received_seconds:010d}#{sampled_at % 1000:03d}"
               try:
                   history.put_item(
                       Item={
                           "vehicleId": vehicle_id,
-                          "sampleKey": f"{signal}#{bucket:010d}",
+                          "sampleKey": sample_key,
                           "signal": signal,
-                          "sampledAt": bucket * 1000,
+                          "sampledAt": sampled_at,
                           "receivedAt": received_at,
                           "value": value,
                           "valueType": value_type,
@@ -1194,7 +1205,7 @@ Resources:
           max_samples = min(120, max(1, int(os.environ.get("MAX_BATCH_SAMPLES", "60"))))
           max_age = min(31 * 86400, max(300, int(os.environ.get("MAX_SAMPLE_AGE_SECONDS", "2678400"))))
           batch_pattern = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")
-          intervals = {"soc": 300, "speed": 60, "supplyVoltage": 120, "trip": 1}
+          intervals = {"soc": 300, "speed": 60, "supplyVoltage": 120, "trip": 1, "plugged": 1, "batteryWarning": 1}
           supply_sources = {
               "bm2-history-backfill-v1": 120,
               "bm6-history-backfill-v1": 1800,
@@ -1238,7 +1249,10 @@ Resources:
                   or (signal == "soc" and not 0 <= result <= 100)
                   or (signal == "speed" and not 0 <= result <= 200)
                   or (signal == "supplyVoltage" and not 6 <= result <= 18)
-                  or (signal == "trip" and not 0 <= result <= 2000)):
+                  or (signal == "trip" and not 0 <= result <= 2000)
+                  or (signal == "plugged" and result not in (0, 1))
+                  or (signal == "batteryWarning" and (not 0 <= result <= 255
+                      or result != result.to_integral_value()))):
                   raise Rejected("invalid_sample_value")
               return result
 
@@ -1258,7 +1272,8 @@ Resources:
               for sample in samples:
                   if (not isinstance(sample, dict)
                       or not {"signal", "sampledAt", "value"}.issubset(sample)
-                      or not set(sample).issubset({"signal", "sampledAt", "value", "source"})):
+                      or not set(sample).issubset({"signal", "sampledAt", "value", "source",
+                                                  "supplyAlarm", "supplyVoltage", "obdVoltage"})):
                       raise Rejected("invalid_sample")
                   signal = sample.get("signal")
                   sampled_at = sample.get("sampledAt")
@@ -1270,7 +1285,20 @@ Resources:
                   if sampled_at < minimum or sampled_at > maximum or sampled_at < previous:
                       raise Rejected("invalid_sample_timestamp")
                   previous = sampled_at
-                  validated.append((signal, sampled_at, number(sample.get("value"), signal), source))
+                  value = number(sample.get("value"), signal)
+                  warning = {}
+                  warning_fields = {"supplyAlarm", "supplyVoltage", "obdVoltage"} & sample.keys()
+                  if signal == "batteryWarning":
+                      alarm = sample.get("supplyAlarm")
+                      if type(alarm) is not bool or (value == 0 and not alarm):
+                          raise Rejected("invalid_sample_value")
+                      warning["supplyAlarm"] = alarm
+                      for field in ("supplyVoltage", "obdVoltage"):
+                          if field in sample:
+                              warning[field] = number(sample[field], "supplyVoltage")
+                  elif warning_fields:
+                      raise Rejected("invalid_sample")
+                  validated.append((signal, sampled_at, value, source, warning))
               return batch_id, validated
 
           def publish_ack(vehicle_id, payload):
@@ -1289,17 +1317,21 @@ Resources:
                       batch_id = candidate
                   batch_id, samples = validate(envelope, vehicle_id, received_at)
                   stored = duplicates = 0
-                  for index, (signal, sampled_at, value, sample_source) in enumerate(samples):
+                  for index, (signal, sampled_at, value, sample_source, warning) in enumerate(samples):
                       seconds = sampled_at // 1000
                       interval = supply_sources.get(sample_source, intervals[signal])
                       bucket = seconds if signal == "speed" and value == 0 else seconds - seconds % interval
                       source = (sample_source or "bm2-history-backfill-v1") if signal == "supplyVoltage" else "offline-backfill-v1"
+                      sample_key = f"{signal}#{bucket:010d}"
+                      if signal in ("plugged", "batteryWarning"):
+                          sample_key += f"#{sampled_at % 1000:03d}"
                       try:
-                          table.put_item(Item={"vehicleId": vehicle_id, "sampleKey": f"{signal}#{bucket:010d}",
+                          table.put_item(Item={"vehicleId": vehicle_id, "sampleKey": sample_key,
                               "signal": signal, "sampledAt": sampled_at, "receivedAt": received_at,
-                              "value": value, "valueType": "number",
+                              "value": bool(value) if signal == "plugged" else value,
+                              "valueType": "boolean" if signal == "plugged" else "number",
                               "source": source,
-                              "batchId": batch_id, "batchIndex": index,
+                              "batchId": batch_id, "batchIndex": index, **warning,
                               "expiresAt": seconds + retention_days * 86400},
                               ConditionExpression="attribute_not_exists(sampleKey)")
                           stored += 1
@@ -2206,14 +2238,17 @@ Resources:
               }
 
           def load_history(vehicle_id, since_ms, until_ms, resolution_seconds):
-              signals = ("soc", "socInternal", "charging", "plugged", "speed", "power", "supplyVoltage", "supplySource")
+              signals = ("soc", "socInternal", "charging", "plugged", "speed", "power", "supplyVoltage", "supplySource", "batteryWarning")
               if vehicle_id == "pioneer":
-                  signals += ("obdVoltage",)
+                  signals += ("obdVoltage", "obdStartVoltage")
               buckets = {}
               aggregate_buckets = {}
               for signal in signals:
                   lower = f"{signal}#{since_ms // 1000:010d}"
                   upper = f"{signal}#{until_ms // 1000:010d}"
+                  exact_timestamp = signal in ("plugged", "batteryWarning")
+                  if exact_timestamp:
+                      upper += "~"
                   last_evaluated_key = None
                   while True:
                       kwargs = {
@@ -2228,10 +2263,19 @@ Resources:
                       result = history.query(**kwargs)
                       for item in result.get("Items", []):
                           sampled_at = int(item.get("sampledAt", 0))
-                          bucket_ms = (sampled_at // (resolution_seconds * 1000)) * resolution_seconds * 1000
+                          if exact_timestamp and not since_ms <= sampled_at <= until_ms:
+                              continue
+                          bucket_ms = sampled_at if exact_timestamp else (
+                              sampled_at // (resolution_seconds * 1000)
+                          ) * resolution_seconds * 1000
                           point = buckets.setdefault(bucket_ms, {"ts": bucket_ms})
                           value = json_value(item.get("value"))
-                          if signal in ("speed", "power") and isinstance(value, (int, float)):
+                          if signal == "batteryWarning":
+                              point["batteryWarning"] = {"faultCode": int(value) if value else None,
+                                  "supplyAlarm": bool(item.get("supplyAlarm")),
+                                  "supplyVoltage": json_value(item.get("supplyVoltage")),
+                                  "obdVoltage": json_value(item.get("obdVoltage"))}
+                          elif signal in ("speed", "power") and isinstance(value, (int, float)):
                               aggregate = aggregate_buckets.setdefault(
                                   (signal, bucket_ms), {
                                       "sum": 0.0, "count": 0,

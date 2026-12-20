@@ -29,6 +29,10 @@ MotAwsCredentials credentials;
 MotAwsIotClient client;
 uint32_t lastPublishMs = 0;
 bool freshLivePublished = false;
+#if defined(MOT_OBD_INA226) || (defined(MOT_INA226_TEST) && defined(MOT_INA226_AWS))
+bool obdStartupPublished = false;
+uint32_t lastObdPublishGeneration = 0;
+#endif
 bool successfulPublishSeen = false;
 volatile bool endpointPrepared = false;
 String preparedNetworkIp;
@@ -185,7 +189,12 @@ bool publishTelemetry()
     document["sequence"] = ++telemetrySequence;
     document["sampledAt"] = static_cast<uint64_t>(time(nullptr)) * 1000ULL;
     JsonObject values = document["values"].to<JsonObject>();
-#if defined(MOT_INA226_TEST) && defined(MOT_INA226_AWS)
+#if defined(MOT_OBD_INA226) || (defined(MOT_INA226_TEST) && defined(MOT_INA226_AWS))
+    const uint16_t startMv = obdStartupPublished ? 0 : c6Ina226StartMillivolts();
+    if (startMv) {
+        values["vehicle/board_voltage_start_v"] = startMv / 1000.0f;
+        values["vehicle/board_voltage_start_low"] = startMv < kObdStartLowMillivolts;
+    }
     const uint16_t vehicleMillivolts = c6Ina226VehicleMillivolts();
     values["vehicle/board_voltage_valid"] = vehicleMillivolts != 0;
     if (vehicleMillivolts)
@@ -329,6 +338,9 @@ bool publishTelemetry()
     const bool published = client.publish("telemetry/state/v1", payload, true);
     if (published) {
         successfulPublishSeen = true;
+#if defined(MOT_OBD_INA226) || (defined(MOT_INA226_TEST) && defined(MOT_INA226_AWS))
+        if (startMv) obdStartupPublished = true;
+#endif
         lastSuccessfulPublishMs = millis();
         if (journeyIncluded) c6JourneyEnergyEnvelopePublished();
         if (boardNetworkIncluded) {
@@ -477,13 +489,24 @@ void c6AwsLoop()
         c6TelemetryCadenceIntervalMs(c6Config.publishIntervalMs);
     const bool eventPending = cadenceGeneration != lastCadenceEventGeneration;
     const bool boardNetworkPending = boardNetworkCloudDue();
+#if defined(MOT_OBD_INA226) || (defined(MOT_INA226_TEST) && defined(MOT_INA226_AWS))
+    const uint32_t obdGeneration = c6Ina226PublishGeneration();
+    const bool obdPending = obdGeneration != lastObdPublishGeneration;
+#else
+    constexpr bool obdPending = false;
+#endif
     if (client.connected() &&
-        (!freshLivePublished || eventPending || boardNetworkPending ||
+        (!freshLivePublished || eventPending || boardNetworkPending || obdPending ||
          millis() - lastPublishMs >= intervalMs)) {
         lastPublishMs = millis();
         const bool published = publishTelemetry();
         freshLivePublished = published || freshLivePublished;
-        if (published) lastCadenceEventGeneration = cadenceGeneration;
+        if (published) {
+            lastCadenceEventGeneration = cadenceGeneration;
+#if defined(MOT_OBD_INA226) || (defined(MOT_INA226_TEST) && defined(MOT_INA226_AWS))
+            lastObdPublishGeneration = obdGeneration;
+#endif
+        }
     }
     c6OfflineCacheLoop(client, client.connected(), freshLivePublished);
     c6JourneyBackfillLoop(client, client.connected(), freshLivePublished);

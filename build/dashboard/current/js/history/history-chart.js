@@ -5,6 +5,7 @@ const RANGE_STORAGE_KEY="mot-history-range";
 const RANGE_STORAGE_TTL_MS=7*24*60*60*1000;
 const ALLOWED_RANGES=[24,168,720];
 let latestRenderRequest=0;
+let lowVoltageHistoryVehicle=null;
 let inFlightHistory=null;
 let inFlightHistoryKey="";
 const hoverCharts=new Map();
@@ -29,6 +30,10 @@ async function render(hours=currentRangeHours){
   currentRangeHours=hours;
   updateRangeButtons(hours);
   const vehicleId=getVehicleId();
+  if(lowVoltageHistoryVehicle!==vehicleId){
+    lowVoltageHistoryVehicle=vehicleId;
+    renderLowVoltageHistory([],hours,null,true);
+  }
   const requestId=++latestRenderRequest;
   const requestKey=`${vehicleId}|${hours}`;
   let samples=[];
@@ -58,9 +63,12 @@ async function render(hours=currentRangeHours){
     if(requestId!==latestRenderRequest) return false;
     console.error("MOT history request failed",error);
     updateRequestStatus("History-Aktualisierung fehlgeschlagen · letzte Daten bleiben sichtbar",true);
+    const lowMeta=document.getElementById("board-network-low-meta");
+    if(lowMeta) lowMeta.textContent=translated("History-Aktualisierung fehlgeschlagen · letzte Daten bleiben sichtbar");
     return false;
   }
   updateRequestStatus("",false);
+  renderLowVoltageHistory(samples,hours,resolutionSeconds);
   renderSeries({
     canvasId:"soc-history-chart",
     emptyId:"soc-history-empty",
@@ -204,6 +212,59 @@ async function render(hours=currentRangeHours){
   return true;
 }
 
+const LOW_VOLTAGE_THRESHOLD=12.5;
+function lowVoltageRows(samples){
+  const voltage=value=>{
+    const number=Number(value);
+    return Number.isFinite(number)&&number>=6&&number<=18?number:null;
+  };
+  return samples.map(sample=>{
+    const warning=sample.batteryWarning;
+    return {
+      ts:Number(sample.ts),
+      obd:voltage(warning?warning.obdVoltage:sample.obdVoltage),
+      batmon:voltage(warning?warning.supplyVoltage:
+        sample.supplySource==="adapter_adc"?null:sample.supplyVoltage),
+      faultCode:warning?.faultCode??sample.faultCode??null,
+      alarm:warning?.supplyAlarm===true
+    };
+  }).filter(row=>Number.isFinite(row.ts)&&row.ts>0&&(row.alarm||
+    [row.obd,row.batmon].some(value=>value!==null&&value<LOW_VOLTAGE_THRESHOLD))
+  ).sort((a,b)=>b.ts-a.ts).slice(0,10);
+}
+
+function renderLowVoltageHistory(samples,hours,resolutionSeconds,loading=false){
+  const table=document.getElementById("board-network-low-table");
+  const meta=document.getElementById("board-network-low-meta");
+  if(!table||!meta) return;
+  const rows=lowVoltageRows(samples);
+  const windowLabel=`${translated("History-Zeitraum")}: ${hours/24} d`;
+  const resolution=resolutionSeconds?` · ${formatResolution(resolutionSeconds)}`:"";
+  meta.textContent=loading?translated("History wird geladen …"):
+    `${windowLabel}${resolution} · ${translated(rows.length?"Unterspannungsalarme und Messwerte unter 12,5 V":"Keine Unterspannungsalarme oder Messwerte unter 12,5 V")}`;
+  const date=new Intl.DateTimeFormat(activeLocale(),{dateStyle:"short",timeStyle:"medium"});
+  const number=new Intl.NumberFormat(activeLocale(),{minimumFractionDigits:2,maximumFractionDigits:2});
+  const format=value=>value===null?"—":`${number.format(value)} V`;
+  table.tBodies[0].replaceChildren(...rows.map(row=>{
+    const tr=document.createElement("tr");
+    [date.format(row.ts),format(row.obd),format(row.batmon),row.faultCode==null?"—":`W90/${row.faultCode}`].forEach((value,index)=>{
+      const td=document.createElement("td");
+      td.textContent=value;
+      const reading=index===1?row.obd:index===2?row.batmon:null;
+      if(reading!==null&&reading<LOW_VOLTAGE_THRESHOLD) td.dataset.low="true";
+      if(index===0&&row.alarm){
+        const label=document.createElement("small");
+        label.className="muted vehicle-supply-note";
+        label.textContent=translated("Unterspannungsalarm");
+        td.append(label);
+      }
+      tr.append(td);
+    });
+    return tr;
+  }));
+  table.hidden=rows.length===0;
+}
+
 async function loadHistory(vehicleId,hours){
   if(window.MOTHistorySource?.getHistory){
     return window.MOTHistorySource.getHistory(hours);
@@ -220,6 +281,31 @@ function updateRequestStatus(message,isError){
   if(!status) return;
   status.textContent=message;
   status.classList.toggle("is-error",Boolean(isError));
+}
+
+// OBD history uses five-minute buckets, but a parked adapter can publish
+// at ten-minute intervals while still powered.
+const OBD_HISTORY_MAX_GAP_MS=10*60*1000;
+function drawObdHistory(ctx,points,x,y,color,dash){
+  const isGap=(left,right)=>!left||!right||right.ts-left.ts>OBD_HISTORY_MAX_GAP_MS;
+  ctx.beginPath();
+  points.forEach((point,index)=>{
+    const px=x(point.ts),py=y(Number(point.obdVoltage));
+    if(isGap(points[index-1],point)) ctx.moveTo(px,py);
+    else ctx.lineTo(px,py);
+  });
+  ctx.strokeStyle=color;
+  ctx.lineWidth=2.5;
+  ctx.setLineDash(dash);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle=color;
+  points.forEach((point,index)=>{
+    if(!isGap(points[index-1],point)||!isGap(point,points[index+1])) return;
+    ctx.beginPath();
+    ctx.arc(x(point.ts),y(Number(point.obdVoltage)),2.5,0,2*Math.PI);
+    ctx.fill();
+  });
 }
 
 function renderSeries(o){
@@ -269,17 +355,20 @@ function binarySeries(samples,field,label,color,dash){
   return {field,label,color,dash,points};
 }
 
-function binaryStepPath(points,endTs){
+// The adapter can publish only every ten minutes while stationary.
+const PLUGGED_HISTORY_MAX_GAP_MS=15*60*1000;
+function binaryStepPath(points,endTs,maxGapMs=Infinity){
   if(!points.length) return [];
   const path=[{ts:points[0].ts,value:points[0].value}];
   for(let i=1;i<points.length;i++){
     const previous=points[i-1];
     const current=points[i];
-    path.push({ts:current.ts,value:previous.value});
-    path.push({ts:current.ts,value:current.value});
+    const gap=current.ts-previous.ts>maxGapMs;
+    if(!gap) path.push({ts:current.ts,value:previous.value});
+    path.push({ts:current.ts,value:current.value, gap});
   }
   const last=points[points.length-1];
-  if(Number.isFinite(endTs)&&endTs>last.ts) path.push({ts:endTs,value:last.value});
+  if(Number.isFinite(endTs)&&endTs>last.ts&&endTs-last.ts<=maxGapMs) path.push({ts:endTs,value:last.value});
   return path;
 }
 
@@ -317,17 +406,27 @@ function drawBinaryHistory(canvas,series,rangeHours,resolutionSeconds){
   });
 
   series.forEach(item=>{
-    const path=binaryStepPath(item.points,maxTs);
+    const plugged=item.field==="plugged";
+    const path=binaryStepPath(item.points,maxTs,plugged?PLUGGED_HISTORY_MAX_GAP_MS:Infinity);
     ctx.beginPath();
     path.forEach((point,index)=>{
       const px=x(point.ts),py=y(point.value);
-      if(index===0) ctx.moveTo(px,py); else ctx.lineTo(px,py);
+      if(index===0||point.gap) ctx.moveTo(px,py); else ctx.lineTo(px,py);
     });
     ctx.strokeStyle=item.color;
     ctx.lineWidth=item.dash.length?2.5:3;
     ctx.setLineDash(item.dash);
     ctx.lineJoin="miter";
     ctx.stroke();
+    if(plugged){
+      ctx.fillStyle=item.color;
+      path.forEach((point,index)=>{
+        if((index!==0&&!point.gap)||(path[index+1]&&!path[index+1].gap)) return;
+        ctx.beginPath();
+        ctx.arc(x(point.ts),y(point.value),2.5,0,2*Math.PI);
+        ctx.fill();
+      });
+    }
   });
   ctx.setLineDash([]);
 
@@ -527,32 +626,38 @@ function draw(canvas,points,o){
     ctx.stroke();
   }
 
-  const gradient=ctx.createLinearGradient(0,T,0,h-B);
-  gradient.addColorStop(0,o.color+"55");
-  gradient.addColorStop(1,o.color+"00");
+  if(o.field==="obdVoltage"){
+    drawObdHistory(ctx,points,x,y,o.color,[6,4]);
+  } else {
+    const gradient=ctx.createLinearGradient(0,T,0,h-B);
+    gradient.addColorStop(0,o.color+"55");
+    gradient.addColorStop(1,o.color+"00");
 
-  ctx.beginPath();
-  points.forEach((p,i)=>{
-    const px=x(p.ts), py=y(Number(p[o.field]));
-    if(i===0)ctx.moveTo(px,py);else ctx.lineTo(px,py);
-  });
-  const fillBaseline=o.zeroBaseline?y(0):h-B;
-  ctx.lineTo(x(points[points.length-1].ts),fillBaseline);
-  ctx.lineTo(x(points[0].ts),fillBaseline);
-  ctx.closePath();
-  ctx.fillStyle=gradient;
-  ctx.fill();
+    ctx.beginPath();
+    points.forEach((p,i)=>{
+      const px=x(p.ts), py=y(Number(p[o.field]));
+      if(i===0)ctx.moveTo(px,py);else ctx.lineTo(px,py);
+    });
+    const fillBaseline=o.zeroBaseline?y(0):h-B;
+    ctx.lineTo(x(points[points.length-1].ts),fillBaseline);
+    ctx.lineTo(x(points[0].ts),fillBaseline);
+    ctx.closePath();
+    ctx.fillStyle=gradient;
+    ctx.fill();
 
-  ctx.beginPath();
-  points.forEach((p,i)=>{
-    const px=x(p.ts), py=y(Number(p[o.field]));
-    if(i===0)ctx.moveTo(px,py);else ctx.lineTo(px,py);
-  });
-  ctx.strokeStyle=o.color;
-  ctx.lineWidth=3;
-  ctx.stroke();
+    ctx.beginPath();
+    points.forEach((p,i)=>{
+      const px=x(p.ts), py=y(Number(p[o.field]));
+      if(i===0)ctx.moveTo(px,py);else ctx.lineTo(px,py);
+    });
+    ctx.strokeStyle=o.color;
+    ctx.lineWidth=3;
+    ctx.stroke();
+  }
 
-  if(secondaryPoints.length){
+  if(secondaryPoints.length&&o.secondary.field==="obdVoltage"){
+    drawObdHistory(ctx,secondaryPoints,x,y,o.secondary.color,o.secondary.dash||[]);
+  } else if(secondaryPoints.length){
     ctx.beginPath();
     secondaryPoints.forEach((p,i)=>{
       const px=x(p.ts),py=y(Number(p[o.secondary.field]));

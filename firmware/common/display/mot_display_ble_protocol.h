@@ -18,6 +18,7 @@ constexpr char kLocationUuid[] = "a55c1d2c-344e-426b-b3fc-1caa926806a6";
 constexpr char kVehicleBoardNetworkUuid[] = "6dc72e5f-33f2-4b28-9415-49a24972380e";
 constexpr char kVehicleBoardTemperatureUuid[] = "36f75ce8-5c7a-4c65-9ea4-98d78b0136e4";
 constexpr char kVehicleIna226VoltageUuid[] = "36f75ce8-5c7a-4c65-9ea4-98d78b0136e5";
+constexpr char kVehicleIna226StartVoltageUuid[] = "36f75ce8-5c7a-4c65-9ea4-98d78b0136e6";
 constexpr char kSoftwareVersionsUuid[] = "35a63ac8-914e-4c12-b9ba-bef1507a98d4";
 // Optional encrypted read of the adapter's running firmware identifier.
 constexpr char kAdapterFirmwareVersionUuid[] = "9a550cf2-73a9-4961-a330-c3c099793746";

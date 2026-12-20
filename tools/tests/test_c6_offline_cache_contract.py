@@ -28,7 +28,12 @@ class C6OfflineCacheContractTests(unittest.TestCase):
     def test_only_bounded_history_signals_are_serialized(self):
         self.assertIn("SupplyVoltageBm2 = 3", CACHE)
         self.assertIn("SupplyVoltageBm6 = 5", CACHE)
-        self.assertIn('? "trip" : "supplyVoltage"', CACHE)
+        self.assertIn('BatteryWarning = 7', CACHE)
+        self.assertIn('sample["signal"] = "batteryWarning"', CACHE)
+        self.assertIn('sample["sampledAt"] = records[i].sampledAtMs', CACHE)
+        self.assertIn('? "trip" :', CACHE)
+        self.assertIn('? "plugged" : "supplyVoltage"', CACHE)
+        self.assertIn("c6OfflineCacheCaptureBatteryWarning();", MAIN)
         self.assertIn('"bm2-history-backfill-v1"', CACHE)
         self.assertIn('"bm6-history-backfill-v1"', CACHE)
         self.assertIn('? "supplyBm6" : "supplyCursor"', CACHE)
@@ -38,7 +43,7 @@ class C6OfflineCacheContractTests(unittest.TestCase):
             self.assertNotIn(forbidden, CACHE)
 
     def test_time_and_motion_contract_is_explicit(self):
-        self.assertIn("now < MIN_VALID_UTC", CACHE)
+        self.assertIn("now.tv_sec < MIN_VALID_UTC", CACHE)
         self.assertIn("SOC_INTERVAL_SECONDS = 300", CACHE)
         self.assertIn("SPEED_INTERVAL_SECONDS = 60", CACHE)
         self.assertIn("telemetry.display.speedKmh > 1.0f", CACHE)

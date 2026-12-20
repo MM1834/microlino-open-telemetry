@@ -4,9 +4,14 @@
 #include <LittleFS.h>
 #include <MotAwsIot.h>
 #include <Preferences.h>
+#include <sys/time.h>
 #include <time.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
 
 #include "c6_config.h"
+#include "c6_bm2_diag.h"
+#include "c6_ina226.h"
 #include "c6_journey_energy.h"
 #include "c6_charge_journal.h"
 #include "telemetry/telemetry.h"
@@ -33,6 +38,8 @@ enum class CachedSignal : uint8_t {
     SupplyVoltageBm2 = 3,
     Trip = 4,
     SupplyVoltageBm6 = 5,
+    Plugged = 6,  // Read queued records from the Recorder build.
+    BatteryWarning = 7,
 };
 
 struct CacheRecord {
@@ -70,6 +77,18 @@ struct CacheState {
     String lastReplayResult = "none";
 };
 
+struct BatteryWarning {
+    int64_t utcMs;
+    uint32_t observedMs;
+    uint32_t event;
+    uint16_t obdMv;
+};
+
+constexpr size_t WARNING_QUEUE_COUNT = 16;
+StaticQueue_t warningQueueControl;
+uint8_t warningQueueStorage[WARNING_QUEUE_COUNT * sizeof(BatteryWarning)];
+QueueHandle_t warningQueue = nullptr;
+
 CacheState state;
 
 uint32_t checksum(const CacheRecord &record)
@@ -93,7 +112,9 @@ bool validRecord(const CacheRecord &record)
             record.signal == static_cast<uint8_t>(CachedSignal::Speed) ||
             record.signal == static_cast<uint8_t>(CachedSignal::SupplyVoltageBm2) ||
             record.signal == static_cast<uint8_t>(CachedSignal::SupplyVoltageBm6) ||
-            record.signal == static_cast<uint8_t>(CachedSignal::Trip)) &&
+            record.signal == static_cast<uint8_t>(CachedSignal::Trip) ||
+            record.signal == static_cast<uint8_t>(CachedSignal::Plugged) ||
+            record.signal == static_cast<uint8_t>(CachedSignal::BatteryWarning)) &&
            record.sampledAtMs >= static_cast<int64_t>(MIN_VALID_UTC) * 1000 &&
            isfinite(record.value) && record.checksum == checksum(record);
 }
@@ -158,7 +179,7 @@ void scanJournal()
     if (needsRepair) keepJournalPrefix(validBytes);
 }
 
-bool append(CachedSignal signal, float value, int64_t sampledAtMs)
+bool append(CachedSignal signal, float value, int64_t sampledAtMs, uint16_t reserved = 0)
 {
     if (!state.mounted || !c6Config.offlineCacheEnabled) return false;
     const size_t used = static_cast<size_t>(state.recordCount) * sizeof(CacheRecord);
@@ -170,6 +191,7 @@ bool append(CachedSignal signal, float value, int64_t sampledAtMs)
     record.magic = RECORD_MAGIC;
     record.version = RECORD_VERSION;
     record.signal = static_cast<uint8_t>(signal);
+    record.reserved = reserved;
     record.sampledAtMs = sampledAtMs;
     record.value = value;
     record.checksum = checksum(record);
@@ -192,10 +214,57 @@ bool append(CachedSignal signal, float value, int64_t sampledAtMs)
 
 bool currentUtcMs(int64_t &value)
 {
-    const time_t now = time(nullptr);
-    if (now < MIN_VALID_UTC) return false;
-    value = static_cast<int64_t>(now) * 1000;
+    timeval now{};
+    if (gettimeofday(&now, nullptr) != 0 || now.tv_sec < MIN_VALID_UTC) return false;
+    value = static_cast<int64_t>(now.tv_sec) * 1000 + now.tv_usec / 1000;
     return true;
+}
+
+void captureBatteryWarning()
+{
+    if (!warningQueue || !c6Config.offlineCacheEnabled) return;
+    static uint8_t lastWarningCode = 0;
+    static bool lastSupplyAlarm = false;
+    const auto &display = telemetry.display;
+    const uint32_t safetyAt = display.safetyLastUpdateMs;
+    const bool safetyFresh = display.safetyStateValid && safetyAt &&
+        millis() - safetyAt <= 5000U;
+    const uint8_t code = safetyFresh ? display.warning90Code : 0;
+    const auto board = c6Bm2DiagDisplaySnapshot();
+    const bool batmonValid = board.voltageValid && !board.voltageStale &&
+        board.voltageCentiV >= 600U && board.voltageCentiV <= 1800U;
+    const bool supplyAlarm = batmonValid && board.lowAlarmQualified;
+    const bool newWarning = code && code != lastWarningCode;
+    const bool newAlarm = supplyAlarm && !lastSupplyAlarm;
+    if (newWarning || newAlarm) {
+        int64_t observedAtMs = 0;
+        currentUtcMs(observedAtMs);
+        const uint16_t obdMv = c6Ina226VehicleMillivolts();
+        const uint16_t batmonCentiV = batmonValid ? board.voltageCentiV : 0;
+        // Preserve the journal ABI. This integer is exact in the existing float:
+        // bits 0–7 W90, bit 8 qualified alarm, bits 9+ BatMon centivolts.
+        const uint32_t event = (uint32_t(batmonCentiV) << 9) |
+            (supplyAlarm ? 0x100U : 0U) | code;
+        const BatteryWarning warning{observedAtMs, millis(), event, obdMv};
+        if (xQueueSend(warningQueue, &warning, 0) != pdTRUE) return;
+    }
+    if (safetyFresh) lastWarningCode = code;
+    lastSupplyAlarm = supplyAlarm;
+}
+
+void flushBatteryWarnings()
+{
+    BatteryWarning warning{};
+    while (warningQueue && xQueuePeek(warningQueue, &warning, 0) == pdTRUE) {
+        int64_t sampledAtMs = warning.utcMs;
+        if (!sampledAtMs) {
+            if (!currentUtcMs(sampledAtMs)) return;
+            sampledAtMs -= uint32_t(millis() - warning.observedMs);
+        }
+        if (!append(CachedSignal::BatteryWarning, static_cast<float>(warning.event),
+                    sampledAtMs, warning.obdMv)) return;
+        xQueueReceive(warningQueue, &warning, 0);
+    }
 }
 
 bool chargingActive()
@@ -292,10 +361,19 @@ bool publishBatch(MotAwsIotClient &client)
         sample["signal"] = records[i].signal == static_cast<uint8_t>(CachedSignal::Soc)
             ? "soc" : records[i].signal == static_cast<uint8_t>(CachedSignal::Speed)
                 ? "speed" : records[i].signal == static_cast<uint8_t>(CachedSignal::Trip)
-                    ? "trip" : "supplyVoltage";
+                    ? "trip" : records[i].signal == static_cast<uint8_t>(CachedSignal::Plugged)
+                        ? "plugged" : "supplyVoltage";
         sample["sampledAt"] = records[i].sampledAtMs;
         sample["value"] = records[i].value;
-        if (records[i].signal == static_cast<uint8_t>(CachedSignal::SupplyVoltageBm2)) {
+        if (records[i].signal == static_cast<uint8_t>(CachedSignal::BatteryWarning)) {
+            const auto event = static_cast<uint32_t>(records[i].value);
+            sample["signal"] = "batteryWarning";
+            sample["value"] = event & 0xffU;
+            sample["supplyAlarm"] = (event & 0x100U) != 0;
+            const auto batmonCentiV = event >> 9;
+            if (batmonCentiV) sample["supplyVoltage"] = batmonCentiV / 100.0f;
+            if (records[i].reserved) sample["obdVoltage"] = records[i].reserved / 1000.0f;
+        } else if (records[i].signal == static_cast<uint8_t>(CachedSignal::SupplyVoltageBm2)) {
             sample["source"] = "bm2-history-backfill-v1";
         } else if (records[i].signal == static_cast<uint8_t>(CachedSignal::SupplyVoltageBm6)) {
             sample["source"] = "bm6-history-backfill-v1";
@@ -341,9 +419,13 @@ bool removeAcknowledged(size_t count)
 }
 }
 
+void c6OfflineCacheCaptureBatteryWarning() { captureBatteryWarning(); }
+
 void c6OfflineCacheSetup()
 {
     state = CacheState();
+    warningQueue = xQueueCreateStatic(WARNING_QUEUE_COUNT, sizeof(BatteryWarning),
+                                      warningQueueStorage, &warningQueueControl);
     state.mounted = LittleFS.begin(false);
     if (!state.mounted) return;
     LittleFS.mkdir(CACHE_DIRECTORY);
@@ -354,6 +436,7 @@ void c6OfflineCacheSetup()
 void c6OfflineCacheLoop(MotAwsIotClient &client, bool awsConnected, bool freshLivePublished)
 {
     if (!state.mounted || !c6Config.offlineCacheEnabled) return;
+    flushBatteryWarnings();
     if (!awsConnected) {
         state.subscribed = false;
         state.waitingForAck = false;

@@ -435,6 +435,13 @@
 .vehicle-supply-grid>div{padding:10px 12px;border:1px solid rgba(158,176,199,.14);border-radius:12px;background:rgba(255,255,255,.025)}
 .vehicle-supply-grid label,.vehicle-supply-grid strong{display:block;overflow-wrap:anywhere}
 .vehicle-supply-note{display:block;margin-top:7px}
+.board-network-low-history{min-width:0;margin-top:16px;border-top:1px solid rgba(158,176,199,.18);padding-top:12px}
+.board-network-low-history summary{cursor:pointer;font-weight:650}
+.board-network-low-history p{margin:8px 0;font-size:.82rem}
+.board-network-low-scroll{overflow-x:auto}
+.board-network-low-history table{width:100%;border-collapse:collapse;font-size:.85rem;text-align:left}
+.board-network-low-history th,.board-network-low-history td{padding:7px 4px;border-bottom:1px solid rgba(158,176,199,.14);overflow-wrap:anywhere}
+.board-network-low-history td[data-low="true"]{color:#ffd447;font-weight:650}
 .board-network-reading{display:flex;align-items:flex-start;flex-direction:column;gap:8px;margin:22px 0}
 .board-network-source{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;font-size:1.1rem}
 .board-network-source>strong{font-size:1.25rem;color:#20d9b5}

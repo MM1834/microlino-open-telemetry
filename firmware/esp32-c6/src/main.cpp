@@ -8,7 +8,12 @@
 namespace {
 std::atomic<uint16_t> inaVehicleMillivolts{0};
 std::atomic<uint32_t> inaVehicleSampleMs{0};
+std::atomic<uint16_t> inaStartMillivolts{0};
+std::atomic<uint32_t> inaPublishGeneration{0};
 }
+
+uint16_t c6Ina226StartMillivolts() { return inaStartMillivolts.load(); }
+uint32_t c6Ina226PublishGeneration() { return inaPublishGeneration.load(); }
 
 uint32_t c6Ina226SampleAgeMs()
 {
@@ -23,7 +28,7 @@ uint16_t c6Ina226VehicleMillivolts()
     return inaVehicleMillivolts.load(std::memory_order_relaxed);
 }
 
-#if defined(MOT_INA226_TEST)
+#if defined(MOT_OBD_INA226) || defined(MOT_INA226_TEST)
 #include <Wire.h>
 
 namespace {
@@ -31,10 +36,10 @@ constexpr uint8_t InaAddress = 0x40;
 bool inaBusReady = false;
 uint32_t inaLastPollMs = 0;
 
-void pollIna226()
+void pollIna226(bool force = false)
 {
     const uint32_t now = millis();
-    if (!inaBusReady || now - inaLastPollMs < 5000U) return;
+    if (!inaBusReady || (!force && now - inaLastPollMs < 5000U)) return;
     inaLastPollMs = now;
     Wire.beginTransmission(InaAddress);
     Wire.write(uint8_t{0x02}); // Bus-voltage register, 1.25 mV/bit.
@@ -548,10 +553,12 @@ void setup()
         c6StatusLedSetError(true);
     }
     c6GpsSetup();
-#if defined(MOT_INA226_TEST)
+#if defined(MOT_OBD_INA226) || defined(MOT_INA226_TEST)
     inaBusReady = Wire.begin(10, 11, 100000);
     Wire.setTimeOut(10);
-    Serial.println(inaBusReady ? "INA226 test: SDA GPIO10, SCL GPIO11" : "INA226 test: I2C init failed");
+    pollIna226(true);
+    inaStartMillivolts.store(c6Ina226VehicleMillivolts());
+    Serial.println(inaBusReady ? "INA226: SDA GPIO10, SCL GPIO11" : "INA226: I2C init failed");
 #endif
     c6NetworkSetup();
     c6WebSetup();
@@ -573,12 +580,37 @@ void setup()
 void loop()
 {
     c6DualCanLoop();
+    c6OfflineCacheCaptureBatteryWarning();
     c6JourneyEnergyLoop();
     c6ChargeJournalLoop();
     c6GpsLoop();
-#if defined(MOT_INA226_TEST)
-    if (!c6DisplayWifiOtaExclusiveMode() && !c6RemoteOtaPriorityPending())
-        pollIna226();
+#if defined(MOT_OBD_INA226) || defined(MOT_INA226_TEST)
+    if (!c6DisplayWifiOtaExclusiveMode() && !c6RemoteOtaPriorityPending()) {
+        static bool observed = false, wasPlugged = false, wasCharging = false;
+        static uint32_t windowStarted = 0;
+        static uint8_t nextMinute = 11;
+        const uint32_t now = millis();
+        const auto &bms = telemetry.bms;
+        if (bms.statusLastUpdateMs && now - bms.statusLastUpdateMs <= 10000U) {
+            const bool charging = telemetryIsCharging();
+            if (observed && wasPlugged && (!bms.plugged || (wasCharging && !charging))) {
+                windowStarted = now;
+                nextMinute = 0;
+            } else if (observed && !wasPlugged && bms.plugged) {
+                nextMinute = 11;
+            }
+            observed = true;
+            wasPlugged = bms.plugged;
+            wasCharging = charging;
+        }
+        const uint32_t elapsed = now - windowStarted;
+        const bool due = nextMinute <= 10 && elapsed >= uint32_t(nextMinute) * 60000U;
+        pollIna226(due);
+        if (due) {
+            nextMinute = min<uint32_t>(11U, elapsed / 60000U + 1U);
+            if (c6Ina226VehicleMillivolts()) ++inaPublishGeneration;
+        }
+    }
 #endif
     c6TelemetryCadenceUpdate();
     c6NetworkLoop();

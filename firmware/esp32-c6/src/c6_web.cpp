@@ -195,7 +195,7 @@ String diagnosticsJson()
         millis() - telemetry.display.lastUpdateMs <= 5000 &&
         telemetry.display.speedKmh > 1.0f;
     out += ",\"gps\":" + c6GpsStatusJson(gpsMoving);
-#ifdef MOT_INA226_TEST
+#if defined(MOT_OBD_INA226) || defined(MOT_INA226_TEST)
     const uint16_t obdMv = c6Ina226VehicleMillivolts();
     const uint32_t obdAge = c6Ina226SampleAgeMs();
     out += ",\"obdVoltage\":{\"source\":\"ina226\",\"valid\":";
@@ -204,6 +204,11 @@ String diagnosticsJson()
     out += obdMv ? String(obdMv / 1000.0f, 3) : String("null");
     out += ",\"ageMs\":";
     out += obdAge != UINT32_MAX ? String(obdAge) : String("null");
+    const uint16_t startMv = c6Ina226StartMillivolts();
+    out += ",\"startVoltageV\":";
+    out += startMv ? String(startMv / 1000.0f, 3) : String("null");
+    out += ",\"startVoltageLow\":";
+    out += startMv ? (startMv < kObdStartLowMillivolts ? "true" : "false") : "null";
     out += "}";
 #endif
     out += ",\"aws\":\"" + jsonEscape(c6AwsStatus()) + "\"";

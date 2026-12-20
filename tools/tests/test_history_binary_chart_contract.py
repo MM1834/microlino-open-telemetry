@@ -24,9 +24,9 @@ class HistoryBinaryChartContractTests(unittest.TestCase):
         self.assertIn("history-legend-line.is-plugged", CSS)
 
     def test_binary_transitions_are_horizontal_then_vertical(self) -> None:
-        self.assertIn("function binaryStepPath(points,endTs)", HISTORY)
+        self.assertIn("function binaryStepPath(points,endTs,maxGapMs=Infinity)", HISTORY)
         self.assertIn("path.push({ts:current.ts,value:previous.value})", HISTORY)
-        self.assertIn("path.push({ts:current.ts,value:current.value})", HISTORY)
+        self.assertIn("path.push({ts:current.ts,value:current.value, gap})", HISTORY)
         self.assertIn('[[1,"Ein"],[0,"Aus"]]', HISTORY)
 
     def test_automatic_render_keeps_selected_range_and_button_in_sync(self) -> None:
@@ -51,7 +51,7 @@ class HistoryBinaryChartContractTests(unittest.TestCase):
         self.assertIn('id="history-refresh"', HTML)
         self.assertIn('document.getElementById("history-refresh")', HISTORY)
         self.assertIn("await render(currentRangeHours)", HISTORY)
-        self.assertIn('history-chart.js?v=20261106-hover-gaps2', HTML)
+        self.assertRegex(HTML, r'history-chart\.js\?v=[^" ]+')
 
     def test_net_power_history_reports_last_real_measurement_freshness(self) -> None:
         self.assertIn('id="power-history-status"', HTML)
