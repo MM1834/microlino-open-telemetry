@@ -1,4 +1,18 @@
 #include "mot_ble_client.h"
+#ifdef MOT_DISPLAY_SD_EXPORT
+#ifdef MOT_DISPLAY_S3_185C
+#include <SD_MMC.h>
+#else
+#include <SD.h>
+#include <SPI.h>
+#endif
+#include <atomic>
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <time.h>
+#endif
 
 #include <BLEAdvertisedDevice.h>
 #include <BLEClient.h>
@@ -79,6 +93,9 @@ BLERemoteCharacteristic *vehicleBoardNetworkCharacteristic = nullptr;
 BLERemoteCharacteristic *vehicleBoardTemperatureCharacteristic = nullptr;
 BLERemoteCharacteristic *vehicleIna226VoltageCharacteristic = nullptr;
 uint16_t vehicleIna226Mv = 0;
+uint16_t vehicleIna226StartMv = 0;
+uint16_t lastVehicleIna226StartMv = 0;
+bool vehicleIna226StartLow = false;
 uint32_t vehicleIna226At = 0;
 BLERemoteCharacteristic *softwareVersionsCharacteristic = nullptr;
 BLERemoteCharacteristic *rangeEstimateCharacteristic = nullptr;
@@ -89,6 +106,530 @@ BLERemoteCharacteristic *otaDataV2Characteristic = nullptr;
 BLERemoteCharacteristic *otaSignedManifestV2Characteristic = nullptr;
 BLERemoteCharacteristic *otaPrivateWifiCharacteristic = nullptr;
 BLERemoteCharacteristic *displayIdentityCharacteristic = nullptr;
+#ifdef MOT_DISPLAY_SD_EXPORT
+std::atomic<BLERemoteCharacteristic *> sdExportPeer{nullptr};
+std::atomic<BLERemoteCharacteristic *> sdExportFastPeer{nullptr};
+std::atomic<BLERemoteCharacteristic *> sdExportRequestPeer{nullptr};
+std::atomic<BLERemoteCharacteristic *> sdFileRequestPeer{nullptr};
+std::atomic<BLERemoteCharacteristic *> sdFileReplyPeer{nullptr};
+std::atomic<bool> sdFilePending{false};
+std::atomic<uint32_t> sdFileLastSeenMs{0};
+std::atomic<MotSdExportState> sdExportState{MotSdExportState::Idle};
+std::atomic<bool> autoSdExport{false};
+std::atomic<uint32_t> sdFaultAt{0};
+std::atomic<uint32_t> sdProgressAt{0}, sdStartedAt{0};
+std::atomic<bool> sdCanceled{false}, sdCleaningUp{false};
+// The SDMMC driver can DMA from this internal buffer even though its worker
+// stack is allocated in PSRAM.
+DRAM_ATTR alignas(4) uint8_t sdIoBuffer[512];
+mbedtls_sha256_context sdReceivedHash;
+bool sdHashActive = false;
+constexpr uint32_t kSdIdleTimeoutMs = 15000;
+#ifdef MOT_DISPLAY_S3_185C
+auto &sdCard = SD_MMC;
+#else
+auto &sdCard = SD;
+SPIClass sdExportBus(HSPI);
+#endif
+
+void unmountEventSd(bool mounted)
+{
+    if (mounted) sdCard.end();
+#ifndef MOT_DISPLAY_S3_185C
+    sdExportBus.end();
+#endif
+}
+bool sdMounted = false;
+int sdOutput = -1;
+std::atomic<const char *> sdFailureReason{"none"};
+std::atomic<int> sdIoError{0};
+std::atomic<uint32_t> sdReadBackBytes{0};
+constexpr char kEventSdMount[] = "/sd-event";
+
+void sdFailure(const char *reason, int error = 0)
+{
+    sdIoError.store(error);
+    sdFailureReason.store(reason);
+}
+char sdPartPath[64]{}, sdFinalPath[64]{};
+uint8_t sdExpectedHash[32]{};
+uint32_t sdId = 0, sdPosition = 0, sdTotal = 0, sdRequestAt = 0;
+bool sdWaiting = false;
+
+#ifdef CONFIG_NIMBLE_ENABLED
+StaticSemaphore_t sdFastReadSemaphoreStorage;
+SemaphoreHandle_t sdFastReadSemaphore = nullptr;
+portMUX_TYPE sdFastReadMux = portMUX_INITIALIZER_UNLOCKED;
+uint32_t sdFastReadToken = 0;
+MotDisplayBle::FastEventExportPage sdFastReadResult{};
+bool sdFastReadValid = false;
+ble_gap_conn_desc sdDefaultConnection{};
+BLEClient *sdTunedClient = nullptr;
+
+int receiveSdPage(uint16_t, const ble_gatt_error *error, ble_gatt_attr *attr, void *arg)
+{
+    const auto token = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(arg));
+    portENTER_CRITICAL(&sdFastReadMux);
+    const bool current = token == sdFastReadToken;
+    if (current) {
+        sdFastReadValid = error->status == 0 && attr && attr->om &&
+            OS_MBUF_PKTLEN(attr->om) == sizeof(sdFastReadResult) &&
+            os_mbuf_copydata(attr->om, 0, sizeof(sdFastReadResult), &sdFastReadResult) == 0;
+    }
+    portEXIT_CRITICAL(&sdFastReadMux);
+    if (current) xSemaphoreGive(sdFastReadSemaphore);
+    return 0;
+}
+
+bool readFastSdPage(BLERemoteCharacteristic *peer, MotDisplayBle::FastEventExportPage &page)
+{
+    if (!sdFastReadSemaphore) sdFastReadSemaphore = xSemaphoreCreateBinaryStatic(&sdFastReadSemaphoreStorage);
+    xSemaphoreTake(sdFastReadSemaphore, 0);
+    portENTER_CRITICAL(&sdFastReadMux);
+    const auto token = ++sdFastReadToken;
+    sdFastReadValid = false;
+    portEXIT_CRITICAL(&sdFastReadMux);
+    auto *bleClient = peer->getRemoteService()->getClient();
+    // The Arduino NimBLE wrapper assumes a single mbuf when copying a GATT
+    // read. A single ATT reply may still span multiple NimBLE buffers.
+    if (ble_gattc_read(bleClient->getConnId(), peer->getHandle(), receiveSdPage,
+                      reinterpret_cast<void *>(static_cast<uintptr_t>(token))) != 0) return false;
+    const bool completed = xSemaphoreTake(sdFastReadSemaphore, pdMS_TO_TICKS(1800)) == pdTRUE;
+    portENTER_CRITICAL(&sdFastReadMux);
+    const bool valid = completed && sdFastReadValid;
+    if (valid) page = sdFastReadResult;
+    ++sdFastReadToken;
+    portEXIT_CRITICAL(&sdFastReadMux);
+    return valid;
+}
+#else
+bool readFastSdPage(BLERemoteCharacteristic *peer, MotDisplayBle::FastEventExportPage &page)
+{
+    const auto value = peer->readValue();
+    if (value.length() != sizeof(page)) return false;
+    memcpy(&page, value.c_str(), sizeof(page));
+    return true;
+}
+#endif
+
+void finishSdExport(MotSdExportState result)
+{
+    sdCleaningUp.store(true);
+    sdExportState.store(result);
+#ifdef CONFIG_NIMBLE_ENABLED
+    if (sdTunedClient && sdTunedClient->isConnected()) {
+        sdTunedClient->updateConnParams(sdDefaultConnection.conn_itvl, sdDefaultConnection.conn_itvl,
+            sdDefaultConnection.conn_latency, sdDefaultConnection.supervision_timeout);
+    }
+    sdTunedClient = nullptr;
+#endif
+    if (result == MotSdExportState::Saved) sdFaultAt.store(0);
+    else {
+        sdFaultAt.store(millis());
+        Serial.printf("SD export: stopped state=%u offset=%lu reason=%s errno=%d fileBytes=%lu\n",
+            static_cast<unsigned>(result), static_cast<unsigned long>(sdPosition),
+            sdFailureReason.load(), sdIoError.load(), static_cast<unsigned long>(sdReadBackBytes.load()));
+    }
+    if (sdHashActive) {
+        mbedtls_sha256_free(&sdReceivedHash);
+        sdHashActive = false;
+    }
+    if (sdOutput >= 0) {
+        close(sdOutput);
+        sdOutput = -1;
+    }
+    if (sdMounted) {
+        if (result != MotSdExportState::Saved && sdPartPath[0]) sdCard.remove(sdPartPath);
+    }
+    unmountEventSd(sdMounted);
+    sdMounted = false;
+    sdPartPath[0] = '\0';
+    sdId = sdPosition = sdTotal = 0;
+    sdWaiting = false;
+    sdCanceled.store(false);
+    sdCleaningUp.store(false);
+}
+
+bool verifySdExport()
+{
+    char path[80];
+    snprintf(path, sizeof(path), "%s%s", kEventSdMount, sdPartPath);
+    const int file = open(path, O_RDONLY);
+    if (file < 0) { sdFailure("open read-back", errno); return false; }
+    struct stat statBuffer{};
+    if (fstat(file, &statBuffer) != 0) {
+        sdFailure("stat read-back", errno);
+        close(file);
+        return false;
+    }
+    sdReadBackBytes.store(statBuffer.st_size);
+    if (statBuffer.st_size != sdTotal) {
+        sdFailure("file size");
+        close(file);
+        return false;
+    }
+    mbedtls_sha256_context hash;
+    mbedtls_sha256_init(&hash);
+    bool ok = mbedtls_sha256_starts(&hash, 0) == 0;
+    uint8_t digest[32]{};
+    size_t read = 0;
+    while (ok && read < sdTotal) {
+        const auto count = ::read(file, sdIoBuffer, min<size_t>(sizeof(sdIoBuffer), sdTotal - read));
+        if (count <= 0) {
+            sdFailure("read back", count < 0 ? errno : 0);
+            ok = false;
+        } else {
+            ok = mbedtls_sha256_update(&hash, sdIoBuffer, count) == 0;
+            read += count;
+        }
+    }
+    ok = ok && read == sdTotal && mbedtls_sha256_finish(&hash, digest) == 0;
+    mbedtls_sha256_free(&hash);
+    close(file);
+    if (ok && memcmp(digest, sdExpectedHash, sizeof(digest)) == 0) return true;
+    if (strcmp(sdFailureReason.load(), "none") == 0) sdFailure("card SHA-256");
+    return false;
+}
+
+bool sdSpace(uint64_t &total, uint64_t &free)
+{
+    total = sdCard.totalBytes();
+    const uint64_t used = sdCard.usedBytes();
+    if (!total || used > total) return false;
+    free = total - used;
+    return true;
+}
+
+bool removeOldestSdEvent()
+{
+    auto root = sdCard.open("/");
+    if (!root || !root.isDirectory()) return false;
+    String oldest;
+    time_t oldestWrite = 0;
+    for (auto file = root.openNextFile(); file; file = root.openNextFile()) {
+        const char *name = file.name();
+        if (!file.isDirectory() && name && MotDisplayBle::isSdEventFileName(name, strlen(name))) {
+            const auto written = file.getLastWrite();
+            // Compare embedded UTC timestamps when both files have one.
+            const bool bothStamped = oldest.length() && oldest[4] != 'U' && name[4] != 'U';
+            if (!oldest.length() || (bothStamped ? oldest.compareTo(name) > 0 :
+                (written && oldestWrite && written < oldestWrite))) {
+                oldest = name;
+                oldestWrite = written;
+            }
+        }
+        file.close();
+    }
+    root.close();
+    if (!oldest.length() || !sdCard.remove(("/" + oldest).c_str())) return false;
+    Serial.printf("SD export: rotated %s\n", oldest.c_str());
+    return true;
+}
+
+MotSdExportState startSdFile(const MotDisplayBle::FastEventExportPage &page)
+{
+    char stamp[32];
+    struct tm parts{};
+    const auto utc = static_cast<time_t>(page.markUtc);
+    if (utc >= 1700000000 && gmtime_r(&utc, &parts))
+        strftime(stamp, sizeof(stamp), "%Y%m%dT%H%M%SZ", &parts);
+    else
+        snprintf(stamp, sizeof(stamp), "UNSYNCED-%010lu", static_cast<unsigned long>(millis()));
+    const auto interval = MotDisplayBle::recorderIntervalMs(page.reserved);
+    if (interval)
+        snprintf(sdFinalPath, sizeof(sdFinalPath), "/MOT-%s-%08lx-%ums.csv", stamp,
+            static_cast<unsigned long>(sdId), unsigned(interval));
+    else
+        snprintf(sdFinalPath, sizeof(sdFinalPath), "/MOT-%s-%08lx.csv", stamp,
+            static_cast<unsigned long>(sdId));
+    if (sdCard.exists(sdFinalPath)) return MotSdExportState::Failed;
+    uint64_t total = 0, free = 0;
+    if (!sdSpace(total, free)) return MotSdExportState::Failed;
+    Serial.printf("SD export: free=%llu bytes, CSV=%lu bytes\n",
+        static_cast<unsigned long long>(free), static_cast<unsigned long>(page.total));
+    while (free < page.total) {
+        if (!removeOldestSdEvent()) return MotSdExportState::Full;
+        const uint64_t before = free;
+        if (!sdSpace(total, free)) return MotSdExportState::Failed;
+        if (free <= before) return MotSdExportState::Full;
+    }
+    const int len = snprintf(sdPartPath, sizeof(sdPartPath), "%s.part", sdFinalPath);
+    if (len <= 0 || size_t(len) >= sizeof(sdPartPath) || sdCard.exists(sdPartPath)) {
+        sdPartPath[0] = '\0';
+        return MotSdExportState::Failed;
+    }
+    char path[80];
+    snprintf(path, sizeof(path), "%s%s", kEventSdMount, sdPartPath);
+    sdOutput = open(path, O_WRONLY | O_CREAT | O_EXCL, 0666);
+    if (sdOutput < 0) sdFailure("open partial file", errno);
+    return sdOutput >= 0 ? MotSdExportState::Writing : MotSdExportState::Failed;
+}
+
+bool mountEventSd()
+{
+#ifdef MOT_DISPLAY_S3_185C
+    return sdCard.setPins(14, 17, 16) && sdCard.begin(kEventSdMount, true, false, 4000, 2);
+#else
+    constexpr uint32_t frequencies[] = {1000000, 400000};
+    for (const uint32_t frequency : frequencies) {
+        sdCard.end();
+        sdExportBus.end();
+        delay(20);
+        const bool busReady = sdExportBus.begin(40, 41, 39, 38);
+        const bool mounted = busReady &&
+            sdCard.begin(38, sdExportBus, frequency, kEventSdMount, 2, false);
+        Serial.printf("Recorder SD: SPI=%lu Hz bus=%s mount=%s\n",
+            static_cast<unsigned long>(frequency), busReady ? "ready" : "failed",
+            mounted ? "ready" : "failed");
+        if (mounted) return true;
+        sdCard.end();
+        sdExportBus.end();
+        delay(80);
+    }
+    return false;
+#endif
+}
+
+uint8_t listSdEvent(const MotDisplayBle::SdFileRequest &request, MotDisplayBle::SdFileReply &reply)
+{
+    auto root = sdCard.open("/");
+    if (!root || !root.isDirectory()) return MotDisplayBle::kSdIoError;
+    uint32_t index = 0;
+    for (auto file = root.openNextFile(); file; file = root.openNextFile()) {
+        const char *name = file.name();
+        const size_t length = name ? strlen(name) : 0;
+        if (!file.isDirectory() && file.size() && file.size() <= MotDisplayBle::kEventExportMaxSize &&
+            MotDisplayBle::isSdEventFileName(name, length) && index++ == request.position) {
+            memcpy(reply.data, name, length);
+            reply.count = length;
+            reply.total = file.size();
+            return MotDisplayBle::kSdOk;
+        }
+        file.close();
+    }
+    return MotDisplayBle::kSdEnd;
+}
+
+uint8_t accessSdEvent(const MotDisplayBle::SdFileRequest &request, MotDisplayBle::SdFileReply &reply)
+{
+    using namespace MotDisplayBle;
+    if (request.operation == kSdList) return listSdEvent(request, reply);
+    if (request.operation == kSdSpace) {
+        uint64_t values[2]{};
+        if (!sdSpace(values[0], values[1])) return kSdIoError;
+        memcpy(reply.data, values, sizeof(values));
+        reply.count = sizeof(values);
+        return kSdOk;
+    }
+    const size_t length = strnlen(request.name, sizeof(request.name));
+    if (length >= sizeof(request.name) || !isSdEventFileName(request.name, length)) return kSdMissing;
+    char path[kSdFileNameSize + 1];
+    snprintf(path, sizeof(path), "/%s", request.name);
+    auto file = sdCard.open(path, FILE_READ);
+    if (!file || file.isDirectory()) return kSdMissing;
+    if (request.operation == kSdDelete) {
+        file.close();
+        return sdCard.remove(path) ? kSdOk : kSdIoError;
+    }
+    if (request.operation != kSdRead || !file.size() || file.size() > kEventExportMaxSize ||
+        request.position >= file.size() || !file.seek(request.position)) return kSdIoError;
+    reply.total = file.size();
+    const size_t count = std::min<size_t>(sizeof(reply.data), reply.total - request.position);
+    if (file.read(reply.data, count) != count) return kSdIoError;
+    reply.count = count;
+    return kSdOk;
+}
+
+void pollSdFiles()
+{
+    auto *requestPeer = sdFileRequestPeer.load();
+    auto *replyPeer = sdFileReplyPeer.load();
+    if (!requestPeer || !replyPeer) return;
+    if (!sdFilePending.exchange(false)) return;
+    static uint32_t lastId = 0;
+    const auto bytes = requestPeer->readValue();
+    MotDisplayBle::SdFileRequest request{};
+    if (bytes.length() != sizeof(request)) return;
+    memcpy(&request, bytes.c_str(), sizeof(request));
+    if (!request.id || request.id == lastId) return;
+    lastId = request.id;
+    MotDisplayBle::SdFileReply reply{};
+    reply.id = request.id;
+    if (sdExportState.load() == MotSdExportState::Writing) {
+        reply.status = MotDisplayBle::kSdBusy;
+    } else {
+        const bool mounted = mountEventSd();
+        reply.status = mounted ? accessSdEvent(request, reply) : static_cast<uint8_t>(MotDisplayBle::kSdNoCard);
+        unmountEventSd(mounted);
+    }
+    replyPeer->writeValue(reinterpret_cast<uint8_t *>(&reply),
+                          offsetof(MotDisplayBle::SdFileReply, data) + reply.count, true);
+}
+
+void pollSdExport()
+{
+    if (sdExportState.load() != MotSdExportState::Writing) return;
+    if (sdCanceled.load()) { finishSdExport(MotSdExportState::Failed); return; }
+    auto *writer = sdExportRequestPeer.load();
+    auto *peer = writer ? sdExportFastPeer.load() : nullptr;
+    const bool fast = peer != nullptr;
+    if (!peer) peer = sdExportPeer.load();
+    if (!writer) writer = peer;
+    if (!peer || !writer) { finishSdExport(MotSdExportState::Failed); return; }
+    const auto now = millis();
+    if (!sdMounted) {
+        if (!mountEventSd()) {
+            finishSdExport(MotSdExportState::NoCard);
+            return;
+        }
+        sdMounted = true;
+#ifdef CONFIG_NIMBLE_ENABLED
+        if (fast) {
+            auto *bleClient = peer->getRemoteService()->getClient();
+            if (!ble_gap_conn_find(bleClient->getConnId(), &sdDefaultConnection) &&
+                sdDefaultConnection.conn_itvl > 16 && bleClient->updateConnParams(12, 16, 0, 400))
+                sdTunedClient = bleClient;
+        }
+#endif
+        do { sdId = esp_random(); } while (!sdId);
+        sdProgressAt = millis();
+    }
+    const auto idleFor = static_cast<int32_t>(now - sdProgressAt.load());
+    if (idleFor >= static_cast<int32_t>(kSdIdleTimeoutMs)) {
+        sdFailure("BLE page timeout");
+        finishSdExport(MotSdExportState::Failed);
+        return;
+    }
+    if (!sdWaiting) {
+        MotDisplayBle::FastEventExportRequest request{sdId, sdPosition};
+        const size_t requestSize = fast ? sizeof(request) : sizeof(MotDisplayBle::EventExportRequest);
+        if (!writer->writeValue(reinterpret_cast<uint8_t *>(&request), requestSize, true))
+            Serial.println("SD export: BLE page request failed");
+        sdRequestAt = millis();
+        sdWaiting = true;
+        return;
+    }
+    MotDisplayBle::FastEventExportPage page{};
+    bool received = false;
+    if (fast) {
+        received = readFastSdPage(peer, page);
+    } else {
+        const auto value = peer->readValue();
+        MotDisplayBle::EventExportPage legacy{};
+        if (value.length() == sizeof(legacy)) {
+            memcpy(&legacy, value.c_str(), sizeof(legacy));
+            page.id = legacy.id;
+            page.offset = legacy.offset;
+            page.total = legacy.total;
+            page.markUtc = legacy.markUtc;
+            page.reserved = legacy.reserved[0];
+            page.count = legacy.count;
+            page.valid = legacy.valid;
+            memcpy(page.hash, legacy.hash, sizeof(page.hash));
+            memcpy(page.data, legacy.data, sizeof(legacy.data));
+            received = true;
+        }
+    }
+    if (sdCanceled.load()) { finishSdExport(MotSdExportState::Failed); return; }
+    if (fast && received &&
+        page.crc16 != MotDisplayBle::crc16Ccitt(reinterpret_cast<const uint8_t *>(&page),
+            offsetof(MotDisplayBle::FastEventExportPage, crc16))) {
+        Serial.printf("SD export: BLE page CRC mismatch at %lu\n", static_cast<unsigned long>(sdPosition));
+        sdWaiting = false;
+        return;
+    }
+    if (!received || page.id != sdId || page.offset != sdPosition) {
+        // Always attempt the read before retransmitting. Other BLE polls may
+        // consume the retry interval between sending a request and reading it.
+        if (millis() - sdRequestAt >= 750U) sdWaiting = false;
+        return;
+    }
+    if (!page.valid || !page.total || page.total > MotDisplayBle::kEventExportMaxSize ||
+        page.offset >= page.total || page.count != min<uint32_t>(
+            fast ? MotDisplayBle::kFastEventExportPageSize : MotDisplayBle::kEventExportPageSize,
+            page.total - page.offset)) {
+        finishSdExport(sdPosition ? MotSdExportState::Failed : MotSdExportState::NoArchive);
+        return;
+    }
+    if (!sdTotal) {
+        sdTotal = page.total;
+        Serial.printf("SD export: %lu bytes via %u-byte BLE pages\n",
+            static_cast<unsigned long>(sdTotal), static_cast<unsigned>(
+                fast ? MotDisplayBle::kFastEventExportPageSize : MotDisplayBle::kEventExportPageSize));
+        memcpy(sdExpectedHash, page.hash, sizeof(sdExpectedHash));
+        mbedtls_sha256_init(&sdReceivedHash);
+        sdHashActive = true;
+        if (mbedtls_sha256_starts(&sdReceivedHash, 0)) {
+            finishSdExport(MotSdExportState::Failed);
+            return;
+        }
+        const auto opened = startSdFile(page);
+        if (opened != MotSdExportState::Writing) { finishSdExport(opened); return; }
+        if (sdCanceled.load()) { finishSdExport(MotSdExportState::Failed); return; }
+    }
+    if (sdTotal != page.total || memcmp(sdExpectedHash, page.hash, sizeof(sdExpectedHash))) {
+        Serial.println("SD export: adapter archive changed");
+        finishSdExport(MotSdExportState::Failed);
+        return;
+    }
+    memcpy(sdIoBuffer, page.data, page.count);
+    if (mbedtls_sha256_update(&sdReceivedHash, sdIoBuffer, page.count) ||
+        write(sdOutput, sdIoBuffer, page.count) != page.count) {
+        sdFailure("write or hash page", errno);
+        uint64_t total = 0, free = 0;
+        finishSdExport(sdSpace(total, free) && free < page.count
+            ? MotSdExportState::Full : MotSdExportState::Failed);
+        return;
+    }
+    sdPosition += page.count;
+    sdProgressAt = millis();
+    sdWaiting = false;
+    if (sdPosition == sdTotal) {
+        uint8_t received[32]{};
+        if (mbedtls_sha256_finish(&sdReceivedHash, received) ||
+            memcmp(received, sdExpectedHash, sizeof(received))) {
+            Serial.printf("SD export: SHA-256 received %02x%02x%02x%02x expected %02x%02x%02x%02x\n",
+                received[0], received[1], received[2], received[3],
+                sdExpectedHash[0], sdExpectedHash[1], sdExpectedHash[2], sdExpectedHash[3]);
+            sdFailure("BLE SHA-256");
+            finishSdExport(MotSdExportState::Failed);
+            return;
+        }
+        const int flushError = fsync(sdOutput) != 0 ? errno : 0;
+        const int closeError = close(sdOutput) != 0 ? errno : 0;
+        sdOutput = -1;
+        if (flushError || closeError) {
+            sdFailure(flushError ? "flush" : "close", flushError ? flushError : closeError);
+            finishSdExport(MotSdExportState::Failed);
+            return;
+        }
+        const bool digestOk = verifySdExport();
+        const bool verified = digestOk && !sdCanceled.load() && !sdCard.exists(sdFinalPath) && sdCard.rename(sdPartPath, sdFinalPath);
+        if (digestOk && !verified) sdFailure("rename", errno);
+        if (verified) Serial.printf("SD export: saved %s bytes=%lu durationMs=%lu\n",
+            sdFinalPath, static_cast<unsigned long>(sdTotal),
+            static_cast<unsigned long>(millis() - sdStartedAt.load()));
+        finishSdExport(verified ? MotSdExportState::Saved : MotSdExportState::Failed);
+    }
+}
+#endif
+#ifdef MOT_DISPLAY_EVENTLOG_BENCH
+BLERemoteCharacteristic *eventMarkCharacteristic = nullptr;
+BLERemoteCharacteristic *eventMarkCommandCharacteristic = nullptr;
+BLERemoteCharacteristic *recorderIntervalPeer = nullptr;
+std::atomic<uint16_t> recorderInterval{0};
+std::atomic<uint16_t> requestedInterval{0};
+constexpr uint16_t kEnableAfterInterval = 0x8000;
+std::atomic<uint32_t> intervalEnableAck{0};
+portMUX_TYPE eventMarkMux = portMUX_INITIALIZER_UNLOCKED;
+MotEventMarkState eventMarkState = MotEventMarkState::Idle;
+uint32_t eventMarkId = 0, eventMarkSentId = 0, eventMarkStartedMs = 0;
+uint32_t eventMarkLastPollMs = 0, eventMarkLastSendMs = 0;
+uint8_t eventMarkCommand = MotDisplayBle::kEventMarkRequest;
+bool recorderEnabled = false;
+uint32_t recorderPhaseSeenMs = 0;
+MotDisplayBle::EventRecorderPhase recorderPhase = MotDisplayBle::kRecorderIdle;
+#endif
 bool remoteSignedManifestRequired = false;
 volatile bool connected = false;
 volatile bool connectPending = false;
@@ -909,6 +1450,12 @@ void acceptStatus(const uint8_t *data, size_t length)
     latestStatus = packet;
     latestStatusMs = millis();
     portEXIT_CRITICAL(&packetMux);
+#ifdef MOT_DISPLAY_SD_EXPORT
+    if ((packet.flags2 & MotDisplayBle::kSdFileRequestPending) && sdFileRequestPeer.load()) {
+        sdFileLastSeenMs.store(millis());
+        sdFilePending.store(true);
+    }
+#endif
 }
 
 void statusNotificationCallback(BLERemoteCharacteristic *, uint8_t *data, size_t length, bool)
@@ -1134,6 +1681,8 @@ class ClientCallbacks final : public BLEClientCallbacks {
         vehicleIna226VoltageCharacteristic = nullptr;
         portENTER_CRITICAL(&packetMux);
         vehicleIna226Mv = 0;
+        vehicleIna226StartMv = 0;
+        vehicleIna226StartLow = false;
         portEXIT_CRITICAL(&packetMux);
         softwareVersionsCharacteristic = nullptr;
         rangeEstimateCharacteristic = nullptr;
@@ -1145,6 +1694,28 @@ class ClientCallbacks final : public BLEClientCallbacks {
         otaPrivateWifiCharacteristic = nullptr;
         remoteSignedManifestRequired = false;
         displayIdentityCharacteristic = nullptr;
+#ifdef MOT_DISPLAY_SD_EXPORT
+        sdExportPeer.store(nullptr);
+        sdExportFastPeer.store(nullptr);
+        sdExportRequestPeer.store(nullptr);
+        sdFileRequestPeer.store(nullptr);
+        sdFileReplyPeer.store(nullptr);
+        sdFilePending.store(false);
+        sdFileLastSeenMs.store(0);
+#endif
+#ifdef MOT_DISPLAY_EVENTLOG_BENCH
+        portENTER_CRITICAL(&eventMarkMux);
+        eventMarkCharacteristic = nullptr;
+        eventMarkCommandCharacteristic = nullptr;
+        recorderIntervalPeer = nullptr;
+        requestedInterval.store(0);
+        intervalEnableAck.store(0);
+        recorderInterval.store(0);
+        recorderPhaseSeenMs = 0;
+        if (eventMarkState == MotEventMarkState::Pending)
+            eventMarkState = MotEventMarkState::TimedOut;
+        portEXIT_CRITICAL(&eventMarkMux);
+#endif
         statusText = "VERBINDUNG WEG";
         Serial.println("BLE: MOT disconnected");
     }
@@ -1386,6 +1957,21 @@ bool connectToCandidate(BLEAdvertisedDevice *target)
         BLEUUID(MotDisplayBle::kVehicleBoardTemperatureUuid));
     vehicleIna226VoltageCharacteristic = service->getCharacteristic(
         BLEUUID(MotDisplayBle::kVehicleIna226VoltageUuid));
+    auto *obdStart = service->getCharacteristic(BLEUUID(MotDisplayBle::kVehicleIna226StartVoltageUuid));
+    if (obdStart && obdStart->canRead()) {
+        const auto value = obdStart->readValue();
+        if (value.length() == 3) {
+            const auto *data = reinterpret_cast<const uint8_t *>(value.c_str());
+            const uint16_t mv = data[0] | (uint16_t(data[1]) << 8);
+            if (mv >= 6000 && mv <= 18000 && data[2] <= 1) {
+                portENTER_CRITICAL(&packetMux);
+                vehicleIna226StartMv = mv;
+                lastVehicleIna226StartMv = mv;
+                vehicleIna226StartLow = data[2] == 1;
+                portEXIT_CRITICAL(&packetMux);
+            }
+        }
+    }
     if (vehicleBoardTemperatureCharacteristic &&
         vehicleBoardTemperatureCharacteristic->canRead()) {
         const auto value = vehicleBoardTemperatureCharacteristic->readValue();
@@ -1475,6 +2061,34 @@ bool connectToCandidate(BLEAdvertisedDevice *target)
                       "no");
 #endif
     }
+#ifdef MOT_DISPLAY_EVENTLOG_BENCH
+    auto *intervalPeer = service->getCharacteristic(BLEUUID(MotDisplayBle::kRecorderIntervalUuid));
+    auto *eventMarkPeer = service->getCharacteristic(BLEUUID(MotDisplayBle::kEventMarkUuid));
+    auto *eventMarkWriter = service->getCharacteristic(BLEUUID(MotDisplayBle::kEventMarkCommandUuid));
+    if (eventMarkWriter && !eventMarkWriter->canWrite()) eventMarkWriter = nullptr;
+    if (!eventMarkWriter && eventMarkPeer && eventMarkPeer->canWrite()) eventMarkWriter = eventMarkPeer;
+    if (eventMarkPeer && !eventMarkPeer->canRead()) eventMarkPeer = nullptr;
+    portENTER_CRITICAL(&eventMarkMux);
+    eventMarkCharacteristic = eventMarkPeer;
+    eventMarkCommandCharacteristic = eventMarkWriter;
+    recorderIntervalPeer = intervalPeer && intervalPeer->canRead() ? intervalPeer : nullptr;
+    portEXIT_CRITICAL(&eventMarkMux);
+    Serial.printf("BLE: recorder status=%s command=%s\n", eventMarkPeer ? "yes" : "no",
+        !eventMarkWriter ? "missing" : eventMarkWriter == eventMarkPeer ? "shared" : "dedicated");
+#endif
+#ifdef MOT_DISPLAY_SD_EXPORT
+    auto *exportPeer = service->getCharacteristic(BLEUUID(MotDisplayBle::kEventExportUuid));
+    auto *exportWriter = service->getCharacteristic(BLEUUID(MotDisplayBle::kEventExportRequestUuid));
+    sdExportRequestPeer.store(exportWriter && exportWriter->canWrite() ? exportWriter : nullptr);
+    auto *fastExport = service->getCharacteristic(BLEUUID(MotDisplayBle::kEventExportFastUuid));
+    sdExportFastPeer.store(fastExport && fastExport->canRead() &&
+        client->getMTU() >= sizeof(MotDisplayBle::FastEventExportPage) + 1 ? fastExport : nullptr);
+    sdExportPeer.store(exportPeer && exportPeer->canRead() && exportPeer->canWrite() ? exportPeer : nullptr);
+    auto *requestPeer = service->getCharacteristic(BLEUUID(MotDisplayBle::kSdFileRequestUuid));
+    auto *replyPeer = service->getCharacteristic(BLEUUID(MotDisplayBle::kSdFileReplyUuid));
+    sdFileRequestPeer.store(requestPeer && requestPeer->canRead() ? requestPeer : nullptr);
+    sdFileReplyPeer.store(replyPeer && replyPeer->canWrite() ? replyPeer : nullptr);
+#endif
     if (capabilities.featureFlags & MotDisplayBle::kDisplayIdentityV1Feature) {
         displayIdentityCharacteristic = service->getCharacteristic(
             BLEUUID(MotDisplayBle::kDisplayIdentityUuid));
@@ -1562,6 +2176,107 @@ void connectWorker(void *)
 }
 
 #ifdef MOT_DISPLAY_PRIVATE_WIFI_OTA
+#ifdef MOT_DISPLAY_EVENTLOG_BENCH
+void pollRecorderInterval()
+{
+    static uint32_t lastPoll = 0, enableSentAt = 0;
+    const auto now = millis();
+    portENTER_CRITICAL(&eventMarkMux);
+    auto *peer = recorderIntervalPeer;
+    auto *writer = eventMarkCommandCharacteristic;
+    portEXIT_CRITICAL(&eventMarkMux);
+    if (!peer || !writer || now - lastPoll < 2000U) return;
+    lastPoll = now;
+    if (now - enableSentAt >= 8000U) intervalEnableAck.store(0);
+    const auto requested = requestedInterval.exchange(0);
+    if (requested) {
+        MotDisplayBle::RecorderIntervalCommand command{};
+        do { command.id = esp_random(); } while (!command.id);
+        command.intervalMs = requested & ~kEnableAfterInterval;
+        enableSentAt = now;
+        intervalEnableAck.store(requested & kEnableAfterInterval ? command.id : 0);
+        if (!writer->writeValue(reinterpret_cast<uint8_t *>(&command), sizeof(command), true))
+            intervalEnableAck.store(0);
+    }
+    if (!connected) return;
+    const auto value = peer->readValue();
+    MotDisplayBle::RecorderIntervalStatus status{};
+    if (value.length() != sizeof(status)) return;
+    memcpy(&status, value.c_str(), sizeof(status));
+    if (!connected || status.version != 1 || !MotDisplayBle::recorderIntervalCode(status.intervalMs)) return;
+    recorderInterval.store(status.intervalMs);
+    const auto enableAck = intervalEnableAck.exchange(0);
+    if (enableAck && status.id == enableAck && status.applied && status.intervalMs == 500)
+        motBleClientSetRecorderEnabled(true);
+    else if (enableAck && status.id != enableAck)
+        intervalEnableAck.store(enableAck);
+}
+
+void pollEventMark()
+{
+    portENTER_CRITICAL(&eventMarkMux);
+    auto *peer = eventMarkCharacteristic;
+    auto *writer = eventMarkCommandCharacteristic;
+    const uint32_t id = eventMarkState == MotEventMarkState::Pending ? eventMarkId : 0;
+    const bool firstSend = id && eventMarkSentId != id;
+    const uint8_t command = eventMarkCommand;
+    if (firstSend) eventMarkSentId = id;
+    portEXIT_CRITICAL(&eventMarkMux);
+    if (!peer || !writer || !connected) return;
+    const auto send = [&] {
+        MotDisplayBle::EventMarkV1 request{};
+        request.id = id;
+        request.result = command;
+        if (!writer->writeValue(reinterpret_cast<uint8_t *>(&request), sizeof(request), true))
+            Serial.println("BLE: recorder command write failed");
+        eventMarkLastSendMs = millis();
+    };
+    if (firstSend) {
+        send();
+        return;
+    }
+    if (millis() - eventMarkLastPollMs < (id ? 120U : 500U)) return;
+    const auto value = peer->readValue();
+    eventMarkLastPollMs = millis();
+    MotDisplayBle::EventMarkV1 ack{};
+    if (value.length() == sizeof(ack)) memcpy(&ack, value.c_str(), sizeof(ack));
+    if (id && (value.length() != sizeof(ack) || ack.id != id ||
+               ack.result == command) && millis() - eventMarkLastSendMs >= 1500U) send();
+    if (value.length() != sizeof(ack)) return;
+    if (ack.version != 1 || (ack.flags & ~MotDisplayBle::kRecorderEnabledFlag) ||
+        ack.recorderPhase > MotDisplayBle::kRecorderSaveFailed)
+        return;
+#ifdef MOT_DISPLAY_SD_EXPORT
+    bool startAutomaticExport = false;
+#endif
+    portENTER_CRITICAL(&eventMarkMux);
+    if ((!ack.id && ack.result == MotDisplayBle::kEventMarkRequest) ||
+        ack.result == MotDisplayBle::kEventMarked || ack.result == MotDisplayBle::kEventNotArmed ||
+        ack.result == MotDisplayBle::kRecorderSettingApplied || ack.result == MotDisplayBle::kRecorderSettingFailed) {
+#ifdef MOT_DISPLAY_SD_EXPORT
+        startAutomaticExport = autoSdExport.load() &&
+            recorderPhase != MotDisplayBle::kRecorderSaved && ack.recorderPhase == MotDisplayBle::kRecorderSaved;
+#endif
+        recorderPhase = static_cast<MotDisplayBle::EventRecorderPhase>(ack.recorderPhase);
+        recorderEnabled = (ack.flags & MotDisplayBle::kRecorderEnabledFlag) != 0;
+        recorderPhaseSeenMs = millis();
+    }
+    if (id && ack.id == id && eventMarkState == MotEventMarkState::Pending && eventMarkId == id) {
+        if (ack.result == MotDisplayBle::kEventMarked)
+            eventMarkState = MotEventMarkState::Accepted;
+        else if (ack.result == MotDisplayBle::kEventNotArmed)
+            eventMarkState = MotEventMarkState::NotArmed;
+        else if (ack.result == MotDisplayBle::kRecorderSettingApplied)
+            eventMarkState = MotEventMarkState::SettingApplied;
+        else if (ack.result == MotDisplayBle::kRecorderSettingFailed)
+            eventMarkState = MotEventMarkState::SettingFailed;
+    }
+    portEXIT_CRITICAL(&eventMarkMux);
+#ifdef MOT_DISPLAY_SD_EXPORT
+    if (startAutomaticExport) motBleClientStartSdExport();
+#endif
+}
+#endif
 void pollWorker(void *)
 {
     Serial.println("BLE: background polling worker active");
@@ -1572,6 +2287,17 @@ void pollWorker(void *)
         }
         const uint32_t now = millis();
         pollIoActive = true;
+        bool bulkSdExport = false;
+#ifdef MOT_DISPLAY_SD_EXPORT
+        pollSdExport();
+        if (sdExportFastPeer.load() && connected) pollSdExport();
+        pollSdFiles();
+        bulkSdExport = sdExportFastPeer.load() && sdExportState.load() == MotSdExportState::Writing;
+#endif
+#ifdef MOT_DISPLAY_EVENTLOG_BENCH
+        pollEventMark();
+        if (!bulkSdExport && connected) pollRecorderInterval();
+#endif
         portENTER_CRITICAL(&packetMux);
         const uint32_t drivingNotificationMs = lastDrivingNotificationMs;
         portEXIT_CRITICAL(&packetMux);
@@ -1587,12 +2313,17 @@ void pollWorker(void *)
             const auto value = telemetryCharacteristic->readValue();
             acceptPacket(reinterpret_cast<const uint8_t *>(value.c_str()), value.length());
         }
-        if (connected && now - lastStatusPollMs >= 1000U && statusCharacteristic) {
+        uint32_t statusPollMs = 1000U;
+#ifdef MOT_DISPLAY_SD_EXPORT
+        const uint32_t sdSeen = sdFileLastSeenMs.load();
+        if (sdSeen && millis() - sdSeen < 3000U) statusPollMs = 150U;
+#endif
+        if (connected && now - lastStatusPollMs >= statusPollMs && statusCharacteristic) {
             lastStatusPollMs = now;
             const auto value = statusCharacteristic->readValue();
             acceptStatus(reinterpret_cast<const uint8_t *>(value.c_str()), value.length());
         }
-        if (connected && now - lastManifestPollMs >= 5000U) {
+        if (connected && !bulkSdExport && now - lastManifestPollMs >= 5000U) {
             lastManifestPollMs = now;
             MotDisplayBle::DisplayOtaManifestV1 currentManifest{};
             if (otaManifestCharacteristic && readOtaManifest(currentManifest)) {
@@ -1610,12 +2341,12 @@ void pollWorker(void *)
             }
         }
         if (connected && extendedTelemetryCharacteristic &&
-            now - lastExtendedPollMs >= 750U) {
+            now - lastExtendedPollMs >= (bulkSdExport ? 2500U : 750U)) {
             lastExtendedPollMs = now;
             const auto value = extendedTelemetryCharacteristic->readValue();
             acceptExtended(reinterpret_cast<const uint8_t *>(value.c_str()), value.length());
         }
-        if (connected && now - lastOptionalPollMs >= kOptionalPollIntervalMs) {
+        if (connected && now - lastOptionalPollMs >= (bulkSdExport ? 2000U : kOptionalPollIntervalMs)) {
             lastOptionalPollMs = now;
             BLERemoteCharacteristic *characteristic = nullptr;
             void (*accept)(const uint8_t *, size_t) = nullptr;
@@ -1665,11 +2396,149 @@ void pollWorker(void *)
         delay(20);
     }
     pollIoActive = false;
+#ifdef MOT_DISPLAY_SD_EXPORT
+    if (sdExportState.load() == MotSdExportState::Writing) finishSdExport(MotSdExportState::Failed);
+#endif
     pollWorkerRunning = false;
     vTaskDeleteWithCaps(nullptr);
 }
 #endif
 }  // namespace
+
+#ifdef MOT_DISPLAY_SD_EXPORT
+void motBleClientStartSdExport()
+{
+    if (sdCleaningUp.load() || sdExportState.load() == MotSdExportState::Writing) return;
+    if (connected && sdExportPeer.load() && !otaRunning) {
+        sdCanceled.store(false);
+        sdFailure("none");
+        sdReadBackBytes.store(0);
+        const auto now = millis();
+        sdStartedAt.store(now);
+        sdProgressAt.store(now);
+        sdExportState.store(MotSdExportState::Writing);
+    } else {
+        sdFaultAt.store(millis());
+        sdExportState.store(MotSdExportState::Failed);
+    }
+}
+MotSdExportState motBleClientSdExportState()
+{
+    return sdCanceled.load() ? MotSdExportState::Failed : sdExportState.load();
+}
+void motBleClientSetAutoSdExport(bool enabled) { autoSdExport.store(enabled); }
+void motBleClientProbeSdAtStartup()
+{
+    const bool mounted = mountEventSd();
+    if (mounted) {
+        uint64_t total = 0, free = 0;
+        if (sdSpace(total, free))
+            Serial.printf("Recorder SD: mounted, free=%llu of %llu bytes\n",
+                static_cast<unsigned long long>(free), static_cast<unsigned long long>(total));
+        else Serial.println("Recorder SD: mounted, capacity unavailable");
+    } else Serial.println("Recorder SD: card unavailable");
+    unmountEventSd(mounted);
+}
+bool motBleClientSdExportFaultVisible()
+{
+    const auto fault = sdFaultAt.load();
+    return fault && millis() - fault < 90000U;
+}
+#endif
+
+#ifdef MOT_DISPLAY_EVENTLOG_BENCH
+static void sendRecorderCommand(uint8_t command)
+{
+    portENTER_CRITICAL(&eventMarkMux);
+    if (eventMarkState != MotEventMarkState::Pending) {
+        eventMarkStartedMs = millis();
+        if (!connected || !eventMarkCharacteristic || !eventMarkCommandCharacteristic || otaRunning) {
+            eventMarkState = MotEventMarkState::Unavailable;
+        } else {
+            do { eventMarkId = esp_random(); } while (!eventMarkId || eventMarkId == eventMarkSentId);
+            eventMarkCommand = command;
+            eventMarkState = MotEventMarkState::Pending;
+        }
+    }
+    portEXIT_CRITICAL(&eventMarkMux);
+}
+
+void motBleClientMarkEvent() { sendRecorderCommand(MotDisplayBle::kEventMarkRequest); }
+
+void motBleClientSetRecorderEnabled(bool enabled)
+{
+    sendRecorderCommand(enabled ? MotDisplayBle::kRecorderEnableRequest
+                                : MotDisplayBle::kRecorderDisableRequest);
+}
+
+#ifdef MOT_DISPLAY_S3_185C
+MotRecorderLink motBleClientRecorderLink()
+{
+    if (!connected) return MotRecorderLink::Disconnected;
+    portENTER_CRITICAL(&eventMarkMux);
+    const bool supported = eventMarkCharacteristic && eventMarkCommandCharacteristic;
+    portEXIT_CRITICAL(&eventMarkMux);
+    return supported ? MotRecorderLink::Available : MotRecorderLink::Unsupported;
+}
+#endif
+
+const char *motBleClientRecorderIntervalLabel()
+{
+    const char *labels[] = {"--", "0.5 s", "1 s", "5 s", "10 s"};
+    return labels[MotDisplayBle::recorderIntervalCode(recorderInterval.load())];
+}
+
+void motBleClientCycleRecorderInterval()
+{
+    const auto code = MotDisplayBle::recorderIntervalCode(recorderInterval.load());
+    if (!connected || !code) return;
+    uint16_t empty = 0;
+    requestedInterval.compare_exchange_strong(
+        empty, MotDisplayBle::kRecorderIntervals[code % MotDisplayBle::kRecorderIntervalCount]);
+}
+
+void motBleClientCycleRecorderMode()
+{
+    bool enabled = false;
+    if (!connected || !motBleClientRecorderSetting(enabled) || intervalEnableAck.load() ||
+        requestedInterval.load() || motBleClientEventMarkState() == MotEventMarkState::Pending) return;
+    const auto phase = motBleClientRecorderPhase();
+    if (phase == MotDisplayBle::kRecorderCapturing || phase == MotDisplayBle::kRecorderSaving) return;
+    const auto code = MotDisplayBle::recorderIntervalCode(recorderInterval.load());
+    if (!code || (!enabled && code == 1)) motBleClientSetRecorderEnabled(!enabled);
+    else if (!enabled) requestedInterval.store(500 | kEnableAfterInterval);
+    else if (code == MotDisplayBle::kRecorderIntervalCount) motBleClientSetRecorderEnabled(false);
+    else motBleClientCycleRecorderInterval();
+}
+
+bool motBleClientRecorderSetting(bool &enabled)
+{
+    portENTER_CRITICAL(&eventMarkMux);
+    const bool valid = recorderPhaseSeenMs && millis() - recorderPhaseSeenMs <= 10000U;
+    enabled = valid && recorderEnabled;
+    portEXIT_CRITICAL(&eventMarkMux);
+    return valid;
+}
+
+MotEventMarkState motBleClientEventMarkState()
+{
+    portENTER_CRITICAL(&eventMarkMux);
+    if (eventMarkState == MotEventMarkState::Pending && millis() - eventMarkStartedMs > 12000U)
+        eventMarkState = MotEventMarkState::TimedOut;
+    const auto state = eventMarkState;
+    portEXIT_CRITICAL(&eventMarkMux);
+    return state;
+}
+
+MotDisplayBle::EventRecorderPhase motBleClientRecorderPhase()
+{
+    portENTER_CRITICAL(&eventMarkMux);
+    const auto phase = recorderPhaseSeenMs && millis() - recorderPhaseSeenMs <= 10000U
+        ? recorderPhase : MotDisplayBle::kRecorderIdle;
+    portEXIT_CRITICAL(&eventMarkMux);
+    return phase;
+}
+#endif
 
 bool motBleClientResumePrivateWifiOtaIfPending()
 {
@@ -1759,6 +2628,19 @@ void motBleClientSetIdentity(const char *target, const char *firmwareVersion)
 
 void motBleClientLoop()
 {
+#ifdef MOT_DISPLAY_SD_EXPORT
+    if (sdExportState.load() == MotSdExportState::Writing &&
+        static_cast<int32_t>(millis() - sdProgressAt.load()) >= static_cast<int32_t>(kSdIdleTimeoutMs) &&
+        !sdCanceled.exchange(true)) {
+        if (sdExportState.load() == MotSdExportState::Writing) {
+            sdFaultAt.store(millis());
+            Serial.println("SD export: no progress, resetting BLE connection");
+            if (client && client->isConnected()) client->disconnect();
+        } else {
+            sdCanceled.store(false);
+        }
+    }
+#endif
     // Private-WiFi OTA permanently releases the BLE controller for this boot.
     // The OTA worker owns the remaining lifecycle until success or restart.
     if (bleReleasedForWifiOta) return;
@@ -1779,6 +2661,9 @@ void motBleClientLoop()
         ESP.restart();
     }
     if (forgetPairingPending && !connected && !connectWorkerRunning) {
+        portENTER_CRITICAL(&packetMux);
+        lastVehicleIna226StartMv = 0;
+        portEXIT_CRITICAL(&packetMux);
         clearStoredBonds();
         preferences.remove(kPeerAddressKey);
         boundPeerAddress = "";
@@ -1820,7 +2705,13 @@ void motBleClientLoop()
         (void)now;
         if (!pollWorkerRunning) {
             pollWorkerRunning = true;
-            if (xTaskCreateWithCaps(pollWorker, "mot-ble-poll", 4096, nullptr, 1, nullptr,
+#ifdef MOT_DISPLAY_SD_EXPORT
+            // The fast GATT reply and the SD filesystem share this worker stack.
+            constexpr uint32_t stackBytes = 8192;
+#else
+            constexpr uint32_t stackBytes = 4096;
+#endif
+            if (xTaskCreateWithCaps(pollWorker, "mot-ble-poll", stackBytes, nullptr, 1, nullptr,
                                     MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
                 pollWorkerRunning = false;
                 Serial.println("BLE: background polling worker could not start");
@@ -2023,6 +2914,25 @@ bool motBleClientLatestVehicleBoardNetwork(MotDisplayBle::VehicleBoardNetworkV1 
 #endif
     return receivedAgeMs <= freshMs && MotDisplayBle::valid(packet) &&
         packet.historyCount <= MotDisplayBle::kBoardVoltageHistorySamples;
+}
+
+uint16_t motBleClientStartMillivolts(bool &low)
+{
+    portENTER_CRITICAL(&packetMux);
+    const uint16_t mv = vehicleIna226StartMv;
+    low = vehicleIna226StartLow;
+    portEXIT_CRITICAL(&packetMux);
+    return mv;
+}
+
+uint16_t motBleClientStartInfoMillivolts(bool &low, bool &stale)
+{
+    portENTER_CRITICAL(&packetMux);
+    const uint16_t mv = lastVehicleIna226StartMv;
+    stale = mv != 0 && vehicleIna226StartMv == 0;
+    low = !stale && vehicleIna226StartLow;
+    portEXIT_CRITICAL(&packetMux);
+    return mv;
 }
 
 uint16_t motBleClientVehicleMillivolts()

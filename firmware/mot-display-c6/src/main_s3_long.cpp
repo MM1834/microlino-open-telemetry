@@ -1,6 +1,11 @@
 #include <Arduino.h>
 #include <Preferences.h>
 #include <lvgl.h>
+#ifdef MOT_DISPLAY_SD_PROBE
+#include <SD.h>
+#include <SPI.h>
+#include <atomic>
+#endif
 
 #include "dualeye_fun_assets.h"
 #include "mot_ble_client.h"
@@ -14,6 +19,54 @@ namespace {
 
 constexpr char kTarget[] = "lilygo-t-display-s3-long";
 constexpr char kVersion[] = MOT_DISPLAY_FIRMWARE_VERSION;
+#ifdef MOT_DISPLAY_SD_PROBE
+// Vendor S3 Long factory mapping. The panel owns SPI2; HSPI maps to SPI3.
+constexpr int kCardCs = 38, kCardMosi = 39, kCardMiso = 41, kCardSck = 40;
+std::atomic<bool> sdProbeRunning{false};
+
+void runSdProbe(void *)
+{
+  SPIClass cardBus(HSPI);
+  if (!cardBus.begin(kCardSck, kCardMiso, kCardMosi, kCardCs)) {
+    Serial.println("SD probe: SPI3 unavailable");
+  } else {
+    if (SD.begin(kCardCs, cardBus, 1000000, "/sd-probe", 1, false)) {
+      const auto type = SD.cardType();
+      if (type == CARD_NONE) Serial.println("SD probe: no card");
+      else Serial.printf("SD probe: mounted type=%u capacity_bytes=%llu\n",
+                         static_cast<unsigned>(type),
+                         static_cast<unsigned long long>(SD.cardSize()));
+      SD.end();
+    } else {
+      Serial.println("SD probe: mount failed (card absent or unsupported)");
+    }
+    cardBus.end();
+  }
+  sdProbeRunning = false;
+  vTaskDelete(nullptr);
+}
+
+void pollSdProbeConsole()
+{
+  static char command[16]{};
+  static size_t length = 0;
+  for (unsigned budget = 24; budget && Serial.available(); --budget) {
+    const char c = static_cast<char>(Serial.read());
+    if (c == '\n' || c == '\r') {
+      command[length] = '\0';
+      if (strcmp(command, "sd probe") == 0 && !sdProbeRunning.exchange(true)) {
+        if (xTaskCreate(runSdProbe, "sd-probe", 4096, nullptr, 1, nullptr) != pdPASS) {
+          sdProbeRunning = false;
+          Serial.println("SD probe: worker unavailable");
+        }
+      }
+      length = 0;
+    } else if (length < sizeof(command) - 1U) {
+      command[length++] = c;
+    }
+  }
+}
+#endif
 constexpr uint32_t kBackground = 0x080B0F;
 constexpr uint32_t kPanel = 0x121A21;
 constexpr uint32_t kText = 0xF3F6F8;
@@ -80,6 +133,8 @@ lv_obj_t *emergencyRange = nullptr;
 lv_obj_t *emergencyAux = nullptr;
 lv_obj_t *emergencyWarnings = nullptr;
 lv_obj_t *chargeBar = nullptr;
+lv_obj_t *homeChargeEnergy = nullptr;
+lv_obj_t *homeChargeDetails = nullptr;
 lv_obj_t *vehicleChart = nullptr;
 lv_chart_series_t *vehicleVoltageSeries = nullptr;
 lv_obj_t *detailDots = nullptr;
@@ -100,7 +155,15 @@ lv_obj_t *homeDriveHint = nullptr;
 lv_obj_t *menuCaptionLabels[8]{};
 lv_obj_t *speedChoices[6]{};
 lv_obj_t *homeSpeedChoices[6]{};
-lv_obj_t *settingValues[4]{};
+lv_obj_t *settingValues[
+#ifdef MOT_DISPLAY_SD_EXPORT
+    6
+#elif defined(MOT_DISPLAY_EVENTLOG_BENCH)
+    5
+#else
+    4
+#endif
+]{};
 lv_image_dsc_t motVectorDescriptor{};
 lv_image_dsc_t microlinoPhotoDescriptor{};
 Page currentPage = Page::Home;
@@ -133,6 +196,23 @@ uint16_t rawTouchStartY = 0;
 uint32_t pressedAt = 0;
 uint32_t gestureStartedAt = 0;
 bool wasPressed = false;
+#ifdef MOT_DISPLAY_EVENTLOG_BENCH
+constexpr uint32_t kEventHoldMs = 1450U;
+constexpr uint16_t kHomeLiveTileWidth = 278;
+bool eventHoldEligible = false;
+bool eventHoldMoved = false;
+uint16_t eventHoldX = 0, eventHoldY = 0, eventTouchY = 0;
+uint32_t eventHoldStartMs = 0, eventHoldLastContactMs = 0;
+lv_obj_t *eventFeedback = nullptr;
+lv_obj_t *eventDot = nullptr;
+MotEventMarkState lastEventFeedback = MotEventMarkState::Idle;
+MotDisplayBle::EventRecorderPhase lastRecorderPhase = MotDisplayBle::kRecorderIdle;
+uint32_t eventFeedbackUntil = 0;
+#ifdef MOT_DISPLAY_SD_EXPORT
+MotSdExportState lastSdState = MotSdExportState::Idle;
+bool autoSdExportEnabled = false;
+#endif
+#endif
 bool emergencyHoldHandled = false;
 bool emergencyHoldEligible = false;
 uint32_t emergencyLastContactMs = 0;
@@ -145,6 +225,9 @@ bool backlightDimmed = false;
 bool consumeWakeTouch = false;
 bool chargingBacklightActive = false;
 bool chargingHome = false;
+bool holdChargeSummary = false;
+bool awaitingChargeSummary = false;
+uint16_t previousChargeSequence = 0;
 uint32_t chargingAwakeSinceMs = 0;
 
 lv_color_t *bufferA = nullptr;
@@ -244,6 +327,9 @@ void readTouch(lv_indev_t *, lv_indev_data_t *data) {
   touchPressed = pressed;
   if (pressed) {
     touchX = x;
+#ifdef MOT_DISPLAY_EVENTLOG_BENCH
+    eventTouchY = y;
+#endif
   }
   data->state = pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
   if (pressed) {
@@ -360,6 +446,9 @@ void showEmergencyWidgets(bool visible) {
 }
 
 void homeDashboardEvent(lv_event_t *) {
+#ifdef MOT_DISPLAY_EVENTLOG_BENCH
+  if (eventHoldEligible && millis() - eventHoldStartMs >= kEventHoldMs) return;
+#endif
   // The first touch only reveals the menu. A separate second touch is then
   // required to select a function, avoiding accidental actions while driving.
   showHomeMenu(true);
@@ -367,11 +456,12 @@ void homeDashboardEvent(lv_event_t *) {
 }
 
 void showPage(Page page) {
+  if (page != Page::Home) holdChargeSummary = false;
   currentPage = page;
   detailSubpage = 0;
   lastInteractionMs = millis();
   if (page == Page::Home) {
-    showHomeMenu(homeMode != HomeMode::DriveFixed);
+    showHomeMenu(chargingHome || holdChargeSummary || homeMode != HomeMode::DriveFixed);
     lv_screen_load(home);
     return;
   }
@@ -406,6 +496,9 @@ void showPage(Page page) {
 }
 
 void menuEvent(lv_event_t *event) {
+#ifdef MOT_DISPLAY_EVENTLOG_BENCH
+  if (eventHoldEligible && millis() - eventHoldStartMs >= kEventHoldMs) return;
+#endif
   if (rawTouchMoved || static_cast<int32_t>(millis() - suppressMenuClicksUntilMs) < 0)
     return;
   lastInteractionMs = millis();
@@ -448,6 +541,22 @@ void updateLocalizedUi();
 
 void settingEvent(lv_event_t *event) {
   const uintptr_t action = reinterpret_cast<uintptr_t>(lv_event_get_user_data(event));
+#ifdef MOT_DISPLAY_SD_EXPORT
+  if (action == 5) {
+    autoSdExportEnabled = !autoSdExportEnabled;
+    preferences.putBool("sdAuto", autoSdExportEnabled);
+    motBleClientSetAutoSdExport(autoSdExportEnabled);
+    lastInteractionMs = millis();
+    return;
+  }
+#endif
+#ifdef MOT_DISPLAY_EVENTLOG_BENCH
+  if (action == 4) {
+    motBleClientCycleRecorderMode();
+    lastInteractionMs = millis();
+    return;
+  }
+#endif
   if (action == 0) presentationLanguage = static_cast<uint8_t>((presentationLanguage + 1U) % 4U);
   else if (action == 1) presentationUnits = presentationUnits == MotDisplayBle::kUnitsMetric
       ? MotDisplayBle::kUnitsUk : MotDisplayBle::kUnitsMetric;
@@ -528,7 +637,13 @@ void buildUi() {
   lv_obj_t *live = lv_obj_create(home);
   lv_obj_remove_style_all(live);
   lv_obj_set_pos(live, 0, 0);
-  lv_obj_set_size(live, 278, 180);
+  lv_obj_set_size(live,
+#ifdef MOT_DISPLAY_EVENTLOG_BENCH
+                  kHomeLiveTileWidth,
+#else
+                  278,
+#endif
+                  180);
   lv_obj_set_style_bg_color(live, lv_color_hex(0x0D1319), 0);
   lv_obj_set_style_bg_opa(live, LV_OPA_COVER, 0);
   lv_obj_set_style_border_width(live, 0, 0);
@@ -554,6 +669,12 @@ void buildUi() {
                          LV_ALIGN_RIGHT_MID, -14, 17);
   powerLabel = label(live, "--.- kW", &lv_font_montserrat_32, kOrange,
                      LV_ALIGN_LEFT_MID, 18, -5);
+  homeChargeEnergy = label(live, "", &lv_font_montserrat_14, kText,
+                           LV_ALIGN_TOP_LEFT, 18, 105);
+  homeChargeDetails = label(live, "", &lv_font_montserrat_14, kText,
+                            LV_ALIGN_TOP_LEFT, 18, 120);
+  lv_obj_add_flag(homeChargeEnergy, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_add_flag(homeChargeDetails, LV_OBJ_FLAG_HIDDEN);
   efficiencyBar = lv_bar_create(live);
   lv_obj_set_pos(efficiencyBar, 18, 137);
   lv_obj_set_size(efficiencyBar, 242, 8);
@@ -739,17 +860,29 @@ void buildUi() {
   lv_obj_remove_style_all(settingsPanel);
   lv_obj_set_pos(settingsPanel, 105, 55);
   lv_obj_set_size(settingsPanel, 520, 90);
-  const char *settingTexts[] = {"SPRACHE", "KM / MI", "0 / 180", "HOME"};
-  for (uint8_t i = 0; i < 4; ++i) {
+  const char *settingTexts[] = {"SPRACHE", "KM / MI", "0 / 180", "HOME"
+#ifdef MOT_DISPLAY_EVENTLOG_BENCH
+      , "RECORDER"
+#endif
+#ifdef MOT_DISPLAY_SD_EXPORT
+      , "SD\nEXPORT"
+#endif
+  };
+  constexpr uint8_t settingCount = sizeof(settingTexts) / sizeof(settingTexts[0]);
+  const int settingGap = 516 / settingCount;
+  for (uint8_t i = 0; i < settingCount; ++i) {
     lv_obj_t *choice = lv_button_create(settingsPanel);
-    lv_obj_set_pos(choice, i * 129, 0);
-    lv_obj_set_size(choice, 120, 76);
+    lv_obj_set_pos(choice, i * settingGap, 0);
+    lv_obj_set_size(choice, settingGap - 9, 76);
     lv_obj_set_style_radius(choice, 12, 0);
     lv_obj_set_style_bg_color(choice, lv_color_hex(kPanel), 0);
     lv_obj_add_event_cb(choice, settingEvent, LV_EVENT_CLICKED,
                         reinterpret_cast<void *>(static_cast<uintptr_t>(i)));
-    settingValues[i] = label(choice, settingTexts[i], &lv_font_montserrat_14,
-                             kText, LV_ALIGN_CENTER, 0, 0);
+    const lv_font_t *font = &lv_font_montserrat_14;
+#ifdef MOT_DISPLAY_SD_EXPORT
+    if (i >= 4) font = &lv_font_montserrat_12;
+#endif
+    settingValues[i] = label(choice, settingTexts[i], font, kText, LV_ALIGN_CENTER, 0, 0);
   }
   lv_obj_add_flag(settingsPanel, LV_OBJ_FLAG_HIDDEN);
 
@@ -791,7 +924,7 @@ void buildUi() {
   emergencyAux = label(detail, "", &lv_font_montserrat_16, kOrange,
                        LV_ALIGN_TOP_RIGHT, -92, 50);
   emergencyWarnings = label(detail, "", &lv_font_montserrat_14, kRed,
-                            LV_ALIGN_BOTTOM_LEFT, 108, -4);
+                            LV_ALIGN_BOTTOM_LEFT, 108, -14);
   showEmergencyWidgets(false);
 }
 
@@ -808,6 +941,31 @@ String rangeToZero(const MotDisplayBle::TelemetryV1 &telemetry) {
     return String(static_cast<unsigned>(lroundf(telemetry.rangeToTargetKm * 0.621371F))) +
         " mi bis 0%";
   return String(telemetry.rangeToTargetKm) + " km bis 0%";
+}
+
+bool latestChargeSummary(MotDisplayBle::ChargeSummaryV1 &summary) {
+  uint32_t age = 0;
+  if (!motBleClientLatestChargeSummary(summary, age) ||
+      !(summary.flags & MotDisplayBle::kChargeSummaryValid)) return false;
+  if (awaitingChargeSummary && summary.sequence == previousChargeSequence) return false;
+  awaitingChargeSummary = false;
+  return true;
+}
+
+String summarySoc(const MotDisplayBle::ChargeSummaryV1 &summary, bool available) {
+  if (!available || !(summary.flags & MotDisplayBle::kChargeSummarySocValid))
+    return "SOC --%";
+  return String("SOC ") + summary.startSocPercent + "% → " + summary.endSocPercent + "%";
+}
+
+String summaryEnergy(const MotDisplayBle::ChargeSummaryV1 &summary, bool available) {
+  return available && (summary.flags & MotDisplayBle::kChargeSummaryEnergyValid)
+      ? String(summary.energyChargedWh / 1000.0F, 2) + " kWh" : String("-- kWh");
+}
+
+String summaryDuration(const MotDisplayBle::ChargeSummaryV1 &summary, bool available) {
+  return available && (summary.flags & MotDisplayBle::kChargeSummaryDurationValid)
+      ? String(summary.durationMinutes) + " min" : String("-- min");
 }
 
 void updateHome() {
@@ -830,14 +988,15 @@ void updateHome() {
   const bool cloudRangeValid = hasRangeEstimate &&
       (rangeEstimate.flags & MotDisplayBle::kRangeEstimateValid) &&
       (rangeEstimate.flags & MotDisplayBle::kRangeEstimateCloudProfile);
-  const bool charging = hasTelemetry && (telemetry.flags & MotDisplayBle::kCharging);
+  const bool charging = chargingHome;
   const char *connection = motBleClientStatus();
   const bool connected = strcmp(connection, "MOT VERBUNDEN") == 0;
   const uint32_t now = millis();
   static MotDisplayBle::TelemetryV1 lastDrivingPower{};
   static uint32_t lastDrivingPowerMs = 0;
   static bool haveDrivingPower = false;
-  bool powerValid = hasTelemetry && (telemetry.flags & MotDisplayBle::kDataValid);
+  bool powerValid = hasTelemetry && (telemetry.flags & MotDisplayBle::kDataValid) &&
+      (!charging || (telemetry.flags & MotDisplayBle::kCharging));
   MotDisplayBle::TelemetryV1 powerTelemetry = telemetry;
   if (!connected || charging || chargingHome) {
     haveDrivingPower = false;
@@ -850,11 +1009,33 @@ void updateHome() {
     powerValid = true;
   }
   const bool socValid = hasTelemetry && (telemetry.flags & MotDisplayBle::kSocValid);
+  for (auto *label : {speedLabel, speedUnitLabel}) {
+    if (charging) lv_obj_add_flag(label, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_remove_flag(label, LV_OBJ_FLAG_HIDDEN);
+  }
+  for (auto *label : {homeChargeEnergy, homeChargeDetails}) {
+    if (charging) lv_obj_remove_flag(label, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(label, LV_OBJ_FLAG_HIDDEN);
+  }
   if (charging) {
     lv_label_set_text_fmt(socLabel, "LADEN  ·  SOC %s",
                           socValid ? (String(telemetry.socPercent) + "%").c_str() : "--%");
-    lv_label_set_text_fmt(speedLabel, socValid ? "%u" : "--", telemetry.socPercent);
-    lv_label_set_text(speedUnitLabel, "%");
+    const bool chargeValid = hasExtended && (extended.flags & MotDisplayBle::kChargeValid);
+    if (chargeValid) {
+      powerTelemetry.powerDeciKw = extended.chargePowerDeciKw;
+      powerValid = true;
+    }
+    const String energy = chargeValid && (extended.flags & MotDisplayBle::kChargeEnergyValid)
+        ? String(extended.chargeEnergyWh / 1000.0F, 2) : String("--");
+    const String target = chargeValid && (extended.flags & MotDisplayBle::kChargeTargetValid)
+        ? String(extended.chargeTargetSocPercent) : String("--");
+    const String remaining = chargeValid && (extended.flags & MotDisplayBle::kChargeRemainingValid)
+        ? String(extended.chargeRemainingMinutes) : String("--");
+    lv_label_set_text(homeChargeEnergy,
+        (String(textFor("Energie", "Energy", "Énergie", "Energia")) + " " + energy + " kWh").c_str());
+    lv_label_set_text(homeChargeDetails,
+        (String(textFor("Ziel", "Target", "Cible", "Obiettivo")) + " " + target +
+         "%  ·  " + textFor("Rest", "Left", "Reste", "Restano") + " " + remaining + " min").c_str());
     lv_obj_add_flag(speedWarningFrame, LV_OBJ_FLAG_HIDDEN);
     overspeedSinceMs = 0;
     setSpeedWarningActive(false);
@@ -929,6 +1110,26 @@ void updateHome() {
     lv_label_set_text(powerLabel, "--.- kW");
     if (!charging) lv_bar_set_value(efficiencyBar, 0, LV_ANIM_OFF);
   }
+  if (holdChargeSummary && !charging) {
+    MotDisplayBle::ChargeSummaryV1 summary{};
+    const bool available = latestChargeSummary(summary);
+    const bool endSocValid = available && (summary.flags & MotDisplayBle::kChargeSummarySocValid);
+    lv_label_set_text(socLabel, textFor("LETZTE LADUNG", "LAST CHARGE", "DERNIÈRE CHARGE", "ULTIMA RICARICA"));
+    lv_label_set_text(rangeLabel, "");
+    lv_label_set_text(powerLabel, summaryEnergy(summary, available).c_str());
+    lv_obj_set_style_text_color(powerLabel, lv_color_hex(kGreen), 0);
+    lv_obj_add_flag(speedLabel, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(speedUnitLabel, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(speedWarningFrame, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_remove_flag(homeChargeEnergy, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_remove_flag(homeChargeDetails, LV_OBJ_FLAG_HIDDEN);
+    lv_label_set_text(homeChargeEnergy, summarySoc(summary, available).c_str());
+    lv_label_set_text(homeChargeDetails, summaryDuration(summary, available).c_str());
+    lv_bar_set_mode(efficiencyBar, LV_BAR_MODE_NORMAL);
+    lv_bar_set_range(efficiencyBar, 0, 100);
+    lv_bar_set_value(efficiencyBar, endSocValid ? summary.endSocPercent : 0, LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(efficiencyBar, lv_color_hex(kGreen), LV_PART_INDICATOR);
+  }
 
   const long shownHomeRange = cloudRangeValid
       ? lroundf(rangeEstimate.rangeToTargetKm *
@@ -999,7 +1200,14 @@ void updateHome() {
     lv_label_set_text(stateLabel, connection);
   }
   lv_obj_set_style_text_color(stateLabel, lv_color_hex(kMuted), 0);
-  if (const uint16_t mv = motBleClientVehicleMillivolts()) {
+  bool lowStart = false;
+  const uint16_t startMv = motBleClientStartMillivolts(lowStart);
+  if (lowStart && startMv) {
+    const String warning = String(textFor("START 12 V NIEDRIG", "START 12 V LOW",
+        "12 V DEMARRAGE BAS", "12 V AVVIO BASSA")) + " " + String(startMv / 1000.0F, 2) + " V";
+    lv_label_set_text(stateLabel, warning.c_str());
+    lv_obj_set_style_text_color(stateLabel, lv_color_hex(kRed), 0);
+  } else if (const uint16_t mv = motBleClientVehicleMillivolts()) {
     const String status = String(lv_label_get_text(stateLabel)) +
         " | " + String(mv / 1000.0F, 2) + " V";
     lv_label_set_text(stateLabel, status.c_str());
@@ -1117,6 +1325,13 @@ void updateDetail() {
                 altitude.ascentMeters + " m     Abstieg  -" + altitude.descentMeters + " m"
             : "Hoehendaten noch nicht verfuegbar";
       }
+      {
+        bool lowStart = false;
+        const uint16_t mv = motBleClientStartMillivolts(lowStart);
+        if (lowStart && mv)
+          body += String("\n") + textFor("START NIEDRIG", "START LOW", "DEMARRAGE BAS", "AVVIO BASSO") +
+              " " + String(mv / 1000.0F, 2) + " V";
+      }
       break;
     case Page::Battery:
       if (detailSubpage == 0) {
@@ -1139,6 +1354,13 @@ void updateDetail() {
         } else body = "12-V-Daten noch nicht verfuegbar";
         if (const uint16_t mv = motBleClientVehicleMillivolts())
           body = String("OBD 12 V  ") + String(mv / 1000.0F, 2) + " V\n" + body;
+        bool lowStart = false;
+        bool startStale = false;
+        if (const uint16_t mv = motBleClientStartInfoMillivolts(lowStart, startStale))
+          body += String("\n") + (startStale
+          ? textFor("Letzter Start ", "Last start ", "Dernier dem. ", "Ultimo avvio ")
+          : "Start ") +
+              String(mv / 1000.0F, 2) + (lowStart ? " V !" : " V");
         if ((board.flags & MotDisplayBle::kBoardVoltageHistoryValid) && board.historyCount) {
           lv_obj_remove_flag(vehicleChart, LV_OBJ_FLAG_HIDDEN);
           for (uint8_t i = 0; i < MotDisplayBle::kBoardVoltageHistorySamples; ++i) {
@@ -1158,6 +1380,15 @@ void updateDetail() {
       }
       break;
     case Page::Charging:
+      if (!chargingHome) {
+        MotDisplayBle::ChargeSummaryV1 summary{};
+        const bool available = latestChargeSummary(summary);
+        lv_label_set_text(detailTitle, textFor("LETZTE LADUNG", "LAST CHARGE", "DERNIÈRE CHARGE", "ULTIMA RICARICA"));
+        body = summarySoc(summary, available) + "\n" +
+            summaryEnergy(summary, available) + "     " + summaryDuration(summary, available);
+        break;
+      }
+      lv_label_set_text(detailTitle, pageName(Page::Charging));
       body = hasTelemetry ? String("SOC  ") + telemetry.socPercent + "%" : "SOC  --%";
       if (hasExtended) body += String("     Leistung  ") + extended.chargePowerDeciKw / 10.0F +
           " kW\nEnergie  " + String(extended.chargeEnergyWh / 1000.0F, 2) +
@@ -1345,8 +1576,13 @@ void updateDetail() {
       const uint16_t mv = motBleClientVehicleMillivolts();
       const String top = parking + "     SOC " + soc + "     " + gear +
           (mv ? String("    ") + String(mv / 1000.0F, 2) + " V" : String());
+      bool lowStart = false;
+      const uint16_t startMv = motBleClientStartMillivolts(lowStart);
       lv_label_set_text(emergencyTop, top.c_str());
-      lv_obj_set_style_text_color(emergencyTop, lv_color_hex(mv && mv < 12500 ? kRed : kText), 0);
+      if (lowStart && startMv)
+        lv_label_set_text(emergencyTop, (parking + "   SOC " + soc + "   " + gear +
+            "   START " + String(startMv / 1000.0F, 2) + " V !").c_str());
+      lv_obj_set_style_text_color(emergencyTop, lv_color_hex(lowStart || (mv && mv < 12500) ? kRed : kText), 0);
       lv_label_set_text(emergencySpeed, speed.c_str());
       lv_label_set_text(emergencySpeedUnit, unit.c_str());
       lv_label_set_text(emergencyPower, power.c_str());
@@ -1386,7 +1622,7 @@ void handleHold() {
   if (pressed && wasPressed && emergencyHoldEligible &&
       !emergencyHoldHandled && !rawTouchMoved &&
       now - pressedAt >= kEmergencyHoldMs &&
-      !chargingHome &&
+      !chargingHome && !holdChargeSummary &&
       (currentPage == Page::Home || currentPage == Page::Emergency)) {
     emergencyHoldHandled = true;
     emergencyMode = !emergencyMode;
@@ -1441,6 +1677,143 @@ void handleHold() {
       lv_label_set_text(detailBody, "ZUORDNUNG GELOESCHT\nSUCHE MOT ...");
     }
   }
+#ifdef MOT_DISPLAY_EVENTLOG_BENCH
+  const bool driveScreen = !chargingHome &&
+      (currentPage == Page::Home || currentPage == Page::Emergency);
+  const uint16_t eventZoneWidth = currentPage == Page::Home ? kHomeLiveTileWidth : 320;
+  if (pressed && !wasPressed && !eventHoldEligible && x < eventZoneWidth && driveScreen &&
+      !motBleClientOtaRunning()) {
+    eventHoldEligible = true;
+    eventHoldMoved = false;
+    eventHoldX = x;
+    eventHoldY = eventTouchY;
+    eventHoldStartMs = now;
+  }
+  if (eventHoldEligible && pressed) {
+    eventHoldLastContactMs = now;
+    if (abs(int(x) - int(eventHoldX)) > 24 || abs(int(eventTouchY) - int(eventHoldY)) > 24 ||
+        !driveScreen || emergencyHoldHandled) eventHoldMoved = true;
+  }
+  if (eventHoldEligible && !pressed && now - eventHoldLastContactMs >= 150U) {
+    const auto duration = eventHoldLastContactMs - eventHoldStartMs;
+    if (!eventHoldMoved && !emergencyHoldHandled &&
+        duration >= kEventHoldMs && duration < kEmergencyHoldMs && driveScreen &&
+        !motBleClientOtaRunning()) {
+      pendingMenuClick = false;
+      suppressMenuClicksUntilMs = now + 300U;
+      Serial.printf("Event touch: %s x=%u y=%u hold=%lu ms\n",
+          currentPage == Page::Home ? "home-live" : "emergency",
+          unsigned(eventHoldX), unsigned(eventHoldY), static_cast<unsigned long>(duration));
+      motBleClientMarkEvent();
+    }
+    eventHoldEligible = false;
+  }
+  const auto eventState = motBleClientEventMarkState();
+  const auto recorder = motBleClientRecorderPhase();
+  if (settingValues[4]) {
+    bool enabled = false;
+    const bool known = motBleClientRecorderSetting(enabled);
+    const char *interval = motBleClientRecorderIntervalLabel();
+    const char *value = !known ? "--" : !enabled ?
+        (presentationLanguage == MotDisplayBle::kLanguageGerman ? "AUS" : "OFF") :
+        strcmp(interval, "--") == 0 ? "ON" : interval;
+    char setting[24];
+    snprintf(setting, sizeof(setting), "RECORDER\n%s", value);
+    if (strcmp(lv_label_get_text(settingValues[4]), setting) != 0)
+      lv_label_set_text(settingValues[4], setting);
+  }
+  if (!eventDot) {
+    eventDot = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(eventDot);
+    lv_obj_set_size(eventDot, 10, 10);
+    lv_obj_set_style_radius(eventDot, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(eventDot, lv_color_hex(kRed), 0);
+    lv_obj_set_style_bg_opa(eventDot, LV_OPA_COVER, 0);
+    lv_obj_align(eventDot, LV_ALIGN_TOP_RIGHT, -12, 9);
+    lv_obj_clear_flag(eventDot, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(eventDot, LV_OBJ_FLAG_SCROLLABLE);
+  }
+  const bool inProgress = recorder == MotDisplayBle::kRecorderCapturing ||
+      recorder == MotDisplayBle::kRecorderSaving;
+#ifdef MOT_DISPLAY_SD_EXPORT
+  const auto sdState = motBleClientSdExportState();
+  const bool sdWriting = sdState == MotSdExportState::Writing;
+  const bool sdFault = !sdWriting && motBleClientSdExportFaultVisible();
+  if (settingValues[5]) {
+    const char *setting = autoSdExportEnabled ? "SD-EXPORT\nAKTIV" : "SD-EXPORT\nAUS";
+    if (strcmp(lv_label_get_text(settingValues[5]), setting) != 0)
+      lv_label_set_text(settingValues[5], setting);
+  }
+#else
+  constexpr bool sdWriting = false;
+  constexpr bool sdFault = false;
+#endif
+  const bool recorderActive = recorder == MotDisplayBle::kRecorderArmed ||
+      inProgress || recorder == MotDisplayBle::kRecorderSaved || sdWriting || sdFault;
+  if (recorderActive && (!sdFault || (now / 500U) % 2U == 0)) {
+    lv_obj_set_style_bg_color(eventDot,
+        lv_color_hex(sdWriting || sdFault ? 0x408CFF : inProgress ? 0xFFE044 :
+            recorder == MotDisplayBle::kRecorderSaved ? kGreen : kRed), 0);
+    lv_obj_remove_flag(eventDot, LV_OBJ_FLAG_HIDDEN);
+  } else lv_obj_add_flag(eventDot, LV_OBJ_FLAG_HIDDEN);
+
+  const char *message = nullptr;
+  if (eventState != lastEventFeedback) {
+    lastEventFeedback = eventState;
+    switch (eventState) {
+      case MotEventMarkState::Pending: message = "Markierung wird gesendet"; break;
+      case MotEventMarkState::Accepted: message = "Ereignis markiert"; break;
+      case MotEventMarkState::NotArmed: message = "Recorder nicht bereit"; break;
+      case MotEventMarkState::Unavailable: message = "Recorder nicht erreichbar"; break;
+      case MotEventMarkState::TimedOut: message = "Keine Bestaetigung"; break;
+      case MotEventMarkState::SettingApplied: {
+        bool enabled = false;
+        motBleClientRecorderSetting(enabled);
+        message = enabled ? "Recorder aktiviert" : "Recorder deaktiviert";
+        break;
+      }
+      case MotEventMarkState::SettingFailed: message = "Recorder-Einstellung fehlgeschlagen"; break;
+      default: break;
+    }
+  }
+  const bool wasRecording = lastRecorderPhase == MotDisplayBle::kRecorderCapturing ||
+      lastRecorderPhase == MotDisplayBle::kRecorderSaving;
+  if (wasRecording && recorder == MotDisplayBle::kRecorderSaved) message = "Log gespeichert";
+  if (wasRecording && recorder == MotDisplayBle::kRecorderSaveFailed) message = "Speichern fehlgeschlagen";
+  lastRecorderPhase = recorder;
+#ifdef MOT_DISPLAY_SD_EXPORT
+  if (sdState != lastSdState) {
+    lastSdState = sdState;
+    switch (sdState) {
+      case MotSdExportState::Writing: message = "Schreibe auf SD"; break;
+      case MotSdExportState::Saved: message = "Auf SD gespeichert"; break;
+      case MotSdExportState::NoCard: message = "SD-Karte nicht lesbar"; break;
+      case MotSdExportState::NoArchive: message = "Kein Log zum Exportieren"; break;
+      case MotSdExportState::Full: message = "SD-Karte voll"; break;
+      case MotSdExportState::Failed: message = "SD-Export fehlgeschlagen"; break;
+      default: break;
+    }
+  }
+#endif
+  if (message) {
+    if (!eventFeedback) {
+      eventFeedback = lv_label_create(lv_layer_top());
+      lv_obj_set_style_bg_color(eventFeedback, lv_color_hex(0x563507), 0);
+      lv_obj_set_style_bg_opa(eventFeedback, LV_OPA_COVER, 0);
+      lv_obj_set_style_radius(eventFeedback, 4, 0);
+      lv_obj_set_style_pad_hor(eventFeedback, 6, 0);
+      lv_obj_set_style_pad_ver(eventFeedback, 3, 0);
+      lv_obj_set_style_text_color(eventFeedback, lv_color_hex(0xFFE4A8), 0);
+    }
+    lv_label_set_text(eventFeedback, message);
+    lv_obj_align(eventFeedback, LV_ALIGN_TOP_RIGHT, -29, 4);
+    lv_obj_remove_flag(eventFeedback, LV_OBJ_FLAG_HIDDEN);
+    eventFeedbackUntil = now + 2500U;
+  }
+  if (eventFeedback && eventState != MotEventMarkState::Pending && !sdWriting &&
+      static_cast<int32_t>(now - eventFeedbackUntil) >= 0)
+    lv_obj_add_flag(eventFeedback, LV_OBJ_FLAG_HIDDEN);
+#endif
   wasPressed = pressed;
 }
 
@@ -1477,6 +1850,10 @@ void setup() {
   // horizontal swipe from being interpreted as a tile click on release.
   lv_indev_set_scroll_limit(touch, 5);
   preferences.begin("mot-ui-long", false);
+#ifdef MOT_DISPLAY_SD_EXPORT
+  autoSdExportEnabled = preferences.getBool("sdAuto", false);
+  motBleClientSetAutoSdExport(autoSdExportEnabled);
+#endif
   emergencyMode = preferences.getBool("emergency", false);
   landscapeFlipped = preferences.getBool("flipped", false);
   speedLimitValue = preferences.getUChar("speedLimit", 0);
@@ -1524,9 +1901,29 @@ void setup() {
   lastInteractionMs = millis();
   motBleClientSetIdentity(kTarget, kVersion);
   motBleClientSetup();
+#ifdef MOT_DISPLAY_SD_EXPORT
+  motBleClientProbeSdAtStartup();
+#endif
 }
 
 void loop() {
+#ifdef MOT_DISPLAY_SD_PROBE
+  pollSdProbeConsole();
+#endif
+#ifdef MOT_DISPLAY_SD_EXPORT
+  static char sdCommand[16]{};
+  static size_t sdCommandLength = 0;
+  for (unsigned budget = 24; budget && Serial.available(); --budget) {
+    const char c = static_cast<char>(Serial.read());
+    if (c == '\n' || c == '\r') {
+      sdCommand[sdCommandLength] = '\0';
+      if (strcmp(sdCommand, "sd export") == 0) motBleClientStartSdExport();
+      sdCommandLength = 0;
+    } else if (sdCommandLength < sizeof(sdCommand) - 1) {
+      sdCommand[sdCommandLength++] = c;
+    }
+  }
+#endif
   motBleClientLoop();
   lv_timer_handler();
   handleHold();
@@ -1545,11 +1942,35 @@ void loop() {
       (currentTelemetry.flags & MotDisplayBle::kDataValid);
   const bool charging = chargeStateValid && (currentTelemetry.flags & MotDisplayBle::kCharging);
   const Page drivingHome = emergencyMode ? Page::Emergency : Page::Home;
-  if (!otaRunning && chargeStateValid && charging != chargingHome) {
+  MotDisplayBle::DrivingStatusV1 driving{};
+  uint32_t drivingAge = 0;
+  const bool moving = motBleClientLatestDriving(driving, drivingAge) &&
+      (driving.flags & MotDisplayBle::kDrivingSpeedValid) && driving.speedDeciKmh > 10;
+  MotDisplayBle::ChargeSummaryV1 completed{};
+  uint32_t completedAge = 0;
+  // The vehicle can go quiet at the end of a charge, without another valid
+  // power packet. A new completed summary is also evidence of that transition.
+  const bool completedWhileQuiet = chargingHome && !chargeStateValid &&
+      motBleClientLatestChargeSummary(completed, completedAge) &&
+      (completed.flags & MotDisplayBle::kChargeSummaryValid) &&
+      completed.sequence != previousChargeSequence;
+  if (!otaRunning && (chargeStateValid || completedWhileQuiet || moving) &&
+      charging != chargingHome) {
     chargingHome = charging;
-    showPage(chargingHome ? Page::Charging : drivingHome);
+    if (charging) {
+      MotDisplayBle::ChargeSummaryV1 previous{};
+      uint32_t age = 0;
+      previousChargeSequence = motBleClientLatestChargeSummary(previous, age) ? previous.sequence : 0;
+      awaitingChargeSummary = true;
+    }
+    holdChargeSummary = !charging;
+    showPage(Page::Home);
   }
-  const Page automaticHome = chargingHome ? Page::Charging : drivingHome;
+  if (!otaRunning && holdChargeSummary && moving) {
+    holdChargeSummary = false;
+    showPage(drivingHome);
+  }
+  const Page automaticHome = (chargingHome || holdChargeSummary) ? Page::Home : drivingHome;
   if (charging != chargingBacklightActive) {
     chargingBacklightActive = charging;
     chargingAwakeSinceMs = now;
@@ -1564,6 +1985,9 @@ void loop() {
     backlightDimmed = true;
   }
   if (pendingMenuClick && !touchPressed && !rawTouchMoved &&
+#ifdef MOT_DISPLAY_EVENTLOG_BENCH
+      !eventHoldEligible &&
+#endif
       now - pendingMenuClickAtMs >= 60U &&
       static_cast<int32_t>(now - suppressMenuClicksUntilMs) >= 0) {
     const Page selectedPage = pendingMenuPage;
@@ -1576,7 +2000,7 @@ void loop() {
     menuLastMovedMs = 0;
   }
   if (currentPage == Page::Home) {
-    if (charging || homeMode == HomeMode::MenuFixed) {
+    if (chargingHome || holdChargeSummary || homeMode == HomeMode::MenuFixed) {
       if (!homeMenuVisible) showHomeMenu(true);
     } else if (homeMenuVisible && now - lastInteractionMs >= kHomeDashboardDelayMs) {
       showHomeMenu(false);

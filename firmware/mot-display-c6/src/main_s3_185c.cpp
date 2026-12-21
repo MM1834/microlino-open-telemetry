@@ -131,6 +131,21 @@ uint32_t pairingResetNoticeUntilMs = 0;
 bool chargingHome = false;
 bool emergencyDriveMode = false;
 bool settingsEditMode = false;
+#ifdef MOT_DISPLAY_SD_EXPORT
+constexpr uint32_t kRecorderHoldMs = 1500;
+constexpr uint16_t kLanguageEndY = 126;
+constexpr uint16_t kUnitsEndY = 174;
+constexpr uint16_t kRecorderRowStartY = 222;
+constexpr uint16_t kRecorderRowEndY = 295;
+lv_obj_t *recorderSetting = nullptr;
+lv_obj_t *sdSetting = nullptr;
+lv_obj_t *recorderDot = nullptr;
+lv_obj_t *recorderNotice = nullptr;
+bool autoSdExport = false;
+bool recorderTouch = false;
+uint32_t recorderNoticeUntil = 0;
+uint32_t recorderSettingTappedAt = 0;
+#endif
 uint32_t lastPageSelectionMs = 0;
 uint8_t presentationLanguage = MotDisplayBle::kLanguageGerman;
 uint8_t presentationUnits = MotDisplayBle::kUnitsMetric;
@@ -468,15 +483,34 @@ void handleNavigationAction(uint32_t durationMs) {
   nextPage();
 }
 
-void handleSettingsTouch(uint16_t, uint16_t y) {
-  if (y < 125) {
+void handleSettingsTouch(uint16_t x, uint16_t y) {
+#ifdef MOT_DISPLAY_SD_EXPORT
+  if (y >= kRecorderRowStartY && y < kRecorderRowEndY) {
+    if (x < 180) {
+      recorderSettingTappedAt = millis();
+      motBleClientCycleRecorderMode();
+    } else {
+      autoSdExport = !autoSdExport;
+      uiPreferences.putBool("sdAuto", autoSdExport);
+      motBleClientSetAutoSdExport(autoSdExport);
+    }
+    lastPageSelectionMs = millis();
+    return;
+  }
+  constexpr uint16_t languageEnd = kLanguageEndY, unitsEnd = kUnitsEndY;
+  constexpr uint16_t sourceEnd = kRecorderRowStartY;
+#else
+  (void)x;
+  constexpr uint16_t languageEnd = 125, unitsEnd = 205, sourceEnd = 280;
+#endif
+  if (y < languageEnd) {
     presentationLanguage = static_cast<uint8_t>((presentationLanguage + 1U) % 4U);
     presentationConfigDirty = followAdapterConfig;
-  } else if (y < 205) {
+  } else if (y < unitsEnd) {
     presentationUnits = presentationUnits == MotDisplayBle::kUnitsMetric
         ? MotDisplayBle::kUnitsUk : MotDisplayBle::kUnitsMetric;
     presentationConfigDirty = followAdapterConfig;
-  } else if (y < 280) {
+  } else if (y < sourceEnd) {
     followAdapterConfig = !followAdapterConfig;
     presentationConfigDirty = followAdapterConfig;
   } else {
@@ -530,8 +564,19 @@ void readTouch(lv_indev_t *, lv_indev_data_t *data) {
       pressedX = touch_data.x;
       pressedY = touch_data.y;
       rotateTouchToLogical(pressedX, pressedY);
+#ifdef MOT_DISPLAY_SD_EXPORT
+      recorderTouch = currentPage == Page::Power &&
+          pressedX >= 215 && pressedX <= 310 && pressedY >= 45 && pressedY <= 145;
+#endif
       Serial.printf("Touch down: %u,%u\n", touch_data.x, touch_data.y);
     }
+#ifdef MOT_DISPLAY_SD_EXPORT
+    if (recorderTouch) {
+      uint16_t x = touch_data.x, y = touch_data.y;
+      rotateTouchToLogical(x, y);
+      recorderTouch = abs(int(x) - int(pressedX)) <= 28 && abs(int(y) - int(pressedY)) <= 28;
+    }
+#endif
   } else {
     data->state = LV_INDEV_STATE_RELEASED;
     if (touchWasPressed) {
@@ -539,6 +584,12 @@ void readTouch(lv_indev_t *, lv_indev_data_t *data) {
       Serial.printf("Touch up after %lu ms\n", static_cast<unsigned long>(duration));
       if (startupSplashPhase != 0) {
         // The one-second startup presentation is intentionally not interactive.
+#ifdef MOT_DISPLAY_SD_EXPORT
+      } else if (recorderTouch && currentPage == Page::Power &&
+                 duration >= kRecorderHoldMs && duration < kDrivingModeHoldMs &&
+                 !motBleClientOtaRunning()) {
+        motBleClientMarkEvent();
+#endif
       } else if (currentPage == Page::SpeedControl && duration < kLongPressPairingMs)
         handleSpeedControlTouch(pressedX, pressedY);
       else if (currentPage == Page::Settings && duration >= kSettingsUnlockMs)
@@ -842,6 +893,25 @@ void createSettingsPage() {
                           LV_ALIGN_TOP_MID, 0, 248);
   settingsHint = makeLabel(settingsPage, &lv_font_montserrat_14, kMuted,
                            LV_ALIGN_BOTTOM_MID, 0, -32);
+#ifdef MOT_DISPLAY_SD_EXPORT
+  lv_obj_align(languageCaption, LV_ALIGN_TOP_MID, 0, 85);
+  lv_obj_align(languageValue, LV_ALIGN_TOP_MID, 0, 102);
+  lv_obj_align(unitsCaption, LV_ALIGN_TOP_MID, 0, 133);
+  lv_obj_align(unitsValue, LV_ALIGN_TOP_MID, 0, 150);
+  lv_obj_align(sourceCaption, LV_ALIGN_TOP_MID, 0, 181);
+  lv_obj_align(sourceValue, LV_ALIGN_TOP_MID, 0, 198);
+  auto *recorderCaption = makeLabel(settingsPage, &lv_font_montserrat_14, kMuted,
+                                    LV_ALIGN_TOP_MID, -68, 239);
+  auto *sdCaption = makeLabel(settingsPage, &lv_font_montserrat_14, kMuted,
+                              LV_ALIGN_TOP_MID, 68, 239);
+  lv_label_set_text(recorderCaption, "RECORDER");
+  lv_label_set_text(sdCaption, "SD EXPORT");
+  recorderSetting = makeLabel(settingsPage, &lv_font_montserrat_14, kFg, LV_ALIGN_TOP_MID, -68, 258);
+  sdSetting = makeLabel(settingsPage, &lv_font_montserrat_14, kFg, LV_ALIGN_TOP_MID, 68, 258);
+  lv_obj_align(settingsHint, LV_ALIGN_TOP_MID, 0, 301);
+  lv_obj_set_style_text_align(recorderSetting, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_style_text_align(sdSetting, LV_TEXT_ALIGN_CENTER, 0);
+#endif
   lv_label_set_text(languageCaption, "SPRACHE");
   lv_label_set_text(unitsCaption, "EINHEITEN");
   lv_label_set_text(sourceCaption, "QUELLE");
@@ -999,6 +1069,13 @@ void updateVehicleBoardPage() {
           : "");
   if (const uint16_t mv = motBleClientVehicleMillivolts())
     body += String("\nOBD 12 V  ") + String(mv / 1000.0F, 2) + " V";
+  bool lowStart = false;
+  bool startStale = false;
+  if (const uint16_t mv = motBleClientStartInfoMillivolts(lowStart, startStale))
+    body += String("\n") + (startStale
+          ? textFor("Letzter Start ", "Last start ", "Dernier dem. ", "Ultimo avvio ")
+          : "Start ") +
+        String(mv / 1000.0F, 2) + (lowStart ? " V !" : " V");
   lv_label_set_text(vehicleBoardBody, body.c_str());
   lv_obj_set_style_text_color(vehicleBoardBody, lv_color_hex(voltageColor), 0);
 
@@ -1235,12 +1312,130 @@ void updateSettingsPage() {
   lv_obj_set_style_text_color(languageValue, lv_color_hex(valueColor), 0);
   lv_obj_set_style_text_color(unitsValue, lv_color_hex(valueColor), 0);
   lv_obj_set_style_text_color(sourceValue, lv_color_hex(valueColor), 0);
+#ifdef MOT_DISPLAY_SD_EXPORT
+  const char *on = textFor("AKTIV", "ON", "ACTIF", "ATTIVO");
+  const char *off = textFor("AUS", "OFF", "ARRET", "SPENTO");
+  bool enabled = false;
+  const bool known = motBleClientRecorderSetting(enabled);
+  const auto link = motBleClientRecorderLink();
+  const auto mark = motBleClientEventMarkState();
+  const bool recentTap = recorderSettingTappedAt && millis() - recorderSettingTappedAt < 15000U;
+  const char *recorderText = textFor("STATUS OFFEN", "AWAITING STATUS", "EN ATTENTE", "IN ATTESA");
+  if (link == MotRecorderLink::Disconnected)
+    recorderText = textFor("KEIN MOT", "NO MOT", "PAS DE MOT", "MOT ASSENTE");
+  else if (link == MotRecorderLink::Unsupported)
+    recorderText = textFor("NICHT VERF.", "UNAVAILABLE", "INDISPONIBLE", "NON DISP.");
+  else if (recentTap && mark == MotEventMarkState::Pending)
+    recorderText = textFor("WARTE ...", "WAITING ...", "ATTENTE ...", "ATTENDI ...");
+  else if (recentTap && (mark == MotEventMarkState::TimedOut || mark == MotEventMarkState::SettingFailed))
+    recorderText = textFor("FEHLER", "FAILED", "ECHEC", "ERRORE");
+  else if (known) {
+    const char *interval = motBleClientRecorderIntervalLabel();
+    recorderText = enabled ? (strcmp(interval, "--") == 0 ? on : interval) : off;
+  }
+  if (strcmp(lv_label_get_text(recorderSetting), recorderText) != 0)
+    lv_label_set_text(recorderSetting, recorderText);
+  const char *sdText = autoSdExport ? on : off;
+  if (strcmp(lv_label_get_text(sdSetting), sdText) != 0) lv_label_set_text(sdSetting, sdText);
+  lv_obj_set_style_text_color(recorderSetting,
+      lv_color_hex(link == MotRecorderLink::Available ? valueColor : kMuted), 0);
+  lv_obj_set_style_text_color(sdSetting, lv_color_hex(valueColor), 0);
+#endif
   lv_label_set_text(settingsHint, settingsEditMode ?
       textFor("Zeile tippen | lang: sperren", "Tap row | hold: lock",
               "Toucher | maintenir: bloquer", "Tocca | tieni: blocca") :
       textFor("Lang druecken: entsperren", "Hold to unlock",
               "Maintenir pour ouvrir", "Tieni per sbloccare"));
 }
+
+#ifdef MOT_DISPLAY_SD_EXPORT
+void updateRecorderFeedback(uint32_t now)
+{
+  using namespace MotDisplayBle;
+  if (!recorderDot) {
+    recorderDot = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(recorderDot);
+    lv_obj_set_size(recorderDot, 10, 10);
+    lv_obj_set_style_radius(recorderDot, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(recorderDot, LV_OPA_COVER, 0);
+    lv_obj_align(recorderDot, LV_ALIGN_TOP_MID, 105, 49);
+    lv_obj_remove_flag(recorderDot, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(recorderDot, LV_OBJ_FLAG_SCROLLABLE);
+    recorderNotice = makeLabel(lv_layer_top(), &lv_font_montserrat_14, 0xFFE4A8,
+                               LV_ALIGN_TOP_MID, 0, 65);
+    lv_obj_set_style_bg_color(recorderNotice, lv_color_hex(0x563507), 0);
+    lv_obj_set_style_bg_opa(recorderNotice, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(recorderNotice, 4, 0);
+    lv_obj_set_style_pad_all(recorderNotice, 4, 0);
+    lv_obj_add_flag(recorderNotice, LV_OBJ_FLAG_HIDDEN);
+  }
+  const auto phase = motBleClientRecorderPhase();
+  const auto mark = motBleClientEventMarkState();
+  const auto sd = motBleClientSdExportState();
+  const bool writing = sd == MotSdExportState::Writing;
+  const bool fault = !writing && motBleClientSdExportFaultVisible();
+  const bool capture = phase == kRecorderCapturing || phase == kRecorderSaving;
+  const bool show = !motBleClientOtaRunning() && startupSplashPhase == 0;
+  const bool active = phase == kRecorderArmed || capture || phase == kRecorderSaved || writing || fault;
+  if (show && active && (!fault || (now / 500U) % 2U == 0)) {
+    lv_obj_set_style_bg_color(recorderDot, lv_color_hex(writing || fault ? kCharging :
+        capture ? kWarning : phase == kRecorderSaved ? kRegen : kAlarm), 0);
+    lv_obj_remove_flag(recorderDot, LV_OBJ_FLAG_HIDDEN);
+  } else lv_obj_add_flag(recorderDot, LV_OBJ_FLAG_HIDDEN);
+
+  static auto previousMark = MotEventMarkState::Idle;
+  static auto previousPhase = kRecorderIdle;
+  static auto previousSd = MotSdExportState::Idle;
+  const char *notice = nullptr;
+  if (mark != previousMark) {
+    switch (mark) {
+      case MotEventMarkState::Pending:
+        if (currentPage != Page::Settings)
+          notice = textFor("Markiere Ereignis", "Marking event", "Marquage", "Marcatura");
+        break;
+      case MotEventMarkState::SettingApplied: {
+        bool enabled = false;
+        if (motBleClientRecorderSetting(enabled))
+          notice = enabled ? textFor("Recorder aktiviert", "Recorder enabled", "Enreg. active", "Reg. attivato")
+                           : textFor("Recorder deaktiviert", "Recorder disabled", "Enreg. arrete", "Reg. disattivato");
+        break;
+      }
+      case MotEventMarkState::Accepted: notice = textFor("Ereignis markiert", "Event marked", "Evenement marque", "Evento marcato"); break;
+      case MotEventMarkState::NotArmed: notice = textFor("Recorder nicht bereit", "Recorder not armed", "Enregistreur inactif", "Reg. non attivo"); break;
+      case MotEventMarkState::Unavailable:
+      case MotEventMarkState::TimedOut:
+      case MotEventMarkState::SettingFailed: notice = textFor("Recorder antwortet nicht", "Recorder unavailable", "Enregistreur indispo.", "Reg. non disponibile"); break;
+      default: break;
+    }
+    previousMark = mark;
+  }
+  if (phase != previousPhase) {
+    if (phase == kRecorderSaved) notice = textFor("Log gespeichert", "Event saved", "Evenement enregistre", "Evento salvato");
+    if (phase == kRecorderSaveFailed) notice = textFor("Speichern fehlgeschlagen", "Save failed", "Echec enregistrement", "Salvataggio fallito");
+    previousPhase = phase;
+  }
+  if (sd != previousSd) {
+    switch (sd) {
+      case MotSdExportState::Writing: notice = textFor("Schreibe auf SD", "Writing to SD", "Ecriture SD", "Scrittura SD"); break;
+      case MotSdExportState::Saved: notice = textFor("Auf SD gespeichert", "Saved to SD", "Enregistre sur SD", "Salvato su SD"); break;
+      case MotSdExportState::NoCard: notice = textFor("SD-Karte nicht lesbar", "SD card unavailable", "Carte SD indispo.", "Scheda SD assente"); break;
+      case MotSdExportState::Full: notice = textFor("SD-Karte voll", "SD card full", "Carte SD pleine", "Scheda SD piena"); break;
+      case MotSdExportState::NoArchive:
+      case MotSdExportState::Failed: notice = textFor("SD-Export fehlgeschlagen", "SD export failed", "Echec export SD", "Esportazione SD fallita"); break;
+      default: break;
+    }
+    previousSd = sd;
+  }
+  if (notice) {
+    lv_label_set_text(recorderNotice, notice);
+    lv_obj_align(recorderNotice, LV_ALIGN_TOP_MID, 0, 65);
+    recorderNoticeUntil = now + 2500U;
+  }
+  if (show && (writing || static_cast<int32_t>(recorderNoticeUntil - now) > 0))
+    lv_obj_remove_flag(recorderNotice, LV_OBJ_FLAG_HIDDEN);
+  else lv_obj_add_flag(recorderNotice, LV_OBJ_FLAG_HIDDEN);
+}
+#endif
 
 void syncPresentationConfig() {
   MotDisplayBle::PresentationConfigV1 config{};
@@ -1423,7 +1618,15 @@ void updatePowerPage() {
       regenerating ? &lv_font_montserrat_16 : &lv_font_montserrat_20, 0);
   lv_label_set_text(stateLabel, telemetryFresh ? flowLabel(telemetry) : motBleClientStatus());
   lv_obj_set_style_text_color(stateLabel, lv_color_hex(accent), 0);
-  if (const uint16_t mv = motBleClientVehicleMillivolts()) {
+  bool lowStart = false;
+  const uint16_t startMv = motBleClientStartMillivolts(lowStart);
+  if (lowStart && startMv) {
+    lv_obj_set_style_text_font(stateLabel, &lv_font_montserrat_14, 0);
+    const String warning = String(textFor("START NIEDRIG", "START LOW", "DEMARRAGE BAS", "AVVIO BASSO")) +
+        " " + String(startMv / 1000.0F, 2) + " V";
+    lv_label_set_text(stateLabel, warning.c_str());
+    lv_obj_set_style_text_color(stateLabel, lv_color_hex(kAlarm), 0);
+  } else if (const uint16_t mv = motBleClientVehicleMillivolts()) {
     const String status = String(telemetryFresh ? flowLabel(telemetry) : motBleClientStatus()) +
         " | " + String(mv / 1000.0F, 2) + " V";
     lv_label_set_text(stateLabel, status.c_str());
@@ -1630,6 +1833,12 @@ void setup() {
   physicalOrientation = uiPreferences.getUChar("orientation", 0) & 0x03U;
   I2C_Init();
   TCA9554PWR_Init(0x00);
+#ifdef MOT_DISPLAY_SD_EXPORT
+  // Leave DAT3 pulled high for native SD mode on the 1-bit interface.
+  Mode_EXIO(EXIO_PIN3, 1);
+  autoSdExport = uiPreferences.getBool("sdAuto", false);
+  motBleClientSetAutoSdExport(autoSdExport);
+#endif
   Backlight_Init();
   Set_Backlight(kNormalBacklight);
   LCD_Init();
@@ -1661,6 +1870,9 @@ void setup() {
   pinMode(kSideButtonPin, INPUT_PULLUP);
   audioReady = initSpeedWarningAudio();
   Serial.printf("Speed warning audio: %s\n", audioReady ? "ready" : "unavailable; visual only");
+#ifdef MOT_DISPLAY_SD_EXPORT
+  motBleClientProbeSdAtStartup();
+#endif
   motBleClientSetIdentity(kFirmwareTarget, kFirmwareVersion);
   motBleClientSetup();
   startupSplashPhase = 1;
@@ -1669,6 +1881,26 @@ void setup() {
 }
 
 void loop() {
+#ifdef MOT_DISPLAY_SD_EXPORT
+  static char command[24]{};
+  static size_t length = 0;
+  for (unsigned budget = 24; budget && Serial.available(); --budget) {
+    const char c = static_cast<char>(Serial.read());
+    if (c == '\r' || c == '\n') {
+      command[length] = '\0';
+      if (strcmp(command, "sd export") == 0) motBleClientStartSdExport();
+      if (strcmp(command, "recorder enable") == 0) motBleClientSetRecorderEnabled(true);
+      if (strcmp(command, "recorder status") == 0) {
+        bool enabled = false;
+        const bool known = motBleClientRecorderSetting(enabled);
+        Serial.printf("Recorder link=%u known=%u enabled=%u state=%u\n",
+            static_cast<unsigned>(motBleClientRecorderLink()), known, enabled,
+            static_cast<unsigned>(motBleClientEventMarkState()));
+      }
+      length = 0;
+    } else if (length < sizeof(command) - 1) command[length++] = c;
+  }
+#endif
   motBleClientLoop();
   const uint32_t now = millis();
   if (startupSplashPhase != 0) {
@@ -1697,6 +1929,9 @@ void loop() {
     updateSoftwareVersionsPage();
     updateStatusPage();
     updateSettingsPage();
+#ifdef MOT_DISPLAY_SD_EXPORT
+    updateRecorderFeedback(now);
+#endif
 
     MotDisplayBle::TelemetryV1 telemetry{};
     uint32_t telemetryAgeMs = 0;

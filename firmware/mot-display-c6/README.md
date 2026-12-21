@@ -500,3 +500,14 @@ esptool --chip esp32c6 --port /dev/cu.usbmodem1201 \
   write-flash 0x0 \
   outputs/mot-display-c6/waveshare-esp32-c6-lcd-1.28-b-factory-2026-10-10.bin
 ```
+
+## Display revision REV02
+
+| Hardware | PlatformIO environment | Reported firmware |
+| --- | --- | --- |
+| LILYGO S3 Touch / Long | `lilygo-t-display-s3-long-rawrec-512k-pre3` | `MOT-DISPLAY-S3-LONG-REV02` |
+| Waveshare 1.85C V2 | `waveshare-esp32-s3-touch-lcd-185c-v2-eventlog` | `MOT-DISPLAY-1.85C-V2-REV02` |
+
+REV02 is based on the accepted PRE6 and PRE15 images. Use REV02-PRE1,
+REV02-PRE2, and subsequent PRE versions for pilot fixes or small additions
+before the next accepted revision.

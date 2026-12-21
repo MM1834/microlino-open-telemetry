@@ -17,8 +17,8 @@ constexpr char kJourneyAltitudeUuid[] = "45fac8dc-71be-489b-810b-e6f7fbfe6047";
 constexpr char kLocationUuid[] = "a55c1d2c-344e-426b-b3fc-1caa926806a6";
 constexpr char kVehicleBoardNetworkUuid[] = "6dc72e5f-33f2-4b28-9415-49a24972380e";
 constexpr char kVehicleBoardTemperatureUuid[] = "36f75ce8-5c7a-4c65-9ea4-98d78b0136e4";
-constexpr char kVehicleIna226VoltageUuid[] = "36f75ce8-5c7a-4c65-9ea4-98d78b0136e5";
 constexpr char kVehicleIna226StartVoltageUuid[] = "36f75ce8-5c7a-4c65-9ea4-98d78b0136e6";
+constexpr char kVehicleIna226VoltageUuid[] = "36f75ce8-5c7a-4c65-9ea4-98d78b0136e5";
 constexpr char kSoftwareVersionsUuid[] = "35a63ac8-914e-4c12-b9ba-bef1507a98d4";
 // Optional encrypted read of the adapter's running firmware identifier.
 constexpr char kAdapterFirmwareVersionUuid[] = "9a550cf2-73a9-4961-a330-c3c099793746";
@@ -31,6 +31,131 @@ constexpr char kOtaDataV2Uuid[] = "4f8d1c58-92a7-4c53-b86c-b4bf06fcf20a";
 constexpr char kOtaSignedManifestV2Uuid[] = "927b8178-3ac4-49d1-a53d-3a668dd42af4";
 constexpr char kOtaPrivateWifiV1Uuid[] = "df65e891-b1d7-49a7-97c9-522f5f2abc45";
 constexpr char kDisplayIdentityUuid[] = "b611d9d4-f2a7-4c48-9cc8-bcb89f79e125";
+constexpr char kRecorderIntervalUuid[] = "4a2800c4-37cd-4cfa-adc1-5f240e5ce9ab";
+constexpr uint16_t kRecorderIntervals[] = {500, 1000, 5000, 10000};
+constexpr uint8_t kRecorderIntervalCount = sizeof(kRecorderIntervals) / sizeof(kRecorderIntervals[0]);
+
+inline uint8_t recorderIntervalCode(uint16_t ms)
+{
+    for (uint8_t i = 0; i < kRecorderIntervalCount; ++i)
+        if (kRecorderIntervals[i] == ms) return i + 1;
+    return 0;
+}
+inline uint16_t recorderIntervalMs(uint8_t code)
+{
+    return code && code <= kRecorderIntervalCount ? kRecorderIntervals[code - 1] : 0;
+}
+
+struct RecorderIntervalCommand {
+    uint32_t id = 0;
+    uint16_t intervalMs = 0, version = 1;
+    uint32_t reserved = 0;
+};
+struct RecorderIntervalStatus {
+    uint32_t id = 0;
+    uint16_t intervalMs = 500;
+    uint8_t applied = 0, version = 1;
+};
+static_assert(sizeof(RecorderIntervalCommand) == 12 && sizeof(RecorderIntervalStatus) == 8,
+              "Recorder interval wire formats");
+
+constexpr char kEventMarkCommandUuid[] = "dbf44ef3-987f-4d71-91df-6efeaf75899b";
+constexpr char kEventMarkUuid[] = "e96944df-9f0b-48ea-ae08-a407c8330d80";
+constexpr char kEventExportRequestUuid[] = "d4a30d93-d472-4726-b0c7-7f86cda6955c";
+constexpr char kEventExportUuid[] = "58f7146a-6574-4bd9-82b7-2d0d9b4af301";
+constexpr char kEventExportFastUuid[] = "6a22f68d-3f0f-4bf7-96d1-42082d4f8da8";
+// Displays can also receive the standalone battery CAN recorder's larger archive.
+#ifdef MOT_DISPLAY_SD_EXPORT
+constexpr uint32_t kEventExportMaxSize = 524288;
+#else
+constexpr uint32_t kEventExportMaxSize = 65536;
+#endif
+constexpr size_t kEventExportPageSize = 96;
+struct EventExportRequest {
+    uint32_t id = 0;
+    uint32_t offset = 0;
+};
+struct EventExportPage {
+    uint32_t id = 0, offset = 0, total = 0, markUtc = 0;
+    uint8_t count = 0, valid = 0;
+    uint8_t reserved[2]{}, hash[32]{}, data[kEventExportPageSize]{};
+};
+static_assert(sizeof(EventExportRequest) == 8 && sizeof(EventExportPage) == 148,
+              "Event export wire formats");
+constexpr size_t kFastEventExportPageSize = 448;
+struct FastEventExportRequest {
+    uint32_t id = 0, offset = 0, version = 2;
+};
+struct FastEventExportPage {
+    uint32_t id = 0, offset = 0, total = 0, markUtc = 0;
+    uint16_t count = 0;
+    uint8_t valid = 0, reserved = 0, hash[32]{}, data[kFastEventExportPageSize]{};
+    uint16_t crc16 = 0;
+};
+static_assert(sizeof(FastEventExportPage) == 504 && sizeof(FastEventExportRequest) == 12,
+              "Fast event export wire formats");
+constexpr char kSdFileRequestUuid[] = "2b12cefb-d3f5-4b80-aec9-db72728d4f69";
+constexpr char kSdFileReplyUuid[] = "fdf0ee05-99be-4fe3-ba04-50986fe63bc7";
+constexpr size_t kSdFileNameSize = 48;
+constexpr size_t kSdFilePageSize = 384;
+enum SdFileOp : uint8_t { kSdList = 1, kSdRead, kSdDelete, kSdSpace };
+enum SdFileStatus : uint8_t { kSdOk = 1, kSdEnd, kSdNoCard, kSdBusy, kSdMissing, kSdIoError };
+struct SdFileRequest {
+    uint32_t id = 0, position = 0;
+    uint8_t operation = 0, reserved[3]{};
+    char name[kSdFileNameSize]{};
+};
+struct SdFileReply {
+    uint32_t id = 0, total = 0;
+    uint16_t count = 0;
+    uint8_t status = 0, reserved = 0;
+    uint8_t data[kSdFilePageSize]{};
+};
+static_assert(sizeof(SdFileRequest) == 60 && sizeof(SdFileReply) == 396,
+              "SD file wire formats");
+
+inline bool isSdEventFileName(const char *name, size_t length)
+{
+    constexpr char utc[] = "MOT-00000000T000000Z-hhhhhhhh.csv";
+    constexpr char unsynced[] = "MOT-UNSYNCED-0000000000-hhhhhhhh.csv";
+    if (length < 5) return false;
+    const bool unknownUtc = name[4] == 'U';
+    const char *pattern = unknownUtc ? unsynced : utc;
+    const size_t stem = (unknownUtc ? sizeof(unsynced) : sizeof(utc)) - 1 - 4;
+    if (length < stem + 4) return false;
+    for (size_t i = 0; i < stem; ++i) {
+        const char ch = name[i];
+        const bool digit = ch >= '0' && ch <= '9';
+        if (pattern[i] == '0' ? !digit : pattern[i] == 'h' ?
+            !(digit || (ch >= 'a' && ch <= 'f')) : ch != pattern[i]) return false;
+    }
+    constexpr const char *suffixes[] = {".csv", "-500ms.csv", "-1000ms.csv", "-5000ms.csv", "-10000ms.csv"};
+    for (const char *suffix : suffixes) {
+        size_t i = 0;
+        while (suffix[i] && stem + i < length && name[stem + i] == suffix[i]) ++i;
+        if (!suffix[i] && stem + i == length) return true;
+    }
+    return false;
+}
+
+enum EventMarkResult : uint8_t {
+    kEventMarkRequest = 0, kEventMarked = 1, kEventNotArmed = 2,
+    kRecorderEnableRequest = 3, kRecorderDisableRequest = 4,
+    kRecorderSettingApplied = 5, kRecorderSettingFailed = 6,
+};
+constexpr uint8_t kRecorderEnabledFlag = 1;
+enum EventRecorderPhase : uint8_t {
+    kRecorderIdle, kRecorderArmed, kRecorderCapturing, kRecorderSaving,
+    kRecorderSaved, kRecorderSaveFailed,
+};
+struct EventMarkV1 {
+    uint32_t id = 0;
+    uint8_t result = 0;
+    uint8_t version = 1;
+    uint8_t recorderPhase = 0;
+    uint8_t flags = 0;
+};
+static_assert(sizeof(EventMarkV1) == 8, "Event mark wire format");
 constexpr uint16_t kMagic = 0x4D54;  // "MT" on the wire, little endian.
 constexpr uint8_t kProtocolVersion = 1;
 constexpr uint8_t kCapabilitiesVersion = 1;
@@ -252,6 +377,7 @@ enum StatusFlags2 : uint8_t {
     // A telemetry publish completed within the adapter's bounded health window.
     // This is additive: older displays ignore the previously unused bit.
     kAwsRecentlyHealthy = 1U << 1,
+    kSdFileRequestPending = 1U << 2,
 };
 
 #pragma pack(push, 1)
