@@ -226,38 +226,68 @@ function lowVoltageRows(samples){
       batmon:voltage(warning?warning.supplyVoltage:
         sample.supplySource==="adapter_adc"?null:sample.supplyVoltage),
       faultCode:warning?.faultCode??sample.faultCode??null,
-      alarm:warning?.supplyAlarm===true
+      alarm:warning?.supplyAlarm===true,
+      flags:Number(warning?.displayFlags)||0,
+      low:warning?.supplyLow===true
     };
-  }).filter(row=>Number.isFinite(row.ts)&&row.ts>0&&(row.alarm||
+  }).filter(row=>Number.isFinite(row.ts)&&row.ts>0&&(row.alarm||row.low||row.flags||row.faultCode!=null||
     [row.obd,row.batmon].some(value=>value!==null&&value<LOW_VOLTAGE_THRESHOLD))
-  ).sort((a,b)=>b.ts-a.ts).slice(0,10);
+  ).sort((a,b)=>b.ts-a.ts);
+}
+
+function warningHistoryRows(samples,mode){
+  const rows=lowVoltageRows(samples);
+  if(mode!=="can") return rows.filter(row=>row.alarm||row.low||
+    [row.obd,row.batmon].some(value=>value!==null&&value<LOW_VOLTAGE_THRESHOLD));
+  const recent=new Map();
+  const grouped=[];
+  for(const row of rows){
+    if(!row.flags&&row.faultCode==null) continue;
+    const key=`${row.flags}:${row.faultCode??""}`;
+    const previous=recent.get(key);
+    if(previous&&previous.oldest-row.ts<=5000){
+      previous.oldest=row.ts;
+      previous.row.count++;
+    }else{
+      const entry={...row,count:1};
+      recent.set(key,{oldest:row.ts,row:entry});
+      grouped.push(entry);
+    }
+  }
+  return grouped;
 }
 
 function renderLowVoltageHistory(samples,hours,resolutionSeconds,loading=false){
   const table=document.getElementById("board-network-low-table");
   const meta=document.getElementById("board-network-low-meta");
   if(!table||!meta) return;
-  const rows=lowVoltageRows(samples);
+  const filter=document.getElementById("board-network-warning-filter");
+  if(filter) filter.onchange=()=>renderLowVoltageHistory(samples,hours,resolutionSeconds,loading);
+  const can=filter?.value==="can";
+  const rows=warningHistoryRows(samples,can?"can":"voltage");
+  const description=can
+    ? (rows.length?"CAN-Codes und Warnsymbole":"Keine CAN-Codes oder Warnsymbole")
+    : (rows.length?"Unterspannungsalarme und Messwerte unter 12,5 V":"Keine Unterspannungsalarme oder Messwerte unter 12,5 V");
   const windowLabel=`${translated("History-Zeitraum")}: ${hours/24} d`;
   const resolution=resolutionSeconds?` · ${formatResolution(resolutionSeconds)}`:"";
   meta.textContent=loading?translated("History wird geladen …"):
-    `${windowLabel}${resolution} · ${translated(rows.length?"Unterspannungsalarme und Messwerte unter 12,5 V":"Keine Unterspannungsalarme oder Messwerte unter 12,5 V")}`;
+    `${windowLabel}${resolution} · ${translated(description)}`;
   const date=new Intl.DateTimeFormat(activeLocale(),{dateStyle:"short",timeStyle:"medium"});
   const number=new Intl.NumberFormat(activeLocale(),{minimumFractionDigits:2,maximumFractionDigits:2});
   const format=value=>value===null?"—":`${number.format(value)} V`;
   table.tBodies[0].replaceChildren(...rows.map(row=>{
     const tr=document.createElement("tr");
-    [date.format(row.ts),format(row.obd),format(row.batmon),row.faultCode==null?"—":`W90/${row.faultCode}`].forEach((value,index)=>{
+    const events=[];
+    if(row.flags&1) events.push(translated("Antriebswarnung (gelb)"));
+    if(row.flags&2) events.push(translated("HBL/AH"));
+    if(row.alarm) events.push(translated("Unterspannungsalarm"));
+    else if(row.low) events.push(translated("12-V-Unterspannung"));
+    if(!events.length) events.push(translated(row.faultCode!=null?"Fahrzeugwarnung":"12-V-Unterspannung"));
+    [date.format(row.ts),events.join(" · ")+(row.count>1?` ×${row.count}`:""),format(row.obd),format(row.batmon),row.faultCode==null?"—":`W90/${row.faultCode}`].forEach((value,index)=>{
       const td=document.createElement("td");
       td.textContent=value;
-      const reading=index===1?row.obd:index===2?row.batmon:null;
+      const reading=index===2?row.obd:index===3?row.batmon:null;
       if(reading!==null&&reading<LOW_VOLTAGE_THRESHOLD) td.dataset.low="true";
-      if(index===0&&row.alarm){
-        const label=document.createElement("small");
-        label.className="muted vehicle-supply-note";
-        label.textContent=translated("Unterspannungsalarm");
-        td.append(label);
-      }
       tr.append(td);
     });
     return tr;

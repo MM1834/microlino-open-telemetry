@@ -31,12 +31,14 @@
     const targetSelect = $('firmware-target-select');
     targetSelect.disabled = state.firmwareBusy;
     $('firmware-target-choice').querySelector('span').textContent = translate('Firmware auswählen');
-    const displayLong = release.target === 'lilygo-t-display-s3-long';
+    const displayLong = ['lilygo-t-display-s3-long', 'lilygo-t-display-s3-long-pilot-factory']
+      .includes(release.target);
     const displayInstall = release.installMode === 'factory-install'
-      && ['lilygo-t-display-s3-long', 'waveshare-esp32-c6-lcd-128-b', 'waveshare-esp32-s3-touch-lcd-185c-v2']
-        .includes(release.target);
+      && (displayLong || ['waveshare-esp32-c6-lcd-128-b', 'waveshare-esp32-s3-touch-lcd-185c-v2']
+        .includes(release.target));
+    const longUpdate = release.target === 'lilygo-t-display-s3-long-update';
     const displayUpdate = release.installMode === 'application-update'
-      && release.target === 'waveshare-esp32-c6-lcd-128-b-update';
+      && (release.target === 'waveshare-esp32-c6-lcd-128-b-update' || longUpdate);
     const displayTouch185 = release.installMode === 'factory-install'
       && release.target === 'waveshare-esp32-s3-touch-lcd-185c-v2';
     $('firmware-title').textContent = translate(displayInstall ? 'MOT Display einrichten'
@@ -59,10 +61,12 @@
       : 'USB-Gerät auswählen. Der Adapter bleibt dabei normal im Netzwerk.');
     $('firmware-step-install').textContent = translate(displayInstall
       ? 'Modell bestätigen und MOT Display installieren. Erst dann werden Bootloader, Partitionstabelle und Anwendung geschrieben.'
+      : longUpdate ? 'Update bestätigen. Vor dem Schreiben werden MOT-Version 1.0.6, Partitionstabelle und aktiver App-Slot geprüft.'
       : displayUpdate ? 'Update bestätigen. Vor dem Schreiben werden MOT-Layoutkennung und Partitionstabelle geprüft.'
       : 'Danach bestätigen und Firmware aktualisieren. Erst dann wird der Adapter für Prüfung und Schreiben vorübergehend offline genommen.');
     $('firmware-write-scope').textContent = translate(displayInstall
       ? 'Vollständige Erstinstallation ab 0x0 · Hersteller-Demo wird ersetzt'
+      : longUpdate ? 'Nur aktiver Display-App-Slot · Kopplung und Einstellungen bleiben erhalten'
       : displayUpdate ? 'Nur Display-Anwendung ab 0x10000 · Kopplung bleibt erhalten'
       : 'Applikation ab 0x10000 · kein Factory Reset');
     $('firmware-confirm-text').textContent = translate(displayLong
@@ -71,6 +75,7 @@
       ? 'Ich bestätige das Modell Waveshare ESP32-S3-Touch-LCD-1.85C V2 (360x360, 16 MB). Die Hersteller-Firmware darf vollständig durch MOT Display ersetzt werden.'
       : displayInstall
       ? 'Ich bestätige das Modell Waveshare ESP32-C6-LCD-1.28-B (SKU 35451). Die Hersteller-Demo darf vollständig durch MOT Display ersetzt werden.'
+      : longUpdate ? 'Ich bestätige das Modell LILYGO T-Display-S3 Long (3,4 Zoll, 16 MB) und lasse die vorhandene MOT-Firmware vor dem Update prüfen.'
       : displayUpdate ? 'Ich bestätige das Modell Waveshare ESP32-C6-LCD-1.28-B (SKU 35451) und lasse das vorhandene MOT-Layout vor dem Update prüfen.'
       : 'Der Adapter ist vom Fahrzeug getrennt und bleibt während des Updates per USB verbunden.');
     $('firmware-flash').textContent = translate(displayInstall
@@ -85,8 +90,8 @@
     const supported = Boolean(window.isSecureContext && navigator.serial && window.crypto?.subtle);
     $('firmware-browser-warning').hidden = supported;
     $('firmware-connect').disabled = state.firmwareBusy || !supported || !state.firmwareFlasher;
-    $('firmware-confirm').disabled = state.firmwareBusy || !state.firmwareFlasher?.getDeviceInfo();
-    $('firmware-flash').disabled = state.firmwareBusy
+    $('firmware-confirm').disabled = state.firmwareBusy || !supported || !state.firmwareFlasher?.getDeviceInfo();
+    $('firmware-flash').disabled = state.firmwareBusy || !supported
       || !$('firmware-confirm').checked || !state.firmwareFlasher?.getDeviceInfo();
     if (message) $('firmware-status').textContent = message;
   }
@@ -104,6 +109,7 @@
     accessStatus.textContent = 'WebFlash · Freigaben werden geprüft…';
     try {
       const targets = [
+        'lilygo-t-display-s3-long-pilot-factory', 'lilygo-t-display-s3-long-update',
         'lilygo-t-display-s3-long', 'waveshare-esp32-s3-touch-lcd-185c-v2',
         'waveshare-esp32-c6-lcd-128-b-update', 'waveshare-esp32-c6-lcd-128-b',
         'nanoesp32c6-n16', 'xiao-esp32c6'
@@ -128,7 +134,7 @@
       accessStatus.hidden = !incomplete;
       if (incomplete) accessStatus.textContent = 'WebFlash · Einzelne Freigaben konnten nicht geprüft werden.';
       if ($('firmware-browser-warning').hidden === false) return;
-      const module = await import('./firmware/web-flasher.js?v=20261202-display-long');
+      const module = await import('./firmware/web-flasher.js?v=20261209-long-pilot-factory');
       state.firmwareFlasher = module.createWebFlasher({
         onStatus: setFirmwareStatus,
         onProgress: percent => {
@@ -186,7 +192,8 @@
         reportResult: (operationId, result, target) => state.dataProvider.reportFirmwareResult(operationId, result, target)
       });
       const displayInstall = state.firmwareAccess?.release?.installMode === 'factory-install';
-      const displayUpdate = state.firmwareAccess?.release?.target === 'waveshare-esp32-c6-lcd-128-b-update';
+      const displayUpdate = ['waveshare-esp32-c6-lcd-128-b-update', 'lilygo-t-display-s3-long-update']
+        .includes(state.firmwareAccess?.release?.target);
       $('firmware-device').textContent = translate(displayInstall
         ? 'Installation abgeschlossen · Display neu gestartet'
         : displayUpdate ? 'Update abgeschlossen · Display neu gestartet'
@@ -205,7 +212,7 @@
   }
 
   async function selectFirmwareTarget() {
-    if (state.firmwareBusy || !state.firmwareFlasher) return;
+    if (state.firmwareBusy) return;
     const target = $('firmware-target-select').value;
     const offer = state.firmwareOffers.find(({ release }) => release.target === target);
     if (!offer) return;
@@ -213,12 +220,15 @@
     $('firmware-confirm').checked = false;
     renderFirmwareAccess();
     try {
-      await state.firmwareFlasher.disconnect();
+      if (state.firmwareFlasher) await state.firmwareFlasher.disconnect();
       state.firmwareAccess = offer;
       $('firmware-device').textContent = '–';
       $('firmware-status').textContent = '';
       $('firmware-log').textContent = '';
       $('firmware-progress').hidden = true;
+    } catch (error) {
+      $('firmware-target-select').value = state.firmwareAccess.release.target;
+      setFirmwareStatus(error.message || 'USB-Verbindung konnte nicht getrennt werden.', 'error');
     } finally {
       state.firmwareBusy = false;
       renderFirmwareAccess();

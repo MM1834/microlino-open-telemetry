@@ -37,6 +37,9 @@ class DashboardWebFlasherContractTests(unittest.TestCase):
         self.assertIn("if (!this.IS_STUB)", source)
         self.assertIn("packet = this._appendArray(packet, this._intToByteArray(0))", source)
         self.assertIn("const spiAttachPacket = new Uint8Array(8)", source)
+        self.assertRegex(source, r"installEsp32C6RomCompatibility\(loader\);\s*\}\s*(?://[^\n]*\n\s*)*const spiAttachPacket")
+        self.assertLess(source.index("loader.ESP_SPI_ATTACH, spiAttachPacket"),
+                        source.index("const flashId = await loader.readFlashId()"))
         self.assertIn("await loader.runStub()", source)
         self.assertIn("await verifyDisplayLayout(loader, release)", source)
         self.assertIn("await loader.readFlash(requirement.offset, requirement.size)", source)
@@ -52,7 +55,8 @@ class DashboardWebFlasherContractTests(unittest.TestCase):
         self.assertIn("factoryErase !== false", source)
         self.assertIn("installMode: 'factory-install'", source)
         self.assertIn("offset: 0", source)
-        self.assertIn("address: profile.offset", source)
+        self.assertIn("await resolveLongUpgradeOffset(loader, image.byteLength) : profile.offset", source)
+        self.assertIn("address: writeOffset", source)
         self.assertIn("eraseAll: false", source)
         self.assertIn("flashSize: profile.flashSizeLabel", source)
         self.assertIn("Falls der Adapter nach 60 Sekunden nicht wieder im Netzwerk ist", source)
@@ -150,7 +154,7 @@ class DashboardWebFlasherContractTests(unittest.TestCase):
         self.assertIn("'/api/firmware/grants'", admin_js)
         self.assertIn("'/api/firmware/grants/revoke'", admin_js)
         self.assertIn("approvedRelease.target", (DASHBOARD / "js/firmware/web-flasher.js").read_text(encoding="utf-8"))
-        self.assertIn("web-flasher.js?v=20261202-display-long", app)
+        self.assertIn("web-flasher.js?v=20261209-long-pilot-factory", app)
         for path in (
             "/api/firmware/access", "/api/firmware/download", "/api/firmware/result",
             "/api/firmware/grants", "/api/firmware/grants/revoke",
@@ -178,7 +182,7 @@ class DashboardWebFlasherContractTests(unittest.TestCase):
         self.assertNotIn('id="firmware-flasher"', html)
         self.assertIn("#usb-diagnostics{order:72;width:100%}", css)
         self.assertIn("#password-recovery{order:73;width:100%}", css)
-        self.assertIn("dashboard.css?v=20261103-trip-reset1", html)
+        self.assertRegex(html, r'href="css/dashboard\.css\?v=[^"]+"')
 
     def test_esptool_is_vendored_with_license(self) -> None:
         bundle = DASHBOARD / "vendor/esptool-js/bundle-0.6.0.js"

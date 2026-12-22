@@ -1273,7 +1273,7 @@ Resources:
                   if (not isinstance(sample, dict)
                       or not {"signal", "sampledAt", "value"}.issubset(sample)
                       or not set(sample).issubset({"signal", "sampledAt", "value", "source",
-                                                  "supplyAlarm", "supplyVoltage", "obdVoltage"})):
+                                                  "supplyAlarm", "supplyVoltage", "obdVoltage", "displayFlags", "supplyLow"})):
                       raise Rejected("invalid_sample")
                   signal = sample.get("signal")
                   sampled_at = sample.get("sampledAt")
@@ -1287,12 +1287,22 @@ Resources:
                   previous = sampled_at
                   value = number(sample.get("value"), signal)
                   warning = {}
-                  warning_fields = {"supplyAlarm", "supplyVoltage", "obdVoltage"} & sample.keys()
+                  warning_fields = {"supplyAlarm", "supplyVoltage", "obdVoltage", "displayFlags", "supplyLow"} & sample.keys()
                   if signal == "batteryWarning":
                       alarm = sample.get("supplyAlarm")
-                      if type(alarm) is not bool or (value == 0 and not alarm):
+                      flags = sample.get("displayFlags", 0)
+                      if type(flags) is not int or not 0 <= flags <= 3:
+                          raise Rejected("invalid_sample_value")
+                      low = sample.get("supplyLow", False)
+                      if type(low) is not bool:
+                          raise Rejected("invalid_sample_value")
+                      if type(alarm) is not bool or (value == 0 and not alarm and not flags and not low):
                           raise Rejected("invalid_sample_value")
                       warning["supplyAlarm"] = alarm
+                      if low:
+                          warning["supplyLow"] = low
+                      if flags:
+                          warning["displayFlags"] = flags
                       for field in ("supplyVoltage", "obdVoltage"):
                           if field in sample:
                               warning[field] = number(sample[field], "supplyVoltage")
@@ -1447,7 +1457,7 @@ Resources:
       Runtime: python3.12
       Handler: index.handler
       Timeout: 25
-      MemorySize: 256
+      MemorySize: 1024
       Role: !GetAtt VehicleApiRole.Arn
       Environment:
         Variables:
@@ -2273,6 +2283,8 @@ Resources:
                           if signal == "batteryWarning":
                               point["batteryWarning"] = {"faultCode": int(value) if value else None,
                                   "supplyAlarm": bool(item.get("supplyAlarm")),
+                                  "displayFlags": int(item.get("displayFlags", 0)),
+                                  "supplyLow": bool(item.get("supplyLow")),
                                   "supplyVoltage": json_value(item.get("supplyVoltage")),
                                   "obdVoltage": json_value(item.get("obdVoltage"))}
                           elif signal in ("speed", "power") and isinstance(value, (int, float)):

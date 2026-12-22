@@ -6,6 +6,7 @@
   const SCREEN_PATHS = Object.freeze({
     main: './',
     drive: 'drive/',
+    settings: 'settings/',
     lite: 'lite/',
     'lite-drive': 'lite/drive/',
     'abrp-soc': 'abrp-soc/'

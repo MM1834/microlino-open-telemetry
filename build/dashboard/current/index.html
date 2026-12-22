@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#07111f" />
   <title>MOT Dashboard</title>
-  <link rel="stylesheet" href="css/dashboard.css?v=20261220-bordnetz-low-only" />
+  <link rel="stylesheet" href="css/dashboard.css?v=warning-history-filter-v2" />
   <link rel="stylesheet" href="css/portal-notice.css" />
   <link rel="stylesheet" href="css/history.css?v=20260921-history-tooltips1">
   <link rel="stylesheet" href="css/history-controls.css">
@@ -38,7 +38,7 @@
         <a href="#cells">▦ Zellen</a>
         <a href="#history">↗ History</a>
         <a href="abrp-soc/" data-abrp-soc-nav data-portal-screen="abrp-soc" data-portal-path="abrp-soc/" hidden>ABRP: SOC Eingabe</a>
-        <a href="settings/">⚙ Einstellungen</a>
+        <a href="settings/" data-portal-screen="settings" data-portal-path="settings/">⚙ Einstellungen</a>
         <a href="remote-ota/" data-remote-ota-nav hidden>↻ Software-Updates</a>
         <a href="administration/" data-admin-nav hidden>⌘ Administration</a>
       </nav>
@@ -117,7 +117,7 @@
           <a class="auth-button mobile-lite-link" href="lite/" data-portal-screen="lite" data-portal-path="lite/">MOT Lite</a>
           <a class="auth-button mobile-abrp-link" href="abrp-soc/" data-abrp-soc-nav
              data-portal-screen="abrp-soc" data-portal-path="abrp-soc/" hidden>ABRP: SOC Eingabe</a>
-          <a class="auth-button mobile-settings-link" href="settings/" data-settings-nav hidden>Einstellungen</a>
+          <a class="auth-button mobile-settings-link" href="settings/" data-portal-screen="settings" data-portal-path="settings/" data-settings-nav hidden>Einstellungen</a>
           <a class="auth-button" href="remote-ota/" data-remote-ota-nav hidden>Software-Updates</a>
           <a class="auth-button mobile-admin-link" href="administration/" data-admin-nav hidden>Administration</a>
           <button id="auth-logout" class="auth-button" type="button" hidden>Abmelden</button>
@@ -275,16 +275,7 @@
             <div><label>Alarm</label><strong>&lt; 11,80 V / &gt; 14,40 V</strong></div>
           </div>
           <small class="muted vehicle-supply-note">Alarm erst nach drei aufeinanderfolgenden 60-Sekunden-Messzyklen. Ruhe-, Lade- und Temperaturzustand beachten.</small>
-          <details class="board-network-low-history">
-            <summary>Letzte Unterspannungsalarme und Messwerte</summary>
-            <p id="board-network-low-meta" class="muted" aria-live="polite"></p>
-            <div class="board-network-low-scroll">
-              <table id="board-network-low-table" hidden>
-                <thead><tr><th scope="col">Datum/Zeit</th><th scope="col">OBD 12 V</th><th scope="col">12 V BatMon</th><th scope="col">Fehlercode</th></tr></thead>
-                <tbody></tbody>
-              </table>
-            </div>
-          </details>
+
         </article>
         <article id="charging" class="card panel" data-layout-id="charging">
           <h2>⌁ Laden</h2>
@@ -306,6 +297,7 @@
 <section class="card history-card" id="history">
   <div class="card-header">
     <h2>History</h2>
+
     <span class="muted">AWS · fahrzeugbezogen · 31 Tage</span>
   </div>
   <div class="history-toolbar">
@@ -315,6 +307,22 @@
     <button id="history-refresh" type="button">Aktualisieren</button>
     <span id="history-request-status" class="history-request-status" aria-live="polite"></span>
   </div>
+          <details class="board-network-low-history">
+            <summary>Warnungs- und Fehlerhistorie</summary>
+            <label class="board-network-warning-filter" for="board-network-warning-filter">Anzeige
+              <select id="board-network-warning-filter">
+                <option value="voltage" selected>12 V Spannung</option>
+                <option value="can">CAN-Codes und Warnsymbole</option>
+              </select>
+            </label>
+            <p id="board-network-low-meta" class="muted" aria-live="polite"></p>
+            <div class="board-network-low-scroll">
+              <table id="board-network-low-table" hidden>
+                <thead><tr><th scope="col">Datum/Zeit</th><th scope="col">Ereignis</th><th scope="col">OBD 12 V</th><th scope="col">12 V BatMon</th><th scope="col">Fehlercode</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </details>
   <div class="history-split">
     <div class="history-mini" data-layout-id="history-soc">
       <h3>SoC Verlauf</h3>
@@ -444,20 +452,20 @@
     <form method="dialog"><button class="auth-button" autofocus>OK</button></form>
   </dialog>
   <script src="config.js?v=20261026-abrp-stable1"></script>
-  <script src="js/portal-notice.js?v=2" defer></script>
+  <script src="js/portal-notice.js?v=4" defer></script>
   <script src="js/auth/pkce.js"></script>
   <script src="js/auth/token-store.js?v=20260814-persist1"></script>
   <script src="js/auth/auth-manager.js?v=20261001-beta-path1"></script>
-  <script src="js/portal-state.js?v=20261001-nav1"></script>
+  <script src="js/portal-state.js?v=settings-vehicle1"></script>
   <script src="vendor/Sortable-1.15.7.min.js"></script>
   <script src="js/dashboard-layout.js?v=20261001-layout-fix2"></script>
   <script src="js/providers/provider-registry.js"></script>
   <script src="js/live/websocket-client.js"></script>
   <script src="js/providers/aws-backend-provider.js?v=20261025-abrp-manual1"></script>
-  <script src="js/app.js?v=20261218-bordnetz-status"></script>
+  <script src="js/app.js?v=20261220-obd-last-start"></script>
   <script src="js/history/history-db.js"></script>
   <script src="js/history/history-recorder.js?v=20260924-mot-lite-soc1"></script>
-  <script src="js/history/history-chart.js?v=20261220-bordnetz-low-only"></script>
+  <script src="js/history/history-chart.js?v=warning-history-filter-v2"></script>
   <script src="js/history/history-export.js"></script>
   <script src="js/history/history-debug.js"></script>
 </body>

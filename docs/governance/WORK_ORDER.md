@@ -8,9 +8,15 @@
 
 **Governance Version:** 1.0
 
-**Last reviewed:** 2026-11-05
+**Last reviewed:** 2026-12-15
 
 ## High priority
+
+### IP / AWS fix — REV81
+
+**PROD scope accepted:** [IP-AWS-001 — IP / AWS fix](../project/sprints/IP-AWS-001.md).
+The maintainer confirmed startup recovery and the WiFi transition on a stable
+network. Keep any recorder integration and qualification separate from PROD.
 
 ### Remaining MOT N16 firmware work after REV78
 
@@ -336,6 +342,16 @@ transmission expires after 24 hours. The backend is deployed and fails closed
 before the first entry. The maintainer uploaded and accepted the feature-gated
 desktop/smartphone menu, persistent repeated-entry page and resulting ABRP
 transfer. The special sprint is complete.
+
+**2026-12-15 follow-up:** The retained `ml-pilot-027` deployment is disabled
+(`EnableSchedule=false`, `EnableManualSocEntry=false`, EventBridge
+`DISABLED`). The separate automatic `pioneer` stack for the confirmed OWNER
+`news@muehlberg.ch` is now deployed and active. Its dedicated secret passed the
+contract check, the direct adapter sender is disabled, and a controlled fresh
+send delivered SOC 100, `PLUGGED_IN` and 64 W with ABRP HTTP 200. The stack and
+one-minute EventBridge rule are healthy and enabled. Visible Pioneer reception
+in ABRP from the MOT Portal/AWS path is maintainer-confirmed, closing the
+end-to-end acceptance.
 
 ### Add MOT Display vehicle and 12-V board-network data
 
@@ -1250,6 +1266,16 @@ production access with a USD 50 maximum. On 2026-08-29 provider override and
 Lambda expectation were aligned to USD 10 before the alarm was raised to USD 6.
 All three controls now pass live read-back, the alarm is `OK`, recovery emails
 remain disabled and current measured spend is USD 0.92232.
+
+On 2026-12-15 the time-bounded pilot approval was replaced by an explicit
+permanent-until-revoked mode while retaining every independent user, access,
+verification, country, sender, daily-rate, spend-limit and alarm gate. Six
+currently valid confirmed associations were migrated; the stale `xrpioneer2`
+approval was revoked because its vehicle access was already revoked. The
+dispatcher now checks exact `ACTIVE` vehicle access before every provider call.
+`news@muehlberg.ch`/`pioneer` passes the complete privacy-safe readiness check
+with no expiry. The front-door SMS uses a new ASCII-only, single-segment template
+and no longer fails the format gate. No test SMS was sent.
 
 ### Detect charging interruption and prepare controlled SMS
 

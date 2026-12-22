@@ -86,6 +86,28 @@ for every release. An unchanged dependency still requires explicit compatibility
 evidence. A newer OTA application without a matching first-install path is a
 candidate, not a complete production release.
 
+### WebFlash qualification for new chips and boards
+
+Before enabling a new WebFlash target, compare the browser ROM-loader sequence
+with the supported vendor CLI on the exact board and USB interface. Perform
+any chip-specific flash-bus initialization **before** the first JEDEC flash-ID
+read. On the supported ESP32-C6 and ESP32-S3 ROM paths this means SPI_ATTACH with
+the default routing (eight zero bytes); do not assume other chips use the same
+command or payload.
+
+On physical hardware, verify that the browser detects the expected chip and
+flash size and, where a RAM stub is used, that the flash ID agrees before and
+after starting the stub. Missing, invalid or inconsistent IDs must stop the
+operation before writing. A ROM response alone does not prove flash access;
+an invalid JEDEC ID does not by itself prove a bad USB cable. Use a read-only
+vendor CLI comparison to distinguish transport and initialization issues.
+
+Qualify the approved write scope, verification and reboot in the browser on
+the target hardware. For a factory-install target, use a test device that may
+be overwritten; cover factory and previously installed firmware states when
+both are supported. Record the evidence and update portal asset cache versions
+when releasing a changed loader.
+
 ## Production telemetry compatibility
 
 Before releasing firmware that adds a telemetry field or changes its type,

@@ -8,7 +8,9 @@
   function setBusy(value) {
     busy = Boolean(value);
     document.querySelectorAll('#admin-content button, #admin-content input, #admin-content select')
-      .forEach(element => { element.disabled = busy; });
+      .forEach(element => {
+        if (!element.closest('#admin-notice-form')) element.disabled = busy;
+      });
   }
 
   function showAccess(mode, message = '') {
@@ -42,6 +44,84 @@
       throw new Error(payload.error || `Administrations-API HTTP ${response.status}`);
     }
     return payload;
+  }
+
+  const noticeForm = $('admin-notice-form');
+  const noticeFields = {};
+  const noticeButton = noticeForm?.querySelector('button');
+  let noticeLoaded = false;
+  function setNoticeFields(notice) {
+    $('admin-notice-active').checked = notice.active === true;
+    for (const [language, fields] of Object.entries(noticeFields)) {
+      fields.title.value = notice.messages?.[language]?.title || '';
+      fields.message.value = notice.messages?.[language]?.message || '';
+    }
+  }
+
+  async function loadNotice() {
+    if (!noticeForm) return;
+    const status = $('admin-notice-status');
+    try {
+      let notice;
+      try {
+        notice = await request('/api/admin/portal-notice');
+      } catch (error) {
+        if (error.message !== 'notice_not_configured') throw error;
+        const response = await fetch('../portal-notice.json', { cache: 'no-store' });
+        if (!response.ok && response.status !== 404) throw error;
+        notice = response.ok ? await response.json() : {};
+      }
+      setNoticeFields(notice);
+      noticeLoaded = true;
+      noticeButton.disabled = false;
+      status.textContent = '';
+    } catch {
+      status.textContent = 'Die Statusmeldung konnte nicht geladen werden.';
+    }
+  }
+
+  if (noticeForm) {
+    for (const language of ['de', 'en', 'fr', 'it']) {
+      const group = document.createElement('fieldset');
+      const legend = document.createElement('legend');
+      legend.textContent = language.toUpperCase();
+      group.append(legend);
+      noticeFields[language] = {};
+      for (const [key, caption, limit, tag] of [
+        ['title', 'Titel', 120, 'input'], ['message', 'Text', 500, 'textarea']
+      ]) {
+        const label = document.createElement('label');
+        const field = document.createElement(tag);
+        label.textContent = caption;
+        field.maxLength = limit;
+        label.append(field);
+        group.append(label);
+        noticeFields[language][key] = field;
+      }
+      $('admin-notice-languages').append(group);
+    }
+    noticeForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (!noticeLoaded || noticeButton.disabled) return;
+      const status = $('admin-notice-status');
+      const active = $('admin-notice-active').checked;
+      const messages = Object.fromEntries(Object.entries(noticeFields).map(([language, fields]) =>
+        [language, { title: fields.title.value.trim(), message: fields.message.value.trim() }]));
+      if ((active && !messages.de.title) ||
+          Object.values(messages).some(copy => Boolean(copy.title) !== Boolean(copy.message))) {
+        status.textContent = 'Bitte Titel und Text paarweise ausfüllen. Für eine aktive Meldung ist Deutsch erforderlich.';
+        return;
+      }
+      noticeButton.disabled = true;
+      try {
+        await request('/api/admin/portal-notice', { active, messages });
+        status.textContent = active ? 'Meldung veröffentlicht.' : 'Meldung deaktiviert und Text gespeichert.';
+      } catch {
+        status.textContent = 'Die Statusmeldung konnte nicht gespeichert werden.';
+      } finally {
+        noticeButton.disabled = false;
+      }
+    });
   }
 
   function dateTime(timestamp) {
@@ -215,6 +295,7 @@
       return;
     }
     showAccess('authorized');
+    void loadNotice();
     await loadActiveGrants();
   }
 

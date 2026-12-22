@@ -1147,6 +1147,7 @@
     setText('vehicle-obd-start-status', startLow ? translate('Spannung niedrig') : '');
     const startEl = document.getElementById('vehicle-obd-start-voltage');
     if (startEl) startEl.style.color = startLow ? '#ff4949' : '';
+    return startValid ? { voltage: startVoltage, at: startAt } : null;
   }
   function renderSupplyVoltage() {
     const obdVoltage = Number(state.values['vehicle/board_voltage_v']);
@@ -1156,7 +1157,8 @@
       obdAt > 0;
     // Stationary adapters can publish only every ten minutes.
     const obdFresh = obdValid && Date.now() - obdAt <= 12 * 60 * 1000;
-    renderStartVoltage();
+    const lastStart = renderStartVoltage();
+    const startFallback = !obdFresh && lastStart;
     const voltage = Number(state.values['system/supply_voltage']);
     const receivedAt = parseTimestampMs(state.metadata['system/supply_voltage']?.receivedAt);
     const explicitValid = state.values['system/supply_voltage_valid'];
@@ -1177,23 +1179,26 @@
     const batmonWarning = batmonLow || (batmonFresh && voltage > 14.2);
     const obdWarning = obdLow || (obdFresh && obdVoltage > 14.2);
     const warning = batmonWarning || obdWarning;
-    const available = valid || obdValid;
+    const available = valid || obdValid || Boolean(startFallback);
     const fresh = batmonFresh || obdFresh;
     const stale = available && !fresh;
     const voltageState = (current, caution, critical = false) =>
       critical ? 'alarm' : caution ? 'warning' : current ? 'normal' : 'unknown';
     const overallState = voltageState(fresh, warning, alarm);
     setText('vehicle-supply-voltage', valid ? `${fmtNum(voltage, 2)} V` : '--');
-    setText('vehicle-obd-voltage', obdValid ? `${fmtNum(obdVoltage, 2)} V` : '--');
+    const displayedObdVoltage = startFallback ? lastStart.voltage : obdValid ? obdVoltage : null;
+    setText('vehicle-obd-voltage', displayedObdVoltage === null ? '--' : `${fmtNum(displayedObdVoltage, 2)} V`);
     setText('vehicle-batmon-voltage-status', valid && !batmonFresh ? translate('Veraltet') : '');
-    setText('vehicle-obd-voltage-status', obdValid && !obdFresh ? translate('Veraltet') : '');
+    setText('vehicle-obd-voltage-status', startFallback ? translate('Letzte Startspannung') :
+      obdValid && !obdFresh ? translate('Veraltet') : '');
     $('vehicle-supply-voltage')?.setAttribute('data-voltage-state', voltageState(batmonFresh, batmonWarning, alarm));
     $('vehicle-obd-voltage')?.setAttribute('data-voltage-state', voltageState(obdFresh, obdWarning));
     setText('vehicle-supply-status', translate(undervoltage ? 'Unterspannungsalarm' :
       lowVoltage ? 'Spannung niedrig' : overvoltage ? 'Überspannungsalarm' :
       warning ? 'GEL-Batterie prüfen' : fresh ? 'Normal' :
       stale ? 'Veraltet' : 'Nicht verfügbar'));
-    const latestAt = Math.max(batmonFresh || stale ? measurementAt : 0, obdFresh || (stale && obdValid) ? obdAt : 0);
+    const displayedObdAt = startFallback ? lastStart.at : obdValid ? obdAt : 0;
+    const latestAt = Math.max(batmonFresh || stale ? measurementAt : 0, obdFresh || stale ? displayedObdAt : 0);
     const freshnessMs = latestAt === measurementAt && valid ? SUPPLY_STALE_MS : 12 * 60 * 1000;
     setText('vehicle-supply-updated', latestAt
       ? window.MOTFreshness.status(latestAt, freshnessMs, {
@@ -1203,7 +1208,7 @@
     const source = String(state.values['system/supply_voltage_source'] || '');
     const sources = [];
     if (valid) sources.push(source === 'adapter_adc' ? translate('Adaptermessung') : translate('Batteriemonitor'));
-    if (obdValid) sources.push('OBD 12 V');
+    if (obdValid || startFallback) sources.push(startFallback ? translate('Letzte Startspannung') : 'OBD 12 V');
     setText('vehicle-supply-source', `${translate('Quelle')}: ${sources.join(' · ') || translate('nicht verfügbar')}`);
     const temperature = Number(state.values['system/supply_temperature_c']);
     const temperatureReceivedAt = parseTimestampMs(

@@ -8,7 +8,42 @@
 
 **Governance Version:** 1.0
 
-**Last reviewed:** 2026-11-09
+**Last reviewed:** 2026-12-15
+
+On 2026-12-16 sprint
+[IP-AWS-001](../project/sprints/IP-AWS-001.md) started REV81 after a controlled
+Pioneer investigation. AWS failed repeatedly on Home WiFi and at -40 dBm on a
+mobile hotspot, including after one restart, while AWS registry, certificate,
+endpoint and policy checks were clean. A later Home-WiFi restart connected on
+its first attempt in 2,824 ms and replayed all 162 cached records. REV81 now
+invalidates the cached AWS endpoint on profile/IP/BSSID changes and after three
+failed connects, exposes the resolved endpoint IP and gives the isolated
+display-build handshake seven seconds. The productive environment builds as
+`C6-001-REV81-IP-AWS-FIX`; its 2,095,152-byte application has SHA-256
+`ef6c6f16f0e1e009b54c1f4321833ccc03f102fad1f9041137f1a7478ee85577`, and
+74 focused contracts pass. Physical qualification of REV81 and reconciliation,
+build and qualification of the parallel recorder firmware remain pending.
+The first physical REV81 startup on Pioneer subsequently self-recovered after
+four AWS failures and connected on attempt five without another restart. Its
+successful TLS/MQTT handshake took 4,290 ms, Runtime Diagnostics exposed
+endpoint IP `16.171.217.237`, all eight queued records were acknowledged and
+CAN, GPS and the paired display remained healthy. The maintainer accepted this
+startup/recovery slice and subsequently confirmed the Home/mobile/Home WiFi
+transition on a stable WiFi connection. The earlier failure has not been
+observed again; automatic recovery cannot be ruled out. The standard N16
+firmware is accepted for this scope. The recorder remains a separate target
+and its integration is not a PROD release gate.
+
+The maintainer accepted the S3 Long charging summary and the deployed portal
+OBD 12-V display and 12-V History. This records acceptance of the deployed
+scope, not activation of any additional WebFlash or OTA offer.
+
+On 2026-12-05 the maintainer confirmed a successful Chrome USB WebFlash on
+the LILYGO T-Display-S3 Long using the 1.0.6 factory image after adding default
+SPI_ATTACH before the ROM JEDEC read. Previously the browser identified the
+ESP32-S3 but failed at the flash-ID check; read-only esptool confirmed 16 MB in
+both ROM and stub modes on the same unit. This is now an explicit
+[WebFlash qualification requirement](../development/release-process.md#webflash-qualification-for-new-chips-and-boards).
 
 On 2026-12-04 the maintainer accepted copying the local Runtime Diagnostics
 snapshot on iPhone with C6 N16 `C6-001-REV78-DIAGNOSTICS-COPY`. The
@@ -720,12 +755,31 @@ ABRP-transfer workflow. A repeat check confirmed the apparent stale ABRP
 `Zuletzt gesehen` display was only an unrefreshed ABRP browser view; refreshing
 showed the correct current timestamp and value. AWS-ABRP-001 is complete.
 
-The maintainer explicitly renewed 30-day SMS administrator approvals for the
-confirmed Swiss destination of `news@muehlberg.ch` on `pioneer` and
-`ml-pilot-025`. Both exact association approvals and audit records are active
-through 2026-11-20 08:40 CET, and all non-preference readiness gates pass. The
-user-owned SMS opt-in remains disabled on both vehicle preferences, so delivery
-continues to fail closed until it is enabled per vehicle in the portal.
+On 2026-12-15 the maintainer retired this special-case assignment. The
+`ml-pilot-027` stack remains retained but now has schedule and manual entry set
+to `false`; its EventBridge rule reads `DISABLED`. A separate automatic
+`pioneer` successor for the active OWNER `news@muehlberg.ch` is deployed and
+active in automatic mode. Its dedicated secret passed the contract check, the
+direct adapter sender is confirmed disabled, and a controlled fresh invocation
+sent SOC 100, `PLUGGED_IN` and 64 W with ABRP HTTP 200. The separate Pioneer
+stack is `UPDATE_COMPLETE`; its one-minute EventBridge rule is `ENABLED` with
+the exact Lambda target and source-bound permission. The maintainer subsequently
+confirmed the Pioneer update visibly in ABRP from the MOT Portal/AWS path; the
+successor is accepted end to end.
+
+The earlier 30-day SMS administrator approvals for the confirmed Swiss
+destination of `news@muehlberg.ch` on `pioneer` and `ml-pilot-025` expired on
+2026-11-20. On 2026-12-15 the approval model was extended with an explicit
+permanent-until-revoked mode. The actively assigned confirmed associations for
+`ml-pilot-024`, `ml-pilot-030`, `ml-pilot-025`, `pioneer`, `ml-pilot-027` and
+`ml-pilot-022` now have permanent exact fingerprint/user/vehicle approvals;
+`ml-pilot-024` retains its independent user opt-in off. The dispatcher newly
+rechecks `ACTIVE` vehicle access before every SMS, in addition to all existing
+verification, country, sender, rate, spend and alarm gates. The old
+`xrpioneer2` approval was audited and revoked after read-back showed its OWNER
+assignment had already been `REVOKED` on 2026-11-29. Privacy-safe preflight for
+`news@muehlberg.ch`/`pioneer` reports every gate true and no expiry. No test SMS,
+rate entry or December spend resulted from the migration.
 
 The user subsequently enabled both vehicle opt-ins. All readiness gates now pass
 for `pioneer` and `ml-pilot-025`. A real qualified `ml-pilot-025`
@@ -733,6 +787,14 @@ for `pioneer` and `ml-pilot-025`. A real qualified `ml-pilot-025`
 message identifier and SMS status `SENT`; the maintainer confirmed receipt of
 both channels. The 12-V undervoltage notification path is therefore physically
 accepted.
+
+The front-door warning now uses a separate localized ASCII-only SMS template
+bounded to one 160-character segment. This removes the observed
+`MESSAGE_FORMAT` rejection caused by the Unicode email wording; the localized
+email remains unchanged. Focused SMS approval, status, template and stack
+contract tests pass. Two exact Lambda code updates plus the Notification
+function's access-table environment/IAM addition are active with rollback
+versions retained; no unrelated function setting or policy resource changed.
 
 The 12-V board-network sprint now has an authenticated local BM2/BM6 assignment
 workflow in REV48. A two-minute WebUI search lists bounded compatible

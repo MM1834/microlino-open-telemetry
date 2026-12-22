@@ -52,6 +52,15 @@
       </section>
 
       <div id="admin-content" class="admin-content" hidden>
+        <section class="card onboarding-card admin-function-card">
+          <div><h2>Statusmeldung</h2><p>Öffentlicher Hinweis für Dashboard und Fahrt. Deutsch dient als Ersatzsprache.</p></div>
+          <form id="admin-notice-form" class="onboarding-form">
+            <label><input id="admin-notice-active" type="checkbox" /> Meldung aktiv</label>
+            <div id="admin-notice-languages"></div>
+            <button class="auth-button" type="submit" disabled>Meldung speichern</button>
+            <span id="admin-notice-status" class="connection-detail" aria-live="polite"></span>
+          </form>
+        </section>
         <section class="card admin-grants-card">
           <div class="admin-grants-header">
             <div>
@@ -125,6 +134,9 @@
               <option value="waveshare-esp32-c6-lcd-128-b">MOT Display · Waveshare ESP32-C6-LCD-1.28-B</option>
               <option value="waveshare-esp32-c6-lcd-128-b-update">MOT Display · Anwendungsupdate</option>
               <option value="waveshare-esp32-s3-touch-lcd-185c-v2">MOT Display Touch · Waveshare ESP32-S3 1.85C V2</option>
+              <option value="lilygo-t-display-s3-long">MOT Display Long · LILYGO T-Display-S3 Long</option>
+              <option value="lilygo-t-display-s3-long-pilot-factory">MOT Display Long · Pilot-Erstinstallation</option>
+              <option value="lilygo-t-display-s3-long-update">MOT Display Long · USB-Upgrade</option>
             </select>
             <label for="admin-firmware-hours">Gültigkeit (Stunden)</label>
             <input id="admin-firmware-hours" name="expiresInHours" type="number" min="1" max="240" value="240" required />
@@ -178,6 +190,6 @@
   <script src="../js/auth/pkce.js"></script>
   <script src="../js/auth/token-store.js?v=20260814-persist1"></script>
   <script src="../js/auth/auth-manager.js?v=20261001-beta-path1"></script>
-  <script src="../js/administration.js?v=20260917-usbdiag1"></script>
+  <script src="../js/administration.js?v=20261130-notice1"></script>
 </body>
 </html>

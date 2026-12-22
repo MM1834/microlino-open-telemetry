@@ -6,6 +6,7 @@
     provider: null,
     vehicles: [],
     vehicleId: null,
+    portal: null,
     busy: false,
     readOnly: false,
     smsStatus: null,
@@ -88,7 +89,7 @@
       'notification-enabled', 'notification-threshold', 'notification-email-enabled',
       'notification-journey-email-enabled', 'notification-charging-summary-email-enabled',
       'notification-daily-summary-email-enabled', 'notification-charging-stop-email-enabled',
-      'notification-supply-email-enabled', 'notification-supply-sms-enabled',
+      'notification-supply-email-enabled', 'notification-supply-sms-enabled', 'notification-door-open-enabled',
       'notification-charging-stop-threshold', 'notification-email', 'notification-sms-phone',
       'notification-language', 'unit-system',
       'range-km-at-100', 'range-reserve-soc', 'notification-save'
@@ -152,6 +153,7 @@
       $('notification-daily-summary-email-enabled').checked = preferences.dailySummaryEmailEnabled === true;
       $('notification-charging-stop-email-enabled').checked = preferences.chargingStopEmailEnabled === true;
       $('notification-supply-email-enabled').checked = preferences.supplyUndervoltageEmailEnabled === true;
+      $('notification-door-open-enabled').checked = preferences.doorOpenWarningEnabled !== false;
       $('notification-supply-sms-enabled').checked = preferences.supplyUndervoltageSmsEnabled === true;
       $('notification-tyre-email-enabled').checked = preferences.tyrePressureEmailEnabled === true;
       $('notification-tyre-sms-enabled').checked = preferences.tyrePressureSmsEnabled === true;
@@ -228,7 +230,11 @@
   }
 
   async function selectVehicle(vehicleId) {
-    if (!vehicleId || vehicleId === state.vehicleId) return;
+    if (!state.vehicles.some(vehicle => vehicle.vehicleId === vehicleId) || vehicleId === state.vehicleId) return;
+    state.portal?.setVehicle(vehicleId);
+    const url = new URL(location.href);
+    url.searchParams.set('vehicle', vehicleId);
+    history.replaceState(history.state, '', url);
     state.vehicleId = vehicleId;
     state.readOnly = false;
     state.smsStatus = null;
@@ -274,6 +280,7 @@
       chargingSummaryEmailEnabled: $('notification-charging-summary-email-enabled').checked,
       dailySummaryEmailEnabled: $('notification-daily-summary-email-enabled').checked,
       supplyUndervoltageEmailEnabled: $('notification-supply-email-enabled').checked,
+      doorOpenWarningEnabled: $('notification-door-open-enabled').checked,
       supplyUndervoltageSmsEnabled: $('notification-supply-sms-enabled').checked,
       tyrePressureEmailEnabled: $('notification-tyre-email-enabled').checked,
       tyrePressureSmsEnabled: $('notification-tyre-sms-enabled').checked,
@@ -354,6 +361,7 @@
       showAccess('unavailable', 'Einstellungen sind für diese Datenquelle nicht verfügbar.');
       return;
     }
+    state.portal = await window.MOTPortalState?.create?.(auth);
     state.provider = window.MOTDataProviders.create('aws-backend', {
       config: {
         ...(cfg.awsBackend || {}),
@@ -368,8 +376,8 @@
       return;
     }
     const configured = cfg.mqtt?.vehicleId;
-    state.vehicleId = state.vehicles.some(vehicle => vehicle.vehicleId === configured)
-      ? configured : state.vehicles[0].vehicleId;
+    state.vehicleId = state.portal?.resolveVehicle(state.vehicles, configured) ||
+      (state.vehicles.some(vehicle => vehicle.vehicleId === configured) ? configured : state.vehicles[0].vehicleId);
     const select = $('settings-vehicle');
     state.vehicles.forEach(vehicle => {
       const option = document.createElement('option');

@@ -3,7 +3,13 @@
 
   const noticeUrl = new URL("../portal-notice.json", document.currentScript.src);
   try {
-    const response = await fetch(noticeUrl, { cache: "no-store" });
+    const options = { cache: "no-store" };
+    const base = String(window.MOT_CONFIG?.awsBackend?.onboardingApiBaseUrl || "").replace(/\/$/, "");
+    let response;
+    if (base) {
+      response = await fetch(`${base}/api/portal-notice`, options).catch(() => null);
+    }
+    if (!response?.ok) response = await fetch(noticeUrl, options);
     if (!response.ok) return;
     const notice = await response.json();
     if (notice?.active !== true) return;

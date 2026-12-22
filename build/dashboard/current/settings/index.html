@@ -17,8 +17,8 @@
         <div><strong>MICROLINO</strong><span>Telemetrie Dashboard</span></div>
       </div>
       <nav class="nav">
-        <a href="../">⌂ Übersicht</a>
-        <a href="../drive/">◉ Fahrt</a>
+        <a href="../" data-portal-screen="main" data-portal-path="../">⌂ Übersicht</a>
+        <a href="../drive/" data-portal-screen="drive" data-portal-path="../drive/">◉ Fahrt</a>
         <a class="active" href="./">⚙ Einstellungen</a>
         <a href="../remote-ota/" data-remote-ota-nav hidden>↻ Software-Updates</a>
         <a href="../administration/" data-admin-nav hidden>⌘ Administration</a>
@@ -44,7 +44,7 @@
         <div class="auth-controls">
           <span id="settings-auth-status" class="auth-status" aria-live="polite">Sitzung wird geprüft…</span>
           <button id="settings-login" class="auth-button" type="button" hidden>Anmelden</button>
-          <a class="auth-button secondary" href="../">Zum Dashboard</a>
+          <a class="auth-button secondary" href="../" data-portal-screen="main" data-portal-path="../">Zum Dashboard</a>
           <button id="settings-logout" class="auth-button" type="button" hidden>Abmelden</button>
         </div>
       </header>
@@ -160,6 +160,14 @@
             <small id="notification-daily-summary-state" class="connection-detail">Europe/Zurich · Versand nach Mitternacht, bei laufenden Vorgängen spätestens um 08:05 Uhr · keine E-Mail ohne Aktivität.</small>
           </fieldset>
           <fieldset class="journey-notification-setting">
+            <legend>Offene Fronttür</legend>
+            <label class="settings-toggle">
+              <input id="notification-door-open-enabled" type="checkbox" checked />
+              <span>Warnung, wenn die Fronttür im Stand mindestens 2 Minuten offen bleibt</span>
+            </label>
+            <small class="connection-detail">Bei aktiven Warnungen per E-Mail und bei aktivierter Ladeabbruch-SMS zusätzlich per SMS. Die Erkennung ist noch nicht vollständig bestätigt.</small>
+          </fieldset>
+          <fieldset class="journey-notification-setting">
             <legend>12-V-Bordnetz</legend>
             <label class="settings-toggle">
               <input id="notification-supply-email-enabled" type="checkbox" />
@@ -247,6 +255,7 @@
   <script src="../js/auth/auth-manager.js?v=20261001-beta-path1"></script>
   <script src="../js/providers/provider-registry.js"></script>
   <script src="../js/providers/aws-backend-provider.js?v=20260910-drv-eff1"></script>
-  <script src="../js/settings.js?v=20260929-unit-uk1"></script>
+  <script src="../js/portal-state.js?v=settings-vehicle1"></script>
+  <script src="../js/settings.js?v=settings-vehicle1"></script>
 </body>
 </html>

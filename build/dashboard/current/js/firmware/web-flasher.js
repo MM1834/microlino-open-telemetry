@@ -8,6 +8,8 @@ const ESP32_C6_SPI_REG_BASE = 0x60003000;
 const RESET_ASSERT_MS = 120;
 const RESET_BOOT_WAIT_MS = 800;
 const DISPLAY_LAYOUT_MAGIC = 'MOTDISPLAYLAYOUT';
+const LONG_UPDATE_TARGET = 'lilygo-t-display-s3-long-update';
+const LONG_PILOT_FACTORY_TARGET = 'lilygo-t-display-s3-long-pilot-factory';
 const TARGETS = {
   'nanoesp32c6-n16': {
     chipFamily: CHIP_FAMILY,
@@ -54,6 +56,16 @@ const TARGETS = {
     requiresModelConfirmation: true,
     usbIds: [[0x303a, 0x1001]]
   },
+  [LONG_UPDATE_TARGET]: {
+    chipFamily: ESP32_S3_FAMILY,
+    flashSizeBytes: 16 * 1024 * 1024,
+    flashSizeLabel: '16MB',
+    offset: APPLICATION_OFFSET,
+    installMode: 'application-update',
+    boardModel: 'LILYGO T-Display-S3 Long (3.4-inch, 16 MB)',
+    requiresModelConfirmation: true,
+    usbIds: [[0x303a, 0x1001]]
+  },
   'waveshare-esp32-s3-touch-lcd-185c-v2': {
     chipFamily: ESP32_S3_FAMILY,
     flashSizeBytes: 16 * 1024 * 1024,
@@ -69,7 +81,8 @@ const USB_FILTERS = Object.values(TARGETS).flatMap(profile =>
 );
 
 function targetProfile(release) {
-  return TARGETS[String(release?.target || '')] || null;
+  const target = String(release?.target || '');
+  return TARGETS[target === LONG_PILOT_FACTORY_TARGET ? 'lilygo-t-display-s3-long' : target] || null;
 }
 
 function installEsp32C6RomCompatibility(loader) {
@@ -148,6 +161,55 @@ function releasesMatch(left, right) {
 async function sha256Hex(bytes) {
   const digest = await crypto.subtle.digest('SHA-256', bytes);
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+// ESP-IDF stores CRC32 of ota_seq with UINT32_MAX as the seed.
+function otaSequenceCrc(bytes) {
+  let crc = 0;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++)
+      crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+  }
+  return (~crc) >>> 0;
+}
+
+export async function resolveLongUpgradeOffset(loader, imageSize) {
+  const read = async (address, length) => {
+    const bytes = new Uint8Array(await loader.readFlash(address, length));
+    if (bytes.length !== length) throw new Error('Unvollständiger Flash-Lesevorgang.');
+    return bytes;
+  };
+  const partitions = await read(0x8000, 0xc00);
+  if (await sha256Hex(partitions) !== 'bd0f7954aca2ef7d925ee21aaa1f3dc8822d1d6ce5cbbd26a135e5886bfff6ce'
+      || !Number.isSafeInteger(imageSize) || imageSize <= 0 || imageSize > 0x640000) {
+    throw new Error('S3-Long-Partitionstabelle oder Image-Grösse passt nicht; nichts geschrieben.');
+  }
+  const ota = await read(0xe000, 0x2000);
+  const entries = [0, 0x1000].map(offset => {
+    const row = ota.subarray(offset, offset + 32);
+    if (row.every(byte => byte === 0xff)) return null;
+    const view = new DataView(row.buffer, row.byteOffset, row.byteLength);
+    const seq = view.getUint32(0, true), state = view.getUint32(24, true);
+    if (!seq || seq === 0xffffffff ||
+        view.getUint32(28, true) !== otaSequenceCrc(row.subarray(0, 4)))
+      throw new Error('OTA-Slot-Auswahl ungültig; nichts geschrieben.');
+    if (state === 3 || state === 4) return null; // invalid / aborted
+    if (state !== 2 && state !== 0xffffffff)
+      throw new Error('OTA-Start noch nicht bestätigt; nichts geschrieben.');
+    return seq;
+  });
+  const seq = Math.max(0, ...entries.filter(value => value !== null));
+  if (!seq && !ota.every(byte => byte === 0xff))
+    throw new Error('Kein bestätigter OTA-Slot; nichts geschrieben.');
+  const offset = seq && (seq - 1) % 2 ? 0x650000 : 0x10000;
+  // Exact production predecessor used for this pilot. A shared S3 partition
+  // layout alone is not a board identity.
+  const app = await read(offset, 2114240);
+  if (await sha256Hex(app) !== '9867e1c249e20d901bc55c0536dca1041d51fef9a2547b8770a9a94e45654caa')
+    throw new Error('Freigegebener S3-Long-Ausgangsstand 1.0.6 nicht gefunden; nichts geschrieben.');
+  loader.info(`S3 Long 1.0.6 verified; active application slot 0x${offset.toString(16)}`);
+  return offset;
 }
 
 function bytesToHex(bytes) {
@@ -278,7 +340,7 @@ export function createWebFlasher({ onStatus, onProgress, onLog } = {}) {
         };
         status(profile.installMode === 'factory-install'
           ? 'USB-Gerät ausgewählt. Das Display bleibt bis zum Start der Installation unverändert.'
-          : profile.requiresLayoutMarker
+          : (profile.requiresLayoutMarker || approvedRelease.target === LONG_UPDATE_TARGET)
             ? 'USB-Gerät ausgewählt. Das Display bleibt bis zum Start des Updates unverändert.'
             : 'USB-Gerät ausgewählt. Der Adapter bleibt bis zum Start des Updates im Normalbetrieb.', 'success');
         return deviceInfo;
@@ -323,7 +385,7 @@ export function createWebFlasher({ onStatus, onProgress, onLog } = {}) {
         }
         status(profile.installMode === 'factory-install'
           ? 'Firmware geprüft. Das Display wird jetzt vollständig eingerichtet – USB nicht trennen.'
-          : profile.requiresLayoutMarker
+          : (profile.requiresLayoutMarker || release.target === LONG_UPDATE_TARGET)
             ? 'Firmware geprüft. Display-Layout wird jetzt kontrolliert – USB nicht trennen.'
             : 'Firmware geprüft. Adapter wird jetzt in den Update-Modus versetzt – USB nicht trennen.');
         transport = new Transport(selectedPort, false);
@@ -344,10 +406,12 @@ export function createWebFlasher({ onStatus, onProgress, onLog } = {}) {
         if (profile.chipFamily === CHIP_FAMILY) {
           loader.chip.SPI_REG_BASE = ESP32_C6_SPI_REG_BASE;
           installEsp32C6RomCompatibility(loader);
-          const spiAttachPacket = new Uint8Array(8);
-          await loader.checkCommand('configure SPI flash pins', loader.ESP_SPI_ATTACH, spiAttachPacket);
-          loader.info('SPI flash attached (ESP32-C6 ROM)');
         }
+        // Both supported ROM loaders need default SPI routing before the
+        // first JEDEC read. C6-specific register fixes stay above.
+        const spiAttachPacket = new Uint8Array(8);
+        await loader.checkCommand('configure SPI flash pins', loader.ESP_SPI_ATTACH, spiAttachPacket);
+        loader.info(`SPI flash attached (${profile.chipFamily} ROM)`);
         const flashId = await loader.readFlashId();
         if (flashId === 0 || flashId === 0xffffff) {
           throw new Error('Flash-Speicher konnte nicht ausgelesen werden. Die Verbindung ist nicht stabil; es wurde nichts geschrieben.');
@@ -374,10 +438,12 @@ export function createWebFlasher({ onStatus, onProgress, onLog } = {}) {
           usbVendorId: deviceInfo.usbVendorId,
           usbProductId: deviceInfo.usbProductId
         };
-        const isDisplay = profile.installMode === 'factory-install' || profile.requiresLayoutMarker;
+        const longUpgrade = release.target === LONG_UPDATE_TARGET;
+        const writeOffset = longUpgrade ? await resolveLongUpgradeOffset(loader, image.byteLength) : profile.offset;
+        const isDisplay = profile.installMode === 'factory-install' || profile.requiresLayoutMarker || longUpgrade;
         status(`${isDisplay ? 'Display' : 'Adapter'} geprüft: ${chipName}, ${flashSize}. ${profile.installMode === 'factory-install' ? 'MOT Display wird installiert' : 'Update wird geschrieben'} – USB nicht trennen.`);
         await loader.writeFlash({
-          fileArray: [{ data: image, address: profile.offset }],
+          fileArray: [{ data: image, address: writeOffset }],
           flashMode: 'keep',
           flashFreq: 'keep',
           flashSize: profile.flashSizeLabel,
@@ -387,13 +453,19 @@ export function createWebFlasher({ onStatus, onProgress, onLog } = {}) {
             onProgress?.(total > 0 ? Math.round((written / total) * 100) : 0);
           }
         });
+        if (longUpgrade) {
+          const written = new Uint8Array(await loader.readFlash(writeOffset, image.byteLength));
+          if (written.byteLength !== image.byteLength || await sha256Hex(written) !== release.sha256)
+            throw new Error('S3-Long-App nach dem Schreiben nicht verifiziert.');
+          loader.info('S3 Long application SHA-256 verified');
+        }
         onProgress?.(100);
         await resetToApplicationFirmware(transport);
         bootloaderSession = false;
         await reportResult(operationId, 'SUCCEEDED', approvedRelease.target);
         status(profile.installMode === 'factory-install'
           ? 'MOT Display wurde installiert und neu gestartet. Es sollte nun nach einem kompatiblen MOT-Adapter suchen.'
-          : profile.requiresLayoutMarker
+          : (profile.requiresLayoutMarker || longUpgrade)
             ? 'MOT Display wurde aktualisiert und neu gestartet. Die Kopplung mit dem MOT-Adapter bleibt erhalten.'
             : 'Update erfolgreich und WebFlash beendet. Der Neustart wurde ausgelöst. Falls der Adapter nach 60 Sekunden nicht wieder im Netzwerk ist, bitte die Stromversorgung kurz aus- und wieder einschalten.', 'success');
       } catch (error) {
