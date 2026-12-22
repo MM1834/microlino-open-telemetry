@@ -165,9 +165,10 @@ bool MotAwsIotClient::begin(const MotAwsCredentials& credentials) {
     // A weak but still associated WiFi link must not stall the firmware's
     // cooperative network/CAN/GPS loop for tens of seconds.
 #ifdef MOT_DISPLAY_BLE
-    // A local instrument must not disappear behind a long failing WAN
-    // handshake. The normal builds retain their established network bounds.
-    secureClient_.setHandshakeTimeout(3);
+    // The cloud client runs on its own worker in display builds. Seven seconds
+    // keeps the display responsive while leaving margin above the observed
+    // 2.8-second successful AWS handshake.
+    secureClient_.setHandshakeTimeout(7);
     secureClient_.setTimeout(2000);
 #else
     secureClient_.setHandshakeTimeout(7);
@@ -182,6 +183,10 @@ bool MotAwsIotClient::resolveEndpointOnLoopTask() {
 
 bool MotAwsIotClient::endpointResolutionReady() const {
     return secureClient_.resolutionReady();
+}
+
+String MotAwsIotClient::resolvedEndpointAddress() const {
+    return secureClient_.resolvedAddress();
 }
 
 bool MotAwsIotClient::begin(
@@ -305,6 +310,10 @@ bool MotAwsIotClient::connect() {
         status_.tlsError = tlsError[0] ? tlsError : "none";
         status_.message =
             "AWS IoT connect failed rc=" + String(mqtt_.state());
+        if (status_.consecutiveConnectFailures % ENDPOINT_REFRESH_FAILURES == 0) {
+            secureClient_.clearResolution();
+            status_.message += "; endpoint refresh requested";
+        }
         Serial.println(status_.message);
         Serial.printf(
             "AWS IoT TLS diagnostic: code=%d detail=%s\n",
@@ -431,6 +440,10 @@ void MotAwsIotClient::resetNetworkSession() {
     lastReconnectAttemptMs_ = 0;
     status_.consecutiveConnectFailures = 0;
     status_.message = "AWS IoT network session reset";
+}
+
+void MotAwsIotClient::clearEndpointResolution() {
+    secureClient_.clearResolution();
 }
 
 void MotAwsIotClient::setMinimalBirth(bool minimal) {

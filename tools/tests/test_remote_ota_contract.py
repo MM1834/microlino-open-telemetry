@@ -232,7 +232,7 @@ class RemoteOtaSourceContractTests(unittest.TestCase):
         self.assertIn('"waveshare-esp32-s3-touch-lcd-185c-v2"', remote)
         self.assertIn('"lilygo-t-display-s3-long"', remote)
         self.assertIn("displayReleaseContract(releaseTarget)", remote)
-        self.assertIn("C6-001-REV78-DIAGNOSTICS-COPY", version)
+        self.assertIn("C6-001-REV81-IP-AWS-FIX", version)
 
     def test_remote_ota_blocks_optional_ble_sensor_scan_for_full_transfer(self):
         remote = read("firmware/esp32-c6/src/c6_remote_ota.cpp")
@@ -261,11 +261,13 @@ class RemoteOtaSourceContractTests(unittest.TestCase):
         self.assertIn('normalized == "remote ota disable"', main)
         self.assertIn('normalized == "remote ota enable"', main)
 
-    def test_wifi_ip_transition_resets_aws_transport_and_backoff(self):
+    def test_wifi_path_transition_resets_aws_transport_and_backoff(self):
         aws = read("firmware/esp32-c6/src/c6_aws.cpp")
         shared = read("firmware/shared-libs/MotAwsIot/src/MotAwsIot.cpp")
         header = read("firmware/shared-libs/MotAwsIot/src/MotAwsIot.h")
-        self.assertIn("networkIp != activeAwsNetworkIp", aws)
+        self.assertIn("networkPath != activeAwsNetworkPath", aws)
+        self.assertIn("c6NetworkProfileName()", aws)
+        self.assertIn("c6NetworkBssid()", aws)
         self.assertIn("client.resetNetworkSession()", aws)
         self.assertIn("void resetNetworkSession();", header)
         reset = shared.split("void MotAwsIotClient::resetNetworkSession()", 1)[1]

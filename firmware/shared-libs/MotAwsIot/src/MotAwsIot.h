@@ -71,9 +71,11 @@ public:
     void loop(const MotAwsRuntime& runtime, bool networkOnline);
     void disconnect();
     void resetNetworkSession();
+    void clearEndpointResolution();
     void setMinimalBirth(bool minimal);
     bool resolveEndpointOnLoopTask();
     bool endpointResolutionReady() const;
+    String resolvedEndpointAddress() const;
 
     bool connected();
     bool serviceMessages();
@@ -120,6 +122,7 @@ private:
     static constexpr uint32_t MAX_RECONNECT_INTERVAL_MS = 300000;
     static constexpr uint32_t STABLE_CONNECTION_MS = 60000;
     static constexpr uint32_t HEARTBEAT_INTERVAL_MS = 30000;
+    static constexpr uint32_t ENDPOINT_REFRESH_FAILURES = 3;
 
     ResolvedNetworkClientSecure secureClient_;
     PubSubClient mqtt_;

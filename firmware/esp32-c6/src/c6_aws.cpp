@@ -35,8 +35,8 @@ uint32_t lastObdPublishGeneration = 0;
 #endif
 bool successfulPublishSeen = false;
 volatile bool endpointPrepared = false;
-String preparedNetworkIp;
-String activeAwsNetworkIp;
+String preparedNetworkPath;
+String activeAwsNetworkPath;
 uint32_t lastSuccessfulPublishMs = 0;
 uint32_t telemetrySequence = 0;
 uint32_t lastCadenceEventGeneration = 0;
@@ -76,6 +76,12 @@ String uint64Text(uint64_t value)
     snprintf(buffer, sizeof(buffer), "%llu",
              static_cast<unsigned long long>(value));
     return String(buffer);
+}
+
+String networkPathIdentity()
+{
+    return c6NetworkProfileName() + "|" + c6NetworkIp() + "|" +
+        c6NetworkBssid();
 }
 
 bool altitudePublishable()
@@ -374,6 +380,8 @@ String buildAwsStatus()
            " totalFailures=" + String(status.totalConnectFailures) +
            " lastConnectMs=" + String(status.lastConnectDurationMs) +
            " retryMs=" + String(status.reconnectDelayMs) +
+           " endpointIp=" + (client.resolvedEndpointAddress().isEmpty()
+               ? "unresolved" : client.resolvedEndpointAddress()) +
            " tlsCode=" + String(status.tlsErrorCode) +
            " tls=" + (status.tlsError.isEmpty() ? "none" : status.tlsError) +
            " message=" + status.message;
@@ -449,17 +457,20 @@ void c6AwsLoop()
         refreshStatusSnapshot();
         return;
     }
-    const bool networkReady = c6NetworkTransportReady() && endpointPrepared;
-    const String networkIp = networkReady ? c6NetworkIp() : String();
-    if (networkReady && !networkIp.isEmpty() && networkIp != activeAwsNetworkIp) {
-        const String previousIp = activeAwsNetworkIp;
+    const bool networkReady = c6NetworkTransportReady() && endpointPrepared &&
+        client.endpointResolutionReady();
+    const String networkPath = networkReady ? networkPathIdentity() : String();
+    if (networkReady && !networkPath.isEmpty() &&
+        networkPath != activeAwsNetworkPath) {
+        const String previousPath = activeAwsNetworkPath;
         client.resetNetworkSession();
-        activeAwsNetworkIp = networkIp;
+        activeAwsNetworkPath = networkPath;
         connectedObservedSinceMs = 0;
         freshLivePublished = false;
         Serial.printf(
             "AWS IoT: network path changed %s -> %s; TLS and retry reset\n",
-            previousIp.isEmpty() ? "none" : previousIp.c_str(), networkIp.c_str());
+            previousPath.isEmpty() ? "none" : previousPath.c_str(),
+            networkPath.c_str());
     }
     client.loop(runtime(), networkReady);
     const bool otaPriorityBefore = c6RemoteOtaPriorityPending();
@@ -519,16 +530,24 @@ void c6AwsPrepareNetwork()
 {
     if (!c6Config.motCloudEnabled || !c6NetworkTransportReady()) {
         endpointPrepared = false;
-        preparedNetworkIp = "";
+        preparedNetworkPath = "";
+        client.clearEndpointResolution();
         return;
     }
-    const String networkIp = c6NetworkIp();
-    if (endpointPrepared && preparedNetworkIp == networkIp) return;
+    const String networkPath = networkPathIdentity();
+    if (endpointPrepared && preparedNetworkPath == networkPath &&
+        client.endpointResolutionReady()) return;
+    if (preparedNetworkPath != networkPath ||
+        !client.endpointResolutionReady()) {
+        client.clearEndpointResolution();
+    }
     endpointPrepared = false;
     if (client.resolveEndpointOnLoopTask()) {
-        preparedNetworkIp = networkIp;
+        preparedNetworkPath = networkPath;
         endpointPrepared = true;
-        Serial.println("AWS IoT: endpoint resolved on loop task");
+        Serial.printf("AWS IoT: endpoint resolved address=%s path=%s\n",
+                      client.resolvedEndpointAddress().c_str(),
+                      networkPath.c_str());
     }
 }
 

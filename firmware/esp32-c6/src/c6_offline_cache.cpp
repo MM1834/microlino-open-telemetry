@@ -225,6 +225,9 @@ void captureBatteryWarning()
     if (!warningQueue || !c6Config.offlineCacheEnabled) return;
     static uint8_t lastWarningCode = 0;
     static bool lastSupplyAlarm = false;
+    static bool lastSupplyLow = false;
+    static uint8_t lastDisplayFlags = 0;
+    static uint32_t lastCodeAt = 0;
     const auto &display = telemetry.display;
     const uint32_t safetyAt = display.safetyLastUpdateMs;
     const bool safetyFresh = display.safetyStateValid && safetyAt &&
@@ -234,22 +237,35 @@ void captureBatteryWarning()
     const bool batmonValid = board.voltageValid && !board.voltageStale &&
         board.voltageCentiV >= 600U && board.voltageCentiV <= 1800U;
     const bool supplyAlarm = batmonValid && board.lowAlarmQualified;
+    const uint8_t displayFlags = safetyFresh
+        ? (display.drivetrainWarningYellow ? 1U : 0U) | (display.warningHblAhActive ? 2U : 0U)
+        : lastDisplayFlags;
+    const uint8_t newFlags = displayFlags & ~lastDisplayFlags;
     const bool newWarning = code && code != lastWarningCode;
     const bool newAlarm = supplyAlarm && !lastSupplyAlarm;
-    if (newWarning || newAlarm) {
+    const uint16_t obdMv = c6Ina226VehicleMillivolts();
+    const bool supplyLow = (obdMv && obdMv < kObdStartLowMillivolts) ||
+        (batmonValid && board.voltageCentiV < 1250U);
+    if (newWarning || newAlarm || newFlags || (supplyLow && !lastSupplyLow)) {
         int64_t observedAtMs = 0;
         currentUtcMs(observedAtMs);
-        const uint16_t obdMv = c6Ina226VehicleMillivolts();
         const uint16_t batmonCentiV = batmonValid ? board.voltageCentiV : 0;
         // Preserve the journal ABI. This integer is exact in the existing float:
-        // bits 0–7 W90, bit 8 qualified alarm, bits 9+ BatMon centivolts.
+        // bits 0–7 W90, bit 8 qualified alarm, bits 9–19 BatMon centivolts, bits 20–21 display warning edges, bit 22 low supply.
         const uint32_t event = (uint32_t(batmonCentiV) << 9) |
-            (supplyAlarm ? 0x100U : 0U) | code;
+            (supplyAlarm ? 0x100U : 0U) | code | (uint32_t(newFlags) << 20) | (supplyLow ? (1U << 22) : 0U);
         const BatteryWarning warning{observedAtMs, millis(), event, obdMv};
         if (xQueueSend(warningQueue, &warning, 0) != pdTRUE) return;
     }
-    if (safetyFresh) lastWarningCode = code;
+    if (code) {
+        lastWarningCode = code;
+        lastCodeAt = millis();
+    } else if (safetyFresh && millis() - lastCodeAt >= 2000U) {
+        lastWarningCode = 0;
+    }
+    lastDisplayFlags = displayFlags;
     lastSupplyAlarm = supplyAlarm;
+    if (obdMv || batmonValid) lastSupplyLow = supplyLow;
 }
 
 void flushBatteryWarnings()
@@ -370,7 +386,10 @@ bool publishBatch(MotAwsIotClient &client)
             sample["signal"] = "batteryWarning";
             sample["value"] = event & 0xffU;
             sample["supplyAlarm"] = (event & 0x100U) != 0;
-            const auto batmonCentiV = event >> 9;
+            const auto batmonCentiV = (event >> 9) & 0x7ffU;
+            const auto displayFlags = (event >> 20) & 3U;
+            if (displayFlags) sample["displayFlags"] = displayFlags;
+            if (event & (1U << 22)) sample["supplyLow"] = true;
             if (batmonCentiV) sample["supplyVoltage"] = batmonCentiV / 100.0f;
             if (records[i].reserved) sample["obdVoltage"] = records[i].reserved / 1000.0f;
         } else if (records[i].signal == static_cast<uint8_t>(CachedSignal::SupplyVoltageBm2)) {

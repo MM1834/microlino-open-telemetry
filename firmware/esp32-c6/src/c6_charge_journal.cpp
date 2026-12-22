@@ -79,6 +79,22 @@ struct State {
     uint32_t lastAttempt = 0;
     double chargedWattMs = 0;
     uint32_t coveredMs = 0;
+    // Display-only aggregation; offline upload retains its existing phase boundary.
+    bool displayPlugKnown = false;
+    bool displayPlugged = false;
+    bool displayMergeAllowed = false;
+    bool displayMergeThisPhase = false;
+    bool displayWasCharging = false;
+    bool displayPhaseActive = false;
+    uint32_t displayStopSince = 0;
+    uint32_t displayLastTick = 0;
+    uint64_t displayPhaseActiveMs = 0;
+    uint64_t displayCompletedActiveMs = 0;
+    double displayPhaseWattMs = 0;
+    bool displayPhaseEnergyValid = false;
+    double displayCompletedWattMs = 0;
+    float displayStartSoc = NAN;
+    float displayEndSoc = NAN;
     int64_t startedAt = 0;
     float startOdo = NAN;
     float endOdo = NAN;
@@ -136,31 +152,37 @@ bool validLastDisplayCharge(const LastDisplayChargeRecord &r) {
 }
 
 void saveLastDisplayCharge() {
-    int64_t ended = 0;
-    if (!utc(ended)) return;
     LastDisplayChargeRecord record{};
     record.magic = LAST_DISPLAY_MAGIC;
     record.version = LAST_DISPLAY_VERSION;
     record.flags = LAST_VALID;
     record.sequence = state.lastDisplayCharge.sequence == UINT16_MAX
         ? 1U : static_cast<uint16_t>(state.lastDisplayCharge.sequence + 1U);
-    if (isfinite(state.startSoc) && isfinite(state.endSoc) &&
-        state.startSoc >= 0.0F && state.startSoc <= 100.0F &&
-        state.endSoc >= 0.0F && state.endSoc <= 100.0F) {
+    if (isfinite(state.displayStartSoc) && isfinite(state.displayEndSoc) &&
+        state.displayStartSoc >= 0.0F && state.displayStartSoc <= 100.0F &&
+        state.displayEndSoc >= 0.0F && state.displayEndSoc <= 100.0F) {
         record.flags |= LAST_SOC_VALID;
-        record.startSocPercent = static_cast<uint8_t>(lroundf(state.startSoc));
-        record.endSocPercent = static_cast<uint8_t>(lroundf(state.endSoc));
+        record.startSocPercent = static_cast<uint8_t>(lroundf(state.displayStartSoc));
+        record.endSocPercent = static_cast<uint8_t>(lroundf(state.displayEndSoc));
     }
-    if (state.coveredMs > 0) {
+    const double energyWattMs = state.displayPhaseWattMs +
+        (state.displayMergeThisPhase ? state.displayCompletedWattMs : 0.0);
+    const uint64_t activeMs = state.displayPhaseActiveMs +
+        (state.displayMergeThisPhase ? state.displayCompletedActiveMs : 0);
+    if (state.displayMergeThisPhase && (state.lastDisplayCharge.flags & LAST_SOC_VALID) &&
+        (record.flags & LAST_SOC_VALID))
+        record.startSocPercent = state.lastDisplayCharge.startSocPercent;
+    if (state.displayPhaseEnergyValid ||
+        (state.displayMergeThisPhase && (state.lastDisplayCharge.flags & LAST_ENERGY_VALID))) {
         record.flags |= LAST_ENERGY_VALID;
         record.energyChargedWh = static_cast<uint32_t>(max(
-            0.0, state.chargedWattMs / 3600000.0));
+            0.0, energyWattMs / 3600000.0));
     }
-    if (state.startedAt > 0 && ended >= state.startedAt) {
+    if (activeMs > 0) {
         record.flags |= LAST_DURATION_VALID;
-        const uint64_t minutes = static_cast<uint64_t>(ended - state.startedAt) / 60000ULL;
-        record.durationMinutes = static_cast<uint16_t>(min<uint64_t>(minutes, UINT16_MAX));
+        record.durationMinutes = static_cast<uint16_t>(min<uint64_t>(activeMs / 60000ULL, UINT16_MAX));
     }
+    state.displayMergeAllowed = false;
     record.checksum = lastDisplayChecksum(record);
     File file = LittleFS.open(LAST_DISPLAY_NEXT_PATH, "w");
     if (!file) return;
@@ -173,8 +195,12 @@ void saveLastDisplayCharge() {
         return;
     }
     LittleFS.remove(LAST_DISPLAY_PATH);
-    if (LittleFS.rename(LAST_DISPLAY_NEXT_PATH, LAST_DISPLAY_PATH))
+    if (LittleFS.rename(LAST_DISPLAY_NEXT_PATH, LAST_DISPLAY_PATH)) {
         state.lastDisplayCharge = record;
+        state.displayCompletedActiveMs = activeMs;
+        state.displayCompletedWattMs = energyWattMs;
+        state.displayMergeAllowed = state.displayPlugKnown && state.displayPlugged;
+    }
 }
 
 void startCharge() {
@@ -190,6 +216,55 @@ void startCharge() {
     state.startedAt = now;
     state.startOdo = state.endOdo = telemetry.display.odometerKm;
     state.startSoc = state.endSoc = telemetry.display.soc;
+}
+
+void updateDisplayCharge(uint32_t now, bool charging, bool freshDisplay, float watts) {
+    const bool plugFresh = telemetry.bms.packStatusValid && telemetry.bms.statusLastUpdateMs &&
+        now - telemetry.bms.statusLastUpdateMs <= FRESH_MS;
+    const bool endSession = (plugFresh && !telemetry.bms.plugged) ||
+        (freshDisplay && telemetry.display.speedKmh > 1.0F);
+    if (plugFresh) {
+        state.displayPlugKnown = true;
+        state.displayPlugged = telemetry.bms.plugged;
+    }
+    if (endSession) {
+        state.displayPlugKnown = false;
+        state.displayMergeAllowed = false;
+        if (state.displayPhaseActive) saveLastDisplayCharge();
+        state.displayPhaseActive = false;
+        return;
+    }
+    if (charging && !state.displayPhaseActive) {
+        state.displayPhaseActive = true;
+        state.displayMergeThisPhase = state.displayMergeAllowed && plugFresh && state.displayPlugged;
+        state.displayPhaseActiveMs = 0;
+        state.displayPhaseWattMs = 0;
+        state.displayPhaseEnergyValid = false;
+        state.displayWasCharging = false;
+        state.displayStartSoc = state.displayEndSoc = freshDisplay ? telemetry.display.soc : NAN;
+        state.displayStopSince = 0;
+    }
+    if (!state.displayPhaseActive) return;
+    if (charging && freshDisplay && isfinite(telemetry.display.soc)) {
+        if (!isfinite(state.displayStartSoc)) state.displayStartSoc = telemetry.display.soc;
+        state.displayEndSoc = telemetry.display.soc;
+    }
+    const uint32_t step = now - state.displayLastTick;
+    if (charging && state.displayWasCharging && step <= MAX_STEP_MS) {
+        state.displayPhaseActiveMs += step;
+        if (step && isfinite(watts) && watts < 0) {
+            state.displayPhaseWattMs += -watts * step;
+            state.displayPhaseEnergyValid = true;
+        }
+    }
+    state.displayLastTick = now;
+    state.displayWasCharging = charging;
+    if (charging) state.displayStopSince = 0;
+    else if (!state.displayStopSince) state.displayStopSince = now;
+    else if (now - state.displayStopSince >= STOP_MS) {
+        saveLastDisplayCharge();
+        state.displayPhaseActive = false;
+    }
 }
 
 void appendCharge() {
@@ -251,6 +326,16 @@ void c6ChargeJournalLoop() {
     const bool freshCharge = (telemetry.bms.statusLastUpdateMs && now - telemetry.bms.statusLastUpdateMs <= FRESH_MS) ||
         (telemetry.charging.valid && now - telemetry.charging.lastUpdateMs <= FRESH_MS);
     const bool charging = freshCharge && telemetryIsCharging();
+    float watts = NAN;
+    const bool freshCurrent = telemetry.bms.packCurrentValid &&
+        now - telemetry.bms.packCurrentLastUpdateMs <= FRESH_MS;
+    if (freshCurrent)
+        watts = telemetry.bms.vehiclePowerW;
+    else if (telemetry.charging.valid) watts = telemetry.charging.powerSigned * 100.0f;
+    const bool freshChargingPower = telemetry.charging.valid &&
+        now - telemetry.charging.lastUpdateMs <= FRESH_MS;
+    updateDisplayCharge(now, charging, freshDisplay,
+                        freshCurrent || freshChargingPower ? watts : NAN);
     if (charging && !state.active) startCharge();
     if (!state.active) return;
     if (!state.cloudConnected) state.hadGap = true;
@@ -260,10 +345,6 @@ void c6ChargeJournalLoop() {
     }
     if (charging) state.stopSince = 0;
     else if (!state.stopSince) state.stopSince = now;
-    float watts = NAN;
-    if (telemetry.bms.packCurrentValid && now - telemetry.bms.packCurrentLastUpdateMs <= FRESH_MS)
-        watts = telemetry.bms.vehiclePowerW;
-    else if (telemetry.charging.valid) watts = telemetry.charging.powerSigned * 100.0f;
     if (charging && isfinite(watts) && watts < 0) {
         if (state.lastIntegration) {
             uint32_t step = now - state.lastIntegration;
@@ -272,7 +353,7 @@ void c6ChargeJournalLoop() {
         state.lastIntegration = now;
     } else state.lastIntegration = 0;
     if (state.stopSince && now - state.stopSince >= STOP_MS) {
-        saveLastDisplayCharge(); appendCharge(); state.active = false; state.stopSince = 0;
+        appendCharge(); state.active = false; state.stopSince = 0;
     }
 }
 
@@ -330,10 +411,13 @@ String c6ChargeJournalStatusJson() {
 
 C6ChargeDisplaySnapshot c6ChargeDisplaySnapshot() {
     C6ChargeDisplaySnapshot out;
-    out.active = state.active;
-    out.energyValid = state.active && state.coveredMs > 0;
-    out.energyChargedWh = static_cast<uint32_t>(max(0.0, state.chargedWattMs / 3600000.0));
+    out.active = state.displayPhaseActive;
     const LastDisplayChargeRecord &last = state.lastDisplayCharge;
+    out.energyValid = out.active && (state.displayPhaseEnergyValid ||
+        (state.displayMergeThisPhase && (last.flags & LAST_ENERGY_VALID)));
+    const double displayWattMs = state.displayPhaseWattMs +
+        (state.displayMergeThisPhase ? state.displayCompletedWattMs : 0.0);
+    out.energyChargedWh = static_cast<uint32_t>(max(0.0, displayWattMs / 3600000.0));
     out.completedValid = validLastDisplayCharge(last);
     out.completedSocValid = out.completedValid && (last.flags & LAST_SOC_VALID);
     out.completedEnergyValid = out.completedValid && (last.flags & LAST_ENERGY_VALID);

@@ -120,7 +120,7 @@ class C6ServiceParityTests(unittest.TestCase):
         self.assertIn('normalized == "abrp clear"', MAIN)
 
     def test_aws_connect_failure_is_bounded_and_backed_off(self) -> None:
-        self.assertIn("secureClient_.setHandshakeTimeout(3)", AWS_CLIENT)
+        self.assertIn("secureClient_.setHandshakeTimeout(7)", AWS_CLIENT)
         self.assertIn("mqtt_.setSocketTimeout(2)", AWS_CLIENT)
         self.assertIn("MAX_RECONNECT_INTERVAL_MS", (ROOT / "firmware/shared-libs/MotAwsIot/src/MotAwsIot.h").read_text())
         self.assertIn("STABLE_CONNECTION_MS", AWS_CLIENT)

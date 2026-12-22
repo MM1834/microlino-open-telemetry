@@ -36,18 +36,18 @@ constexpr uint8_t InaAddress = 0x40;
 bool inaBusReady = false;
 uint32_t inaLastPollMs = 0;
 
-void pollIna226(bool force = false)
+bool pollIna226(bool force = false, bool log = true)
 {
     const uint32_t now = millis();
-    if (!inaBusReady || (!force && now - inaLastPollMs < 5000U)) return;
+    if (!inaBusReady || (!force && now - inaLastPollMs < 5000U)) return false;
     inaLastPollMs = now;
     Wire.beginTransmission(InaAddress);
     Wire.write(uint8_t{0x02}); // Bus-voltage register, 1.25 mV/bit.
     if (Wire.endTransmission(false) != 0 ||
         Wire.requestFrom(InaAddress, size_t{2}) != 2) {
         inaVehicleMillivolts.store(0, std::memory_order_relaxed);
-        Serial.println("INA226: no reading (check address 0x40 and wiring)");
-        return;
+        if (log) Serial.println("INA226: no reading (check address 0x40 and wiring)");
+        return false;
     }
     const uint16_t high = Wire.read();
     const uint16_t raw = (high << 8) | uint16_t(Wire.read());
@@ -55,7 +55,33 @@ void pollIna226(bool force = false)
         ? uint16_t((uint32_t(raw) * 5U + 2U) / 4U) : 0,
         std::memory_order_relaxed);
     inaVehicleSampleMs.store(now, std::memory_order_relaxed);
-    Serial.printf("INA226: %.3f V\n", raw * 0.00125);
+    if (log) Serial.printf("INA226: %.3f V\n", raw * 0.00125);
+    return true;
+}
+
+void captureIna226Startup()
+{
+    if (!inaBusReady) return;
+    constexpr uint32_t intervalMs = 200;
+    constexpr uint32_t sampleCount = 25;
+    const uint32_t startedAt = millis();
+    bool sensorResponded = false;
+    uint16_t minimum = 0;
+    for (uint32_t sample = 0; sample < sampleCount; ++sample) {
+        const uint32_t elapsed = millis() - startedAt;
+        const uint32_t due = sample * intervalMs;
+        if (elapsed < due) delay(due - elapsed);
+        if (pollIna226(true, false)) {
+            sensorResponded = true;
+            const uint16_t mv = inaVehicleMillivolts.load(std::memory_order_relaxed);
+            if (mv && (!minimum || mv < minimum)) minimum = mv;
+        } else if (sample == 1 && !sensorResponded) {
+            Serial.println("INA226: unavailable during startup");
+            return;
+        }
+    }
+    inaStartMillivolts.store(minimum);
+    if (minimum) Serial.printf("INA226 startup minimum: %.3f V\n", minimum / 1000.0f);
 }
 }
 #endif
@@ -535,7 +561,13 @@ void pollSerialCommands()
 void setup()
 {
     Serial.begin(115200);
+#if defined(MOT_OBD_INA226) || defined(MOT_INA226_TEST)
+    inaBusReady = Wire.begin(10, 11, 100000);
+    Wire.setTimeOut(10);
+    captureIna226Startup();
+#else
     delay(1000);
+#endif
 
     Serial.println();
     Serial.println("MOT ESP32-C6 dual-CAN qualification firmware");
@@ -553,13 +585,6 @@ void setup()
         c6StatusLedSetError(true);
     }
     c6GpsSetup();
-#if defined(MOT_OBD_INA226) || defined(MOT_INA226_TEST)
-    inaBusReady = Wire.begin(10, 11, 100000);
-    Wire.setTimeOut(10);
-    pollIna226(true);
-    inaStartMillivolts.store(c6Ina226VehicleMillivolts());
-    Serial.println(inaBusReady ? "INA226: SDA GPIO10, SCL GPIO11" : "INA226: I2C init failed");
-#endif
     c6NetworkSetup();
     c6WebSetup();
     c6AwsSetup();

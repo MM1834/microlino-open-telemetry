@@ -7,6 +7,22 @@ controlled WebFlasher targets.
 
 ## 3.4-inch LILYGO Long product
 
+In the `1.0.7-PRE3` candidate, charging shows the compact left-hand panel
+with the menu still available. After charging it stays on **Last charge**
+until a different page is selected or fresh speed exceeds 1 km/h (there is
+no dedicated ignition signal in the BLE driving record). The Charging menu
+also shows the adapter's last completed summary while idle. A new summary
+can take up to the adapter's stop-confirmation interval to appear.
+
+The display charge-session logic introduced in N16 REV79 is retained in
+`REV81-IP-AWS-FIX` and adds display-only aggregation for repeat
+charging phases at the same observed plug session. The offline backfill
+journal and BLE packet layouts are unchanged. The last completed summary
+persists, but aggregation does not resume across adapter restarts because
+continuous plug state cannot be verified. The maintainer accepted the S3 Long
+charging summary on hardware. This source acceptance does not activate any
+additional OTA or WebFlash offer.
+
 The `1.0.7-PRE1` test build emphasizes power on the left and shows speed
 smaller on the right of the normal driving panel. The connection footer
 distinguishes MOT BLE from AWS connectivity; stale or missing AWS status shows

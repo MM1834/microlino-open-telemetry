@@ -34,8 +34,16 @@ public:
         return true;
     }
 
-    void clearResolution() { resolved_ = false; }
+    void clearResolution()
+    {
+        resolved_ = false;
+        address_ = IPAddress();
+    }
     bool resolutionReady() const { return resolved_; }
+    String resolvedAddress() const
+    {
+        return resolved_ ? address_.toString() : String();
+    }
 
     int connect(const char *host, uint16_t port) override
     {
